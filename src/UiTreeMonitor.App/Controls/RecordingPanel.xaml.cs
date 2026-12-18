@@ -48,6 +48,7 @@ public partial class RecordingPanel : UserControl
     private StepVm? _contextVm;         // 右键命中的行（"复制结果"用它，未命中则回落到 _selectedVm）
     private bool _triggerPickSolo;      // 触发器捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获
     private bool _screenshotPickSolo;   // 截图捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获并恢复烧杯
+    private bool _readValuePick;        // 本次烧杯捕获是为"插入读值"发起（OnTriggerElementCaptured 分叉用）
     private StepNode? _insertAnchor;    // "插入动作"录制锚点：新录动作依次插到该节点之后（null=根级末尾追加）
     private StepNode? _lastAppendedNode; // 录制链路上最后追加/合并的动作节点（merge 判定与锚点插入用）
     private RecordingTaskRunner? _playRunner; // 面板内"全部回放"的执行器（可停止）
@@ -2309,13 +2310,15 @@ public partial class RecordingPanel : UserControl
         return dlg.ShowDialog() == true;
     }
 
-    /// <summary>烧杯捕获完成（MainWindow OnSnapshotAddTarget 调用，UI 线程）：
-    /// 以捕获的悬停元素为目标弹触发器编辑，确认后按"上方插入"规则加入步骤树。</summary>
+    /// <summary>烧杯捕获完成（MainWindow OnSnapshotAddTarget 调用，UI 线程）：按发起方分叉——
+    /// 插入读值 → 读值编辑弹窗；触发器插入 → 触发器编辑弹窗。确认后按"上方插入"规则加入步骤树。</summary>
     internal void OnTriggerElementCaptured(string spec, string elementName)
     {
         try
         {
-            var node = new StepNode { Kind = StepKinds.Trigger };
+            var isReadValue = _readValuePick;
+            _readValuePick = false;
+            var node = new StepNode { Kind = isReadValue ? StepKinds.ReadValue : StepKinds.Trigger };
             var dlg = new StepEditDialog(node, spec, elementName,
                 prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null)
             { Owner = Window.GetWindow(this) };
@@ -2326,10 +2329,10 @@ public partial class RecordingPanel : UserControl
                 list.Insert(index, node);
                 RefreshTree();
                 RefreshUI();
-                TxtStatus.Text = $"已插入触发器：{node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
+                TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
             }
             else
-                TxtStatus.Text = "已取消触发器插入";
+                TxtStatus.Text = isReadValue ? "已取消读值插入" : "已取消触发器插入";
         }
         finally
         {
@@ -2347,6 +2350,21 @@ public partial class RecordingPanel : UserControl
     private void MenuInsertTimer_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Timer);
     private void MenuInsertNotification_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Notification);
     private void MenuInsertPrompt_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Prompt);
+    private void MenuInsertCalc_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Calc);
+    private void MenuInsertCondition_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Condition);
+
+    /// <summary>插入读值：启动随鼠标捕获（蓝框+烧杯），用户点烧杯选定元素后再弹编辑（属性+变量名）。</summary>
+    private void MenuInsertReadValue_Click(object sender, RoutedEventArgs e)
+    {
+        if (StartTriggerCapture?.Invoke() != true)
+        {
+            TxtStatus.Text = "无法启动捕获（正常\"随鼠标捕获\"进行中？先停止它再插入读值）";
+            return;
+        }
+        _readValuePick = true; // OnTriggerElementCaptured 按此分叉建读值节点
+        _triggerPickSolo = !_isRecording;
+        TxtStatus.Text = "📥 读值：把鼠标移到目标元素上，点蓝框右上角 🧪 烧杯按钮选定元素…";
+    }
 
     /// <summary>插入触发器：不立即弹窗——启动随鼠标捕获（蓝框+烧杯），用户点烧杯选定元素后再弹编辑。</summary>
     private void MenuInsertTrigger_Click(object sender, RoutedEventArgs e)
@@ -2356,6 +2374,7 @@ public partial class RecordingPanel : UserControl
             TxtStatus.Text = "无法启动捕获（正常\"随鼠标捕获\"进行中？先停止它再插入触发器）";
             return;
         }
+        _readValuePick = false; // 默认建触发器节点
         _triggerPickSolo = !_isRecording; // 录制中静默捕获本就在跑（用完不停）；未录制则为插入而启动（完成即停）
         TxtStatus.Text = "⚗ 触发器：把鼠标移到要监控的元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
     }

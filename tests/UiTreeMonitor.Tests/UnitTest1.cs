@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using UiTreeMonitor.Core;
 using UiTreeMonitor.Core.Filters;
 using UiTreeMonitor.Core.Models;
@@ -642,6 +643,7 @@ public class SyncGroupExternalModeTests
 }
 
 /// <summary>AppLog 行为：每次启动新建一份日志（启动时刻命名）；文件被删/被占用时继续保存不丢日志。</summary>
+[Collection("AppLogFile")]
 public class AppLogTests : IDisposable
 {
     // AppLog 目录/文件在进程内只解析一次（Lazy）——本类所有测试共用同一份日志文件，Dispose 统一清理
@@ -698,9 +700,13 @@ public class AppLogTests : IDisposable
 }
 
 /// <summary>录制任务模型：树形步骤 JSON 持久化 round-trip 与列表展示文本。</summary>
+/// <summary>AppLog 是全局静态单例日志：触碰它的测试类放同一禁并行集合，避免删日志文件互踩。</summary>
+[CollectionDefinition("AppLogFile", DisableParallelization = true)]
+public class AppLogFileCollection;
+
+[Collection("AppLogFile")]
 public class RecordingTaskTests
-{
-    [Fact]
+{    [Fact]
     public void ToFromJson_NestedTree_PreservesAllFields()
     {
         // 嵌套结构：loop 内含 delay+trigger，trigger 又带子步骤（多层嵌套的最小全类型覆盖）
@@ -920,6 +926,236 @@ public class RecordingTaskTests
         // PromptAnswer 语义：取消标记独立于 Confirmed
         Assert.True(PromptAnswer.Cancel().Cancelled);
         Assert.False(new PromptAnswer(false, null).Cancelled); // 选"否"≠取消
+    }
+
+    [Fact]
+    public void TaskExpression_Eval_ArithmeticPrecedenceAndErrors()
+    {
+        // 四则运算优先级与括号（Invariant 小数）
+        Assert.Equal(7, TaskExpression.Eval("1 + 2 * 3"));
+        Assert.Equal(9, TaskExpression.Eval("(1 + 2) * 3"));
+        Assert.Equal(-6, TaskExpression.Eval("-2 * 3"));
+        Assert.Equal(2.5, TaskExpression.Eval("5 / 2"));
+        Assert.Equal(0.1 + 0.2, TaskExpression.Eval("0.1 + 0.2"), 10);
+        Assert.Equal(1, TaskExpression.Eval("10 % 3"));
+        Assert.Equal(4, TaskExpression.Eval("2 * (1 + (3 - 2))"));
+
+        // fail-closed：除以 0 / 括号不配对 / 多余字符 / 空表达式都抛错
+        Assert.Throws<InvalidOperationException>(() => TaskExpression.Eval("1 / 0"));
+        Assert.Throws<InvalidOperationException>(() => TaskExpression.Eval("(1 + 2"));
+        Assert.Throws<InvalidOperationException>(() => TaskExpression.Eval("1 + 2 abc"));
+        Assert.Throws<InvalidOperationException>(() => TaskExpression.Eval("  "));
+        Assert.Throws<InvalidOperationException>(() => TaskExpression.Eval("$5"));
+    }
+
+    [Fact]
+    public void TaskExpression_Substitute_ReplacesKnownVars_FailsOnUnknown()
+    {
+        var vars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["limit"] = "80", ["name"] = "温度" };
+
+        // 已定义变量替换（大小写不敏感、多次出现、与文字混排、算式先替换后可求值）
+        Assert.Equal("阈值 80 上限", TaskExpression.Substitute("阈值 {limit} 上限", vars));
+        Assert.Equal("80 * 2 + 1", TaskExpression.Substitute("{limit} * 2 + 1", vars));
+        Assert.Equal(161, TaskExpression.SubstituteAndEval("{LIMIT} * 2 + 1", vars));
+        Assert.Equal("温度=80", TaskExpression.Substitute("{name}={limit}", vars));
+
+        // 未定义变量抛错（fail-closed，不做空串回退）；空文本原样返回
+        var ex = Assert.Throws<InvalidOperationException>(() => TaskExpression.Substitute("{missing}", vars));
+        Assert.Contains("{missing}", ex.Message);
+        Assert.Equal("", TaskExpression.Substitute("", vars));
+        // 非变量花括号内容不动
+        Assert.Equal("{123}", TaskExpression.Substitute("{123}", vars));
+        Assert.True(TaskExpression.IsValidVarName("_a1"));
+        Assert.False(TaskExpression.IsValidVarName("1a"));
+        Assert.False(TaskExpression.IsValidVarName("a-b"));
+    }
+
+    [Fact]
+    public void ReadValueCalcCondition_JsonRoundTrip_PreservesConfig()
+    {
+        var task = new RecordingTask
+        {
+            Name = "传参条件任务",
+            Steps =
+            {
+                new StepNode
+                {
+                    Kind = StepKinds.ReadValue,
+                    ReadValueTarget = new ReadValueSpec
+                    {
+                        ElementSpec = "spec:v2|proc=demo|pid=1|path=0/1|sig=aa,bb|type=Text|class=T",
+                        ElementName = "温度显示",
+                        Property = "Value",
+                    },
+                    VarName = "temp",
+                },
+                new StepNode { Kind = StepKinds.Calc, VarName = "limit", CalcExpression = "{temp} * 2 + 1" },
+                new StepNode
+                {
+                    Kind = StepKinds.Condition,
+                    ConditionLeft = "{temp}",
+                    ConditionOp = ConditionOps.Greater,
+                    ConditionRight = "{limit} * 0.5",
+                    Children = { new StepNode { Kind = StepKinds.Notification, NotifyText = "超阈值" } },
+                },
+            },
+        };
+
+        var back = RecordingTask.FromJson(task.ToJson());
+
+        Assert.NotNull(back);
+        Assert.Equal(3, back!.Steps.Count);
+
+        var rv = back.Steps[0];
+        Assert.Equal(StepKinds.ReadValue, rv.Kind);
+        Assert.NotNull(rv.ReadValueTarget);
+        Assert.Equal("温度显示", rv.ReadValueTarget!.ElementName);
+        Assert.Equal("Value", rv.ReadValueTarget.Property);
+        Assert.Contains("spec:v2|proc=demo", rv.ReadValueTarget.ElementSpec);
+        Assert.Equal("temp", rv.VarName);
+
+        var calc = back.Steps[1];
+        Assert.Equal(StepKinds.Calc, calc.Kind);
+        Assert.Equal("limit", calc.VarName);
+        Assert.Equal("{temp} * 2 + 1", calc.CalcExpression);
+
+        var cond = back.Steps[2];
+        Assert.Equal(StepKinds.Condition, cond.Kind);
+        Assert.Equal("{temp}", cond.ConditionLeft);
+        Assert.Equal(ConditionOps.Greater, cond.ConditionOp);
+        Assert.Equal("{limit} * 0.5", cond.ConditionRight);
+        Assert.Single(cond.Children);
+    }
+
+    [Fact]
+    public void ReadValueCalcCondition_DisplayText_Formatted()
+    {
+        // 读值：元素.属性 → {变量}；未配置标注
+        var rv = new StepNode
+        {
+            Kind = StepKinds.ReadValue,
+            ReadValueTarget = new ReadValueSpec { ElementName = "温度显示", Property = "Value" },
+            VarName = "temp",
+        };
+        Assert.Equal("📥 读值 温度显示.Value → {temp}", rv.DisplayText);
+        Assert.Equal("📥 读值（未配置）", new StepNode { Kind = StepKinds.ReadValue }.DisplayText);
+        Assert.Equal("存入变量 {temp}", rv.DetailText);
+
+        // 计算：{变量} = 表达式
+        var calc = new StepNode { Kind = StepKinds.Calc, VarName = "limit", CalcExpression = "{temp} * 2" };
+        Assert.Contains("limit", calc.DisplayText);
+        Assert.Contains("{temp} * 2", calc.DisplayText);
+        Assert.Contains("表达式：{temp} * 2", calc.DetailText);
+
+        // 条件：左值 运算符 右值 + 子步骤数
+        var cond = new StepNode
+        {
+            Kind = StepKinds.Condition,
+            ConditionLeft = "{temp}", ConditionOp = ConditionOps.Greater, ConditionRight = "80",
+            Children = { new StepNode { Kind = StepKinds.Delay, DelayMs = 100 } },
+        };
+        Assert.Contains("{temp}", cond.DisplayText);
+        Assert.Contains(ConditionOps.Greater, cond.DisplayText);
+        Assert.Contains("1 个子步骤", cond.DisplayText);
+        Assert.Contains("不满足=整段跳过", cond.DetailText);
+    }
+
+    [Fact]
+    public void Runner_CalcConditionFlow_DefaultVars_Accounted()
+    {
+        // 端到端（真实 STA 回放线程）：calc 存变量 → 条件满足 → 条件子步骤通知执行；
+        // 内置默认变量 last/lastOk/index/round/total 全程自动维护
+        var task = new RecordingTask
+        {
+            Name = "变量流测试",
+            Steps =
+            {
+                new StepNode { Kind = StepKinds.Calc, VarName = "x", CalcExpression = "2 + 3" },
+                new StepNode
+                {
+                    Kind = StepKinds.Condition,
+                    ConditionLeft = "{x}",
+                    ConditionOp = ConditionOps.GreaterOrEqual,
+                    ConditionRight = "5",
+                    Children = { new StepNode { Kind = StepKinds.Calc, VarName = "y", CalcExpression = "{x} * 10" } },
+                },
+            },
+        };
+        using var runner = new RecordingTaskRunner(task, _ => null);
+        var done = new ManualResetEventSlim();
+        runner.StateChanged += s =>
+        {
+            if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed or RecTaskRunState.Cancelled)
+                done.Set();
+        };
+        runner.Start();
+        Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+        Assert.Equal(RecTaskRunState.Completed, runner.Snapshot.State);
+
+        // 用户变量：calc 求值与条件子步骤内的传参引用
+        Assert.Equal("5", runner.Variables["x"]);
+        Assert.Equal("50", runner.Variables["y"]);
+        // 内置默认变量：total 启动即记（含条件子步骤，共 3 个启用步骤）；last/lastOk=条件子步骤（calc y=50）
+        Assert.Equal("3", runner.Variables["total"]);
+        Assert.Equal("50", runner.Variables["last"]);
+        Assert.Equal("True", runner.Variables["lastOk"]);
+        Assert.Equal("y = 50", task.Steps[1].Children[0].RunResult); // RunResult 记账
+    }
+
+    [Fact]
+    public void Runner_ConditionNotMet_SkipsChildren_LastStillOk()
+    {
+        // 条件不满足：子步骤整段跳过（不是失败），lastOk=True、last=不满足
+        var task = new RecordingTask
+        {
+            Name = "条件跳过测试",
+            Steps =
+            {
+                new StepNode
+                {
+                    Kind = StepKinds.Condition,
+                    ConditionLeft = "1", ConditionOp = ConditionOps.Greater, ConditionRight = "2",
+                    Children = { new StepNode { Kind = StepKinds.Calc, VarName = "never", CalcExpression = "1 / 0" } },
+                },
+            },
+        };
+        using var runner = new RecordingTaskRunner(task, _ => null);
+        var done = new ManualResetEventSlim();
+        runner.StateChanged += s =>
+        {
+            if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed or RecTaskRunState.Cancelled)
+                done.Set();
+        };
+        runner.Start();
+        Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+        Assert.Equal(RecTaskRunState.Completed, runner.Snapshot.State);
+        Assert.False(runner.Variables.ContainsKey("never")); // 子步骤未执行
+        Assert.Equal("不满足", runner.Variables["last"]);
+        Assert.Equal("True", runner.Variables["lastOk"]);
+    }
+
+    [Fact]
+    public void Runner_CalcFailure_SetsLastOkFalse_AndFailsTask()
+    {
+        // 除以 0：该步失败、任务中止、lastOk=False、last=错误文本（fail-closed 记账）
+        var task = new RecordingTask
+        {
+            Name = "计算失败测试",
+            Steps = { new StepNode { Kind = StepKinds.Calc, VarName = "bad", CalcExpression = "1 / 0" } },
+        };
+        using var runner = new RecordingTaskRunner(task, _ => null);
+        var done = new ManualResetEventSlim();
+        runner.StateChanged += s =>
+        {
+            if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed or RecTaskRunState.Cancelled)
+                done.Set();
+        };
+        runner.Start();
+        Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+        Assert.Equal(RecTaskRunState.Failed, runner.Snapshot.State);
+        Assert.Equal("False", runner.Variables["lastOk"]);
+        Assert.Contains("除以 0", runner.Variables["last"]);
+        Assert.False(runner.Variables.ContainsKey("bad")); // 失败步骤没写出变量
     }
 
     [Fact]

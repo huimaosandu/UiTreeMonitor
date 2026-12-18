@@ -141,6 +141,12 @@
                               ToolTip="运行到此步时右下角弹通知（默认=执行进度，可自定义文案），任务继续不等待"/>
                     <MenuItem Header="插入弹窗（💬 用户确认/输入）" Click="MenuInsertPrompt_Click"
                               ToolTip="运行到此步时暂停任务，弹窗等待用户确认（确定/是否）或输入（文本/数值）"/>
+                    <MenuItem Header="插入读值（📥 元素值存变量）" Click="MenuInsertReadValue_Click"
+                              ToolTip="启动随鼠标捕获：点蓝框烧杯选定元素 → 读属性值存入变量；后续步骤以 {变量名} 引用"/>
+                    <MenuItem Header="插入计算（🧮 表达式存变量）" Click="MenuInsertCalc_Click"
+                              ToolTip="算术表达式（可引用 {变量}）求值后存入新变量"/>
+                    <MenuItem Header="插入条件判断（🔀 满足才执行子步骤）" Click="MenuInsertCondition_Click"
+                              ToolTip="左值 运算符 右值（可引用 {变量}）；插入后 Shift 多选行按 Tab 移入作为子步骤"/>
                     <MenuItem Header="插入触发器（⚗ 元素监控）" Click="MenuInsertTrigger_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角烧杯按钮后弹编辑（录制中也可直接点烧杯）"/>
                     <Separator/>

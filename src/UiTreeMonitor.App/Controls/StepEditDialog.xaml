@@ -196,9 +196,78 @@
             <TextBox x:Name="TxtPromptText" Margin="0,2,0,8" Padding="2" TextWrapping="Wrap"
                      AcceptsReturn="True" Height="52" VerticalScrollBarVisibility="Auto"/>
             <TextBlock Text="输入框默认值（仅文本/数值模式）：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtPromptDefault" Margin="0,2,0,4" Padding="2"/>
+            <TextBox x:Name="TxtPromptDefault" Margin="0,2,0,8" Padding="2"/>
+            <TextBlock Text="存入变量名（仅文本/数值模式，可留空）：后续步骤以 {变量名} 引用用户输入" FontWeight="Bold" TextWrapping="Wrap"/>
+            <TextBox x:Name="TxtPromptVarName" Margin="0,2,0,4" Padding="2"/>
             <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
                        Text="执行语义：运行到此步暂停任务、弹出窗口等待用户应答；是/否与输入值记录在步骤结果里继续跑，用户点取消=该步失败、任务中止。"/>
+        </StackPanel>
+
+        <!-- 读值步骤：目标元素由烧杯捕获只读展示；读取属性 + 存入变量名 -->
+        <Grid Grid.Row="1" x:Name="PnlReadValue" Visibility="Collapsed" Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="目标元素：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,6"/>
+            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,6">
+                <TextBlock x:Name="LblReadElementName" Text="(未指定)" FontWeight="Bold" TextWrapping="Wrap"
+                           ToolTip="随鼠标捕获/录制中点蓝框右上角烧杯按钮捕获的元素"/>
+                <TextBlock x:Name="LblReadElementSpec" Foreground="#888888" FontSize="10" TextTrimming="CharacterEllipsis"
+                           ToolTipService.ShowDuration="30000"/>
+            </StackPanel>
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="读取属性：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,6"/>
+            <ComboBox Grid.Row="1" Grid.Column="1" x:Name="CboReadProperty" Margin="0,0,0,6">
+                <ComboBoxItem Content="Value（ValuePattern 值）" IsSelected="True"/>
+                <ComboBoxItem Content="Name（元素名称）"/>
+                <ComboBoxItem Content="RangeValue（数值）"/>
+                <ComboBoxItem Content="ToggleState（开关状态）"/>
+                <ComboBoxItem Content="ExpandCollapseState（展开状态）"/>
+                <ComboBoxItem Content="IsEnabled（是否启用）"/>
+            </ComboBox>
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="存入变量名：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,4"/>
+            <TextBox Grid.Row="2" Grid.Column="1" x:Name="TxtReadVarName" Margin="0,0,0,4" Padding="2"
+                     ToolTip="字母/下划线开头，仅字母数字下划线；后续步骤用 {变量名} 引用该值"/>
+        </Grid>
+
+        <!-- 计算步骤：算术表达式（可引用 {变量}）→ 结果存变量 -->
+        <StackPanel Grid.Row="1" x:Name="PnlCalc" Visibility="Collapsed" Margin="0,0,0,6">
+            <TextBlock Text="存入变量名：" FontWeight="Bold"/>
+            <TextBox x:Name="TxtCalcVarName" Margin="0,2,0,8" Padding="2"
+                     ToolTip="字母/下划线开头，仅字母数字下划线"/>
+            <TextBlock Text="算术表达式（+ - * / % 和括号，可引用 {变量}）：" FontWeight="Bold"/>
+            <TextBox x:Name="TxtCalcExpression" Margin="0,2,0,4" Padding="2"
+                     ToolTip="例：({a} + {b}) * 2  或  {limit} * 1.5"/>
+            <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
+                       Text="执行语义：运行到此步先替换 {变量}，再算术求值（除以 0 = 该步失败）；结果以数字存入变量，供条件判断和动作参数使用。内置变量：{last}=上一步结果、{lastOk}=上一步是否成功、{index}=当前序号、{round}=循环轮次、{total}=总步骤数。"/>
+        </StackPanel>
+
+        <!-- 条件判断：左值 运算符 右值（可引用 {变量} 与算式）；满足才执行子步骤 -->
+        <StackPanel Grid.Row="1" x:Name="PnlCondition" Visibility="Collapsed" Margin="0,0,0,6">
+            <TextBlock Text="左值（数值 / 文本 / {变量} / 算式，内置变量 last/lastOk/index/round/total 可直接引用）：" FontWeight="Bold" TextWrapping="Wrap"/>
+            <TextBox x:Name="TxtCondLeft" Margin="0,2,0,6" Padding="2" ToolTip="例：{total} * 2 或 文本或纯数值"/>
+            <TextBlock Text="比较运算符：" FontWeight="Bold"/>
+            <ComboBox x:Name="CboCondOp" Margin="0,2,0,6" SelectedIndex="0">
+                <ComboBoxItem Content="= 等于"/>
+                <ComboBoxItem Content="≠ 不等于"/>
+                <ComboBoxItem Content="&gt; 大于（数值比较）"/>
+                <ComboBoxItem Content="≥ 大于等于（数值比较）"/>
+                <ComboBoxItem Content="&lt; 小于（数值比较）"/>
+                <ComboBoxItem Content="≤ 小于等于（数值比较）"/>
+                <ComboBoxItem Content="包含（文本比较）"/>
+            </ComboBox>
+            <TextBlock Text="右值（数值 / 文本 / {变量} / 算式）：" FontWeight="Bold"/>
+            <TextBox x:Name="TxtCondRight" Margin="0,2,0,4" Padding="2"/>
+            <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
+                       Text="执行语义：运行到此步求值两侧（{变量} 替换后含算术符号则按表达式算），满足=执行子步骤（插入后 Shift 多选行按 Tab 移入），不满足=整段跳过继续。"/>
         </StackPanel>
 
         <TextBlock Grid.Row="2" x:Name="TxtError" Foreground="Red" FontSize="11" Margin="0,2,0,4" TextWrapping="Wrap"/>

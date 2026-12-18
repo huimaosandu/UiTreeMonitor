@@ -46,6 +46,8 @@ public sealed class TaskRunSnapshot
 /// - trigger：轮询元素属性，条件满足后执行子步骤（无子步骤=纯等待点）；超时失败
 /// - screenshot：按 spec 重定位目标元素 → 置前 + 高亮框感知 → 截图保存
 /// - notify：弹 Windows 弹窗通知（发后即忘）；prompt：模态等待用户确认/输入（取消=失败）
+/// - readvalue/calc：读元素属性 / 算术表达式 → 存任务变量；condition：满足条件才执行子步骤
+/// - 变量经 {名} 在动作参数、条件两侧、表达式里引用（任务运行内共享）
 /// </summary>
 public sealed class RecordingTaskRunner : IDisposable
 {
@@ -59,6 +61,14 @@ public sealed class RecordingTaskRunner : IDisposable
     private readonly ActionReplayer _replayer = new();
     /// <summary>最近一次元素解析的附注（weak 定位原因）；空串=正常定位。</summary>
     private string _resolveNote = "";
+    /// <summary>任务变量（readvalue/calc/prompt-input 步骤写入；动作参数与条件两侧经 {名} 引用）。
+    /// 名不区分大小写；一次任务运行内共享，启动时清空。
+    /// ★ 内置默认变量（每步自动维护，用户直接 {名} 引用）：last=最近一步结果 / lastOk=最近一步是否成功
+    /// index=当前步骤序号(1起) / round=当前循环轮次(0=循环外) / total=启用步骤总数。</summary>
+    private readonly Dictionary<string, string> _vars = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>任务变量只读视图（测试/UI 展示用；运行期间在后台线程写入）。</summary>
+    public IReadOnlyDictionary<string, string> Variables => _vars;
 
     public RecordingTask Task { get; }
     public Guid TaskId => Task.Id;
@@ -102,7 +112,9 @@ public sealed class RecordingTaskRunner : IDisposable
     private void Run()
     {
         Set(RecTaskRunState.Running, "启动");
+        _vars.Clear();
         var flat = FlattenEnabled(Task.Steps).ToList();
+        _vars["total"] = flat.Count.ToString(); // 内置默认变量
         var index = 0;
         try
         {
@@ -133,7 +145,24 @@ public sealed class RecordingTaskRunner : IDisposable
         index = Math.Max(index, 0);
         var myIndex = flat.IndexOf(node);
         if (myIndex >= 0) index = myIndex;
+        // 内置默认变量：当前步骤序号（1 起）与循环轮次
+        _vars["index"] = (index + 1).ToString();
+        _vars["round"] = round.ToString();
 
+        try
+        {
+            ExecuteKind(node, flat, ref index, round);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 last（任务随即中止）
+            throw;
+        }
+    }
+
+    /// <summary>按 Kind 分派执行（失败记账由 ExecuteNode 的 catch 统一处理）。</summary>
+    private void ExecuteKind(StepNode node, List<StepNode> flat, ref int index, int round)
+    {
         switch (node.Kind)
         {
             case StepKinds.Action:
@@ -195,6 +224,20 @@ public sealed class RecordingTaskRunner : IDisposable
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
                 ExecutePrompt(node);
                 break;
+
+            case StepKinds.ReadValue:
+                Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
+                ExecuteReadValue(node);
+                break;
+
+            case StepKinds.Calc:
+                Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
+                ExecuteCalc(node);
+                break;
+
+            case StepKinds.Condition:
+                ExecuteCondition(node, flat, ref index, round);
+                break;
         }
     }
 
@@ -216,6 +259,7 @@ public sealed class RecordingTaskRunner : IDisposable
         {
             _ui.Notify(title, text);
             node.RunResult = $"已通知：{Brief(text)}";
+            SetLastVars(true, text);
             AppLog.Write("TASK", $"Notify step OK: {title} / {text}");
         }
         catch (Exception ex)
@@ -248,6 +292,11 @@ public sealed class RecordingTaskRunner : IDisposable
                 PromptModes.Number => $"用户输入：{answer.Input ?? ""}",
                 _ => "用户已确认",
             };
+            SetLastVars(true, node.PromptMode is PromptModes.Text or PromptModes.Number ? answer.Input ?? "" : node.RunResult);
+            // 输入类弹窗可指定变量名：把用户输入存入任务变量（传参/条件判断引用）
+            if (node.PromptMode is PromptModes.Text or PromptModes.Number
+                && TaskExpression.IsValidVarName(node.VarName) && answer.Input is not null)
+                _vars[node.VarName] = answer.Input;
             AppLog.Write("TASK", $"Prompt step answered: mode={node.PromptMode} confirmed={answer.Confirmed} input={answer.Input}");
             if (node.PromptMode == PromptModes.Number
                 && !double.TryParse(answer.Input, out _))
@@ -260,6 +309,108 @@ public sealed class RecordingTaskRunner : IDisposable
         {
             throw new InvalidOperationException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
         }
+    }
+
+    /// <summary>内置默认变量记账：last=最近一步结果文本、lastOk=是否成功（True/False）。
+    /// 产出结果的步骤（动作/读值/计算/条件/弹窗/通知/截图）在成功路径调用；失败由 ExecuteNode catch 统一记。</summary>
+    private void SetLastVars(bool ok, string resultText)
+    {
+        _vars["last"] = resultText ?? "";
+        _vars["lastOk"] = ok ? "True" : "False";
+    }
+
+    /// <summary>读值步骤：按 spec 定位元素读属性值 → 存入任务变量 {VarName}（后续步骤以 {名} 引用）。</summary>
+    private void ExecuteReadValue(StepNode node)
+    {
+        if (!TaskExpression.IsValidVarName(node.VarName))
+            throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
+        var t = node.ReadValueTarget;
+        if (t is null || string.IsNullOrEmpty(t.ElementSpec))
+            throw new InvalidOperationException("读值步骤未配置目标元素");
+
+        if (!TryReadProperty(_elementResolver, t.ElementSpec, t.Property, out var value))
+        {
+            var note = Uia.PlaybackResolve.Detail;
+            throw new InvalidOperationException($"读值目标元素未找到: {t.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
+        }
+        _vars[node.VarName] = value ?? "";
+        node.RunResult = $"{node.VarName} = {value ?? "(空)"}";
+        SetLastVars(true, value ?? "");
+        AppLog.Write("TASK", $"ReadValue step OK: '{t.ElementName}'.{t.Property} → {{{node.VarName}}} = {value}");
+    }
+
+    /// <summary>计算步骤：{变量} 替换后算术求值（+ - * / % 括号）→ 结果存入任务变量。</summary>
+    private void ExecuteCalc(StepNode node)
+    {
+        if (!TaskExpression.IsValidVarName(node.VarName))
+            throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
+        if (string.IsNullOrWhiteSpace(node.CalcExpression))
+            throw new InvalidOperationException("计算步骤未配置表达式");
+        var value = TaskExpression.SubstituteAndEval(node.CalcExpression, _vars);
+        var text = value.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+        _vars[node.VarName] = text;
+        node.RunResult = $"{node.VarName} = {text}";
+        SetLastVars(true, text);
+        AppLog.Write("TASK", $"Calc step OK: {node.CalcExpression} → {{{node.VarName}}} = {text}");
+    }
+
+    /// <summary>条件判断步骤：左值 条件 右值（两侧先 {变量} 替换，含算术符号再按表达式求值）；
+    /// 满足才执行子步骤，不满足整段跳过（不是失败）。数值两侧可解析则按数值比较（= ≠ > ≥ < ≤），否则按字符串。</summary>
+    private void ExecuteCondition(StepNode node, List<StepNode> flat, ref int index, int round)
+    {
+        var left = ResolveOperand(node.ConditionLeft);
+        var right = ResolveOperand(node.ConditionRight);
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        bool met;
+        switch (node.ConditionOp)
+        {
+            case ConditionOps.Contains:
+                met = left.Contains(right, StringComparison.Ordinal);
+                break;
+            case ConditionOps.Equal:
+            case ConditionOps.NotEqual:
+            {
+                double l = 0, r = 0;
+                var numeric = double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out l)
+                    && double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out r);
+                var eq = numeric ? l == r : string.Equals(left, right, StringComparison.Ordinal);
+                met = node.ConditionOp == ConditionOps.Equal ? eq : !eq;
+                break;
+            }
+            default: // > ≥ < ≤：两侧须为数值（fail-closed，文本排序没意义）
+            {
+                if (!double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out var l)
+                    || !double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out var r))
+                    throw new InvalidOperationException($"条件 {node.ConditionOp} 需要两侧都是数值（左='{left}' 右='{right}'）");
+                met = node.ConditionOp switch
+                {
+                    ConditionOps.GreaterOrEqual => l >= r,
+                    ConditionOps.Less => l < r,
+                    ConditionOps.LessOrEqual => l <= r,
+                    _ => l > r,
+                };
+                break;
+            }
+        }
+
+        node.RunResult = $"{left} {node.ConditionOp} {right} → {(met ? "满足" : "不满足，跳过子步骤")}";
+        SetLastVars(true, met ? "满足" : "不满足"); // 步骤本身执行成功；满足与否看 last
+        AppLog.Write("TASK", $"Condition step: '{left}' {node.ConditionOp} '{right}' → {(met ? "MET" : "NOT met")}");
+        if (!met) return;
+        foreach (var child in node.Children)
+            ExecuteNode(child, flat, ref index, round);
+    }
+
+    /// <summary>条件操作数求值：{变量} 替换；替换后含算术符号再按表达式求值（如 "{limit} * 2"），
+    /// 否则原样返回（纯数值或文本）。</summary>
+    private string ResolveOperand(string raw)
+    {
+        var text = TaskExpression.Substitute(raw, _vars).Trim();
+        if (text.IndexOfAny(['+', '*', '/', '%']) >= 0
+            || (text.IndexOf('-') > 0)) // 负号开头是数值字面量，不作表达式处理
+            return TaskExpression.Eval(text).ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+        return text;
     }
 
     /// <summary>元素名压成单行并截断（步骤结果记账用，同 StepNode.Brief）。</summary>
@@ -298,6 +449,17 @@ public sealed class RecordingTaskRunner : IDisposable
                     AppLog.Write("TASK", $"Action step resolve note: {resolveNote}");
                 _resolveNote = resolveNote;
             }
+            // ★ 传参：字符串参数里的 {变量} 引用（读值/计算/弹窗输入产生的任务变量）在执行前替换，
+            //   写类动作的写后回读期望值同样取替换后的参数，语义一致
+            if (_vars.Count > 0 && record.Parameters is { Length: > 0 })
+            {
+                var substituted = new object?[record.Parameters.Length];
+                for (var i = 0; i < record.Parameters.Length; i++)
+                    substituted[i] = record.Parameters[i] is string s && s.Contains('{', StringComparison.Ordinal)
+                        ? TaskExpression.Substitute(s, _vars)
+                        : record.Parameters[i];
+                record = record with { Parameters = substituted };
+            }
             // ★ 写类动作（Value/RangeValue/Toggle/ExpandCollapse）回读需要"动作前基线"，
             //   必须在执行前采样（Toggle 状态切没切换要和动作前比）
             var writeProp = needsElement ? Uia.EffectProbe.WriteBackProperty(record.PatternName, record.MethodName) : null;
@@ -319,6 +481,7 @@ public sealed class RecordingTaskRunner : IDisposable
             if (ok && needsElement)
                 result = VerifyAfterAction(record, writeProp, preWriteValue, probeBaseline, result ?? "");
             node.Action = record with { Success = ok, Result = result };
+            SetLastVars(ok, result ?? ""); // 内置变量：动作结果进 last
             AppLog.Write("TASK", $"Action step {(ok ? "OK" : "FAIL")}: {record.PatternName}.{record.MethodName} → {result}");
             if (!ok) throw new InvalidOperationException(result ?? "执行失败");
         }
@@ -430,10 +593,11 @@ public sealed class RecordingTaskRunner : IDisposable
             Sleep(ScreenFlash.FlashMs);
             _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
 
-            var (ok, file) = ScreenCapture.CaptureRegion(el.BoundingRectangle, node.ScreenshotDir);
-            if (!ok)
-                throw new InvalidOperationException($"截图失败: {file}");
-            AppLog.Write("TASK", $"Screenshot step OK: '{node.ScreenshotName}' → {file}");
+            var (shotOk, shotFile) = ScreenCapture.CaptureRegion(el.BoundingRectangle, node.ScreenshotDir);
+            if (!shotOk)
+                throw new InvalidOperationException($"截图失败: {shotFile}");
+            SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last
+            AppLog.Write("TASK", $"Screenshot step OK: '{node.ScreenshotName}' → {shotFile}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -474,6 +638,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 if (t.Condition == "Changed" && !hasBaseline) { /* 首读作基线，不触发 */ }
                 if (met)
                 {
+                    SetLastVars(true, value); // 内置变量：触发时读到值进 last
                     AppLog.Write("TASK", $"Trigger MET: '{t.ElementName}' {t.Property} = '{value}' → 执行子步骤 {node.Children.Count} 个");
                     foreach (var child in node.Children)
                         ExecuteNode(child, flat, ref index, round: round);

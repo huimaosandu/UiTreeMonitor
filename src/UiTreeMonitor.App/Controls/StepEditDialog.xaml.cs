@@ -35,6 +35,9 @@ public partial class StepEditDialog : Window
             StepKinds.Screenshot => "编辑截图步骤",
             StepKinds.Notification => "编辑通知步骤",
             StepKinds.Prompt => "编辑弹窗步骤",
+            StepKinds.ReadValue => "编辑读值步骤",
+            StepKinds.Calc => "编辑计算步骤",
+            StepKinds.Condition => "编辑条件判断",
             _ => "编辑步骤",
         };
 
@@ -129,6 +132,39 @@ public partial class StepEditDialog : Window
                 TxtPromptTitle.Text = node.PromptTitle;
                 TxtPromptText.Text = node.PromptText;
                 TxtPromptDefault.Text = node.PromptDefault;
+                TxtPromptVarName.Text = node.VarName;
+                break;
+
+            case StepKinds.ReadValue:
+                PnlReadValue.Visibility = Visibility.Visible;
+                // 目标元素：新建=烧杯刚捕获的元素；编辑=已保存的读值配置
+                var rvSpec = !string.IsNullOrEmpty(node.ReadValueTarget?.ElementSpec) ? node.ReadValueTarget.ElementSpec : _elementSpec;
+                var rvName = !string.IsNullOrEmpty(node.ReadValueTarget?.ElementName) ? node.ReadValueTarget.ElementName : _elementName;
+                LblReadElementName.Text = string.IsNullOrEmpty(rvName) ? "(未指定)" : rvName;
+                LblReadElementSpec.Text = rvSpec;
+                _elementSpecUsed = rvSpec;
+                CboReadProperty.SelectedIndex = (node.ReadValueTarget?.Property ?? "Value") switch
+                {
+                    "Name" => 1, "RangeValue" => 2, "ToggleState" => 3, "ExpandCollapseState" => 4, "IsEnabled" => 5, _ => 0,
+                };
+                TxtReadVarName.Text = node.VarName;
+                break;
+
+            case StepKinds.Calc:
+                PnlCalc.Visibility = Visibility.Visible;
+                TxtCalcVarName.Text = node.VarName;
+                TxtCalcExpression.Text = node.CalcExpression;
+                break;
+
+            case StepKinds.Condition:
+                PnlCondition.Visibility = Visibility.Visible;
+                TxtCondLeft.Text = node.ConditionLeft;
+                TxtCondRight.Text = node.ConditionRight;
+                CboCondOp.SelectedIndex = node.ConditionOp switch
+                {
+                    ConditionOps.NotEqual => 1, ConditionOps.Greater => 2, ConditionOps.GreaterOrEqual => 3,
+                    ConditionOps.Less => 4, ConditionOps.LessOrEqual => 5, ConditionOps.Contains => 6, _ => 0,
+                };
                 break;
         }
     }
@@ -292,6 +328,55 @@ public partial class StepEditDialog : Window
                 _node.PromptTitle = TxtPromptTitle.Text.Trim();
                 _node.PromptText = TxtPromptText.Text.Trim();
                 _node.PromptDefault = TxtPromptDefault.Text.Trim();
+                var promptVar = TxtPromptVarName.Text.Trim();
+                if (promptVar.Length > 0 && !Core.Tasks.TaskExpression.IsValidVarName(promptVar))
+                { TxtError.Text = "变量名不合法：须字母/下划线开头，仅字母数字下划线"; return; }
+                _node.VarName = promptVar;
+                break;
+
+            case StepKinds.ReadValue:
+                if (string.IsNullOrEmpty(_elementSpecUsed)) { TxtError.Text = "目标元素未捕获（捕获中点蓝框烧杯按钮）"; return; }
+                if (!Core.Tasks.TaskExpression.IsValidVarName(TxtReadVarName.Text.Trim()))
+                { TxtError.Text = "变量名不合法：须字母/下划线开头，仅字母数字下划线"; return; }
+                _node.ReadValueTarget = new ReadValueSpec
+                {
+                    ElementSpec = _elementSpecUsed,
+                    ElementName = string.IsNullOrEmpty(_elementName)
+                        ? (string.IsNullOrEmpty(LblReadElementName.Text) || LblReadElementName.Text == "(未指定)" ? "(元素)" : LblReadElementName.Text)
+                        : _elementName,
+                    Property = CboReadProperty.SelectedIndex switch
+                    {
+                        1 => "Name", 2 => "RangeValue", 3 => "ToggleState", 4 => "ExpandCollapseState", 5 => "IsEnabled", _ => "Value",
+                    },
+                };
+                _node.VarName = TxtReadVarName.Text.Trim();
+                break;
+
+            case StepKinds.Calc:
+                if (!Core.Tasks.TaskExpression.IsValidVarName(TxtCalcVarName.Text.Trim()))
+                { TxtError.Text = "变量名不合法：须字母/下划线开头，仅字母数字下划线"; return; }
+                if (string.IsNullOrWhiteSpace(TxtCalcExpression.Text)) { TxtError.Text = "请填写算术表达式"; return; }
+                // 可静态校验的纯字面量表达式直接试算（含 {变量} 的只能运行期校验）
+                var expr = TxtCalcExpression.Text.Trim();
+                if (!Core.Tasks.TaskExpression.VarPattern.IsMatch(expr))
+                {
+                    try { _ = Core.Tasks.TaskExpression.Eval(expr); }
+                    catch (Exception ex) { TxtError.Text = $"表达式无效：{ex.Message}"; return; }
+                }
+                _node.VarName = TxtCalcVarName.Text.Trim();
+                _node.CalcExpression = expr;
+                break;
+
+            case StepKinds.Condition:
+                if (string.IsNullOrWhiteSpace(TxtCondLeft.Text) || string.IsNullOrWhiteSpace(TxtCondRight.Text))
+                { TxtError.Text = "左值与右值都不能为空"; return; }
+                _node.ConditionLeft = TxtCondLeft.Text.Trim();
+                _node.ConditionOp = CboCondOp.SelectedIndex switch
+                {
+                    1 => ConditionOps.NotEqual, 2 => ConditionOps.Greater, 3 => ConditionOps.GreaterOrEqual,
+                    4 => ConditionOps.Less, 5 => ConditionOps.LessOrEqual, 6 => ConditionOps.Contains, _ => ConditionOps.Equal,
+                };
+                _node.ConditionRight = TxtCondRight.Text.Trim();
                 break;
         }
         Saved = true;
