@@ -1960,28 +1960,10 @@ public partial class RecordingPanel : UserControl
         }
     }
 
-    /// <summary>深拷贝步骤树（保存任务时快照，回放不污染编辑中的树）。</summary>
-    private static List<StepNode> CloneSteps(IEnumerable<StepNode> nodes)
-    {
-        var result = new List<StepNode>();
-        foreach (var n in nodes)
-        {
-            result.Add(new StepNode
-            {
-                Id = n.Id,
-                Kind = n.Kind,
-                IsEnabled = n.IsEnabled,
-                Action = n.Action,
-                LoopCount = n.LoopCount,
-                LoopIntervalMs = n.LoopIntervalMs,
-                DelayMs = n.DelayMs,
-                TriggerAt = n.TriggerAt,
-                Trigger = n.Trigger,
-                Children = CloneSteps(n.Children),
-            });
-        }
-        return result;
-    }
+    /// <summary>深拷贝步骤树（保存任务时快照，回放不污染编辑中的树）。
+    /// 字段清单收口在 StepNode.Clone（Core）——此处手抄字段清单曾漏掉 20+ 字段，保存即丢配置。</summary>
+    private static List<StepNode> CloneSteps(IEnumerable<StepNode> nodes) =>
+        nodes.Select(n => n.Clone()).ToList();
 
     private double GetSpeedMultiplier() => CboSpeed.SelectedIndex switch
     {

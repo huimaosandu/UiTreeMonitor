@@ -70,6 +70,14 @@ public sealed class ElementTriggerSpec
     public int TimeoutSec { get; set; } = 60;
     /// <summary>轮询间隔毫秒。</summary>
     public int PollIntervalMs { get; set; } = 300;
+
+    /// <summary>深拷贝（保存任务的步骤克隆用；新增字段必须同步加进 Clone——漏字段=保存即静默丢配置）。</summary>
+    public ElementTriggerSpec Clone() => new()
+    {
+        ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
+        Condition = Condition, ExpectedValue = ExpectedValue,
+        TimeoutSec = TimeoutSec, PollIntervalMs = PollIntervalMs,
+    };
 }
 
 /// <summary>读值步骤的目标配置（spec + 属性；与触发器配置同构但独立，避免 Trigger 字段语义混淆）。</summary>
@@ -81,6 +89,12 @@ public sealed class ReadValueSpec
     public string ElementName { get; set; } = "";
     /// <summary>读取属性：Name / Value / RangeValue / ToggleState / ExpandCollapseState / IsEnabled</summary>
     public string Property { get; set; } = "Value";
+
+    /// <summary>深拷贝（同 ElementTriggerSpec.Clone 的新增字段纪律）。</summary>
+    public ReadValueSpec Clone() => new()
+    {
+        ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
+    };
 }
 
 /// <summary>树形步骤节点（loop/trigger/condition 可含子步骤=多层嵌套）。</summary>
@@ -118,6 +132,26 @@ public sealed class StepNode
     public string ConditionOp { get; set; } = ConditionOps.Equal;   // Kind=condition 比较运算符（ConditionOps）
     public string ConditionRight { get; set; } = "";     // Kind=condition 右值（数值/文本/{变量}）
     public List<StepNode> Children { get; set; } = new(); // loop/trigger/condition 子步骤
+
+    /// <summary>深拷贝（保存任务=对内存树做快照，克隆漏字段=配置静默丢失。
+    /// ★ 新增属性必须同步加进此处——这是字段清单与模型定义唯一的就近对照点）。</summary>
+    public StepNode Clone() => new()
+    {
+        Id = Id, Kind = Kind, IsEnabled = IsEnabled,
+        Action = Action,                       // ActionRecord 不可变使用：录制后不再改写，共享引用安全
+        LoopCount = LoopCount, LoopIntervalMs = LoopIntervalMs,
+        LoopEndMode = LoopEndMode, LoopDurationMs = LoopDurationMs, LoopDeadline = LoopDeadline,
+        DelayMs = DelayMs, TriggerAt = TriggerAt,
+        Trigger = Trigger?.Clone(),
+        ScreenshotSpec = ScreenshotSpec, ScreenshotName = ScreenshotName,
+        ScreenshotDir = ScreenshotDir, ScreenshotFile = ScreenshotFile,
+        NotifyTitle = NotifyTitle, NotifyText = NotifyText, NotifyDurationSec = NotifyDurationSec,
+        PromptMode = PromptMode, PromptTitle = PromptTitle, PromptText = PromptText, PromptDefault = PromptDefault,
+        ReadValueTarget = ReadValueTarget?.Clone(),
+        VarName = VarName, VarValue = VarValue, CalcExpression = CalcExpression,
+        ConditionLeft = ConditionLeft, ConditionOp = ConditionOp, ConditionRight = ConditionRight,
+        Children = Children.ConvertAll(c => c.Clone()),
+    };
 
     /// <summary>最近一次运行结果（通知/弹窗步骤的应答与输入；非序列化——运行态不入任务文件）。</summary>
     [JsonIgnore]

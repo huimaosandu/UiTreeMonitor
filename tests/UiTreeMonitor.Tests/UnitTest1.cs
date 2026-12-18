@@ -1456,4 +1456,101 @@ public class RecordingTaskTests
         Assert.Equal("30s", StepNode.FormatDuration(30_000));
         Assert.Equal("1500ms", StepNode.FormatDuration(1_500));
     }
+
+    [Fact]
+    public void Clone_FullField_DeepCopy()
+    {
+        // 回归：保存任务曾手抄字段清单（CloneSteps）漏掉 20+ 字段——截图/通知/弹窗/计算/条件/变量保存即静默丢失。
+        // 字段清单已收口在 StepNode.Clone；本测试把每个字段设成非默认值再克隆比对，新增字段漏拷会在这里爆红。
+        var node = new StepNode
+        {
+            Kind = StepKinds.Action,
+            IsEnabled = false,
+            Action = new ActionRecord
+            {
+                Timestamp = new DateTime(2026, 12, 18, 20, 38, 46),
+                ElementPath = "coord:v1|2400,500",
+                ElementName = "目标元素",
+                PatternName = "InvokePattern",
+                MethodName = "Invoke",
+                Success = true,
+                Result = "OK",
+            },
+            LoopCount = 7, LoopIntervalMs = 111,
+            LoopEndMode = LoopEndModes.Duration, LoopDurationMs = 123_000,
+            LoopDeadline = new DateTime(2026, 12, 31, 23, 59, 0),
+            DelayMs = 321, TriggerAt = new DateTime(2027, 1, 1, 0, 1, 2),
+            Trigger = new ElementTriggerSpec
+            {
+                ElementSpec = "spec:v2|a", ElementName = "触发目标", Property = "Name",
+                Condition = "Contains", ExpectedValue = "关键字", TimeoutSec = 9, PollIntervalMs = 77,
+            },
+            ScreenshotSpec = "spec:v2|b", ScreenshotName = "截图名",
+            ScreenshotDir = @"D:\shots", ScreenshotFile = "{shot}",
+            NotifyTitle = "通知题", NotifyText = "通知文", NotifyDurationSec = 9,
+            PromptMode = PromptModes.Text, PromptTitle = "弹窗题", PromptText = "弹窗文", PromptDefault = "默认值",
+            ReadValueTarget = new ReadValueSpec { ElementSpec = "spec:v2|c", ElementName = "读值目标", Property = "Value" },
+            VarName = "v", VarValue = "字面值", CalcExpression = "{v} * 2",
+            ConditionLeft = "{v}", ConditionOp = ConditionOps.GreaterOrEqual, ConditionRight = "42",
+            Children = { new StepNode { Kind = StepKinds.Delay, DelayMs = 66 } },
+        };
+
+        var clone = node.Clone();
+
+        // 全字段相等
+        Assert.NotSame(node, clone);
+        Assert.Equal(node.Id, clone.Id);                  // 保存快照保持身份（同名步骤去重等依赖）
+        Assert.Equal(StepKinds.Action, clone.Kind);
+        Assert.False(clone.IsEnabled);
+        Assert.Same(node.Action, clone.Action);           // ActionRecord 录制后只读，共享引用
+        Assert.Equal(7, clone.LoopCount);
+        Assert.Equal(111, clone.LoopIntervalMs);
+        Assert.Equal(LoopEndModes.Duration, clone.LoopEndMode);
+        Assert.Equal(123_000, clone.LoopDurationMs);
+        Assert.Equal(new DateTime(2026, 12, 31, 23, 59, 0), clone.LoopDeadline);
+        Assert.Equal(321, clone.DelayMs);
+        Assert.Equal(new DateTime(2027, 1, 1, 0, 1, 2), clone.TriggerAt);
+        Assert.NotNull(clone.Trigger);
+        Assert.Equal("spec:v2|a", clone.Trigger!.ElementSpec);
+        Assert.Equal("触发目标", clone.Trigger.ElementName);
+        Assert.Equal("Name", clone.Trigger.Property);
+        Assert.Equal("Contains", clone.Trigger.Condition);
+        Assert.Equal("关键字", clone.Trigger.ExpectedValue);
+        Assert.Equal(9, clone.Trigger.TimeoutSec);
+        Assert.Equal(77, clone.Trigger.PollIntervalMs);
+        Assert.Equal("spec:v2|b", clone.ScreenshotSpec);
+        Assert.Equal("截图名", clone.ScreenshotName);
+        Assert.Equal(@"D:\shots", clone.ScreenshotDir);
+        Assert.Equal("{shot}", clone.ScreenshotFile);
+        Assert.Equal("通知题", clone.NotifyTitle);
+        Assert.Equal("通知文", clone.NotifyText);
+        Assert.Equal(9, clone.NotifyDurationSec);
+        Assert.Equal(PromptModes.Text, clone.PromptMode);
+        Assert.Equal("弹窗题", clone.PromptTitle);
+        Assert.Equal("弹窗文", clone.PromptText);
+        Assert.Equal("默认值", clone.PromptDefault);
+        Assert.NotNull(clone.ReadValueTarget);
+        Assert.Equal("spec:v2|c", clone.ReadValueTarget!.ElementSpec);
+        Assert.Equal("读值目标", clone.ReadValueTarget.ElementName);
+        Assert.Equal("Value", clone.ReadValueTarget.Property);
+        Assert.Equal("v", clone.VarName);
+        Assert.Equal("字面值", clone.VarValue);
+        Assert.Equal("{v} * 2", clone.CalcExpression);
+        Assert.Equal("{v}", clone.ConditionLeft);
+        Assert.Equal(ConditionOps.GreaterOrEqual, clone.ConditionOp);
+        Assert.Equal("42", clone.ConditionRight);
+        Assert.Single(clone.Children);
+        Assert.Equal(66, clone.Children[0].DelayMs);
+
+        // 深拷贝：改克隆不污染原件（嵌套 spec / 子步骤都是独立实例）
+        Assert.NotSame(node.Trigger, clone.Trigger);
+        Assert.NotSame(node.ReadValueTarget, clone.ReadValueTarget);
+        Assert.NotSame(node.Children[0], clone.Children[0]);
+        clone.Trigger.ExpectedValue = "改动";
+        clone.ReadValueTarget.Property = "改动";
+        clone.Children[0].DelayMs = 999;
+        Assert.Equal("关键字", node.Trigger!.ExpectedValue);
+        Assert.Equal("Value", node.ReadValueTarget!.Property);
+        Assert.Equal(66, node.Children[0].DelayMs);
+    }
 }
