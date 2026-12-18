@@ -33,6 +33,8 @@ public partial class StepEditDialog : Window
             StepKinds.Timer => "编辑定时器",
             StepKinds.Trigger => "编辑元素触发器",
             StepKinds.Screenshot => "编辑截图步骤",
+            StepKinds.Notification => "编辑通知步骤",
+            StepKinds.Prompt => "编辑弹窗步骤",
             _ => "编辑步骤",
         };
 
@@ -111,6 +113,23 @@ public partial class StepEditDialog : Window
                 _elementSpecUsed = shotSpec;
                 TxtShotDir.Text = node.ScreenshotDir;
                 break;
+
+            case StepKinds.Notification:
+                PnlNotify.Visibility = Visibility.Visible;
+                TxtNotifyTitle.Text = node.NotifyTitle;
+                TxtNotifyText.Text = node.NotifyText;
+                break;
+
+            case StepKinds.Prompt:
+                PnlPrompt.Visibility = Visibility.Visible;
+                CboPromptMode.SelectedIndex = node.PromptMode switch
+                {
+                    PromptModes.YesNo => 1, PromptModes.Text => 2, PromptModes.Number => 3, _ => 0,
+                };
+                TxtPromptTitle.Text = node.PromptTitle;
+                TxtPromptText.Text = node.PromptText;
+                TxtPromptDefault.Text = node.PromptDefault;
+                break;
         }
     }
 
@@ -168,7 +187,9 @@ public partial class StepEditDialog : Window
     /// <summary>结束条件下拉切换：显示对应输入区（次数/时长/截至时间）。</summary>
     private void CboLoopEnd_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        // 非 Loop 步骤不会打开 PnlLoop，但构造期其他 Kind 不会触发本事件（CboLoopEnd 不在可视树不产生选择变化）
+        // ★ XAML 里 CboLoopEnd 带 SelectedIndex="0"，InitializeComponent 解析到这一行就触发本事件，
+        //   而此时 PnlLoopCount/PnlLoopDuration/PnlLoopDeadline（声明在其后）尚未创建 → 构造期必须放行
+        if (PnlLoopCount is null || PnlLoopDuration is null || PnlLoopDeadline is null) return;
         PnlLoopCount.Visibility = CboLoopEnd.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
         PnlLoopDuration.Visibility = CboLoopEnd.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
         PnlLoopDeadline.Visibility = CboLoopEnd.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
@@ -256,6 +277,21 @@ public partial class StepEditDialog : Window
                     ? (string.IsNullOrEmpty(LblShotElementName.Text) || LblShotElementName.Text == "(未指定)" ? "(元素)" : LblShotElementName.Text)
                     : _elementName;
                 _node.ScreenshotDir = dir;
+                break;
+
+            case StepKinds.Notification:
+                _node.NotifyTitle = TxtNotifyTitle.Text.Trim();
+                _node.NotifyText = TxtNotifyText.Text.Trim();
+                break;
+
+            case StepKinds.Prompt:
+                _node.PromptMode = CboPromptMode.SelectedIndex switch
+                {
+                    1 => PromptModes.YesNo, 2 => PromptModes.Text, 3 => PromptModes.Number, _ => PromptModes.Ok,
+                };
+                _node.PromptTitle = TxtPromptTitle.Text.Trim();
+                _node.PromptText = TxtPromptText.Text.Trim();
+                _node.PromptDefault = TxtPromptDefault.Text.Trim();
                 break;
         }
         Saved = true;

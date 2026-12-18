@@ -15,6 +15,17 @@ public static class StepKinds
     public const string Timer = "timer";       // 定时触发：等到指定时刻再继续
     public const string Trigger = "trigger";   // 元素监控触发：条件满足后执行子步骤（无子步骤=纯等待点）
     public const string Screenshot = "screenshot"; // 元素截图：按 spec 定位目标元素并对其区域截图保存
+    public const string Notification = "notify";   // Windows 弹窗通知：运行到此步弹出通知（默认=执行进度，可自定义文案）
+    public const string Prompt = "prompt";         // 用户弹窗：暂停任务等待用户确认（是/否）或输入（文本/数值）
+}
+
+/// <summary>弹窗步骤的交互模式。</summary>
+public static class PromptModes
+{
+    public const string Ok = "ok";         // 仅提示 + 确定（用户确认后继续）
+    public const string YesNo = "yesno";   // 是 / 否 二选一（应答记录进步骤结果）
+    public const string Text = "text";     // 输入文本（输入记录进步骤结果）
+    public const string Number = "number"; // 输入数值（非数字输入=该步骤失败）
 }
 
 /// <summary>循环结束条件模式。</summary>
@@ -63,7 +74,17 @@ public sealed class StepNode
     public string ScreenshotSpec { get; set; } = "";     // Kind=screenshot 目标元素定位（spec:v2|…|rid=…）
     public string ScreenshotName { get; set; } = "";     // Kind=screenshot 目标元素显示名（配置时快照）
     public string ScreenshotDir { get; set; } = "";      // Kind=screenshot 保存目录（img-时间戳.png）
+    public string NotifyTitle { get; set; } = "";        // Kind=notify 通知标题（空=任务名）
+    public string NotifyText { get; set; } = "";         // Kind=notify 通知正文（空=默认：任务名 + 执行进度）
+    public string PromptMode { get; set; } = PromptModes.Ok;   // Kind=prompt 交互模式（PromptModes）
+    public string PromptTitle { get; set; } = "";        // Kind=prompt 弹窗标题（空=任务名）
+    public string PromptText { get; set; } = "";         // Kind=prompt 弹窗说明文字
+    public string PromptDefault { get; set; } = "";      // Kind=prompt 输入框默认值（text/number 模式）
     public List<StepNode> Children { get; set; } = new(); // loop/trigger 子步骤
+
+    /// <summary>最近一次运行结果（通知/弹窗步骤的应答与输入；非序列化——运行态不入任务文件）。</summary>
+    [JsonIgnore]
+    public string RunResult { get; set; } = "";
 
     /// <summary>列表显示主文本（TreeView 行）。</summary>
     [JsonIgnore]
@@ -78,6 +99,16 @@ public sealed class StepNode
         StepKinds.Screenshot => string.IsNullOrEmpty(ScreenshotSpec)
             ? "📷 截图（未配置）"
             : $"📷 截图 {ScreenshotName}",
+        StepKinds.Notification => string.IsNullOrEmpty(NotifyText)
+            ? "🔔 通知（默认：执行进度）"
+            : $"🔔 通知 {Brief(NotifyText)}",
+        StepKinds.Prompt => PromptMode switch
+        {
+            PromptModes.YesNo => $"💬 弹窗：是/否确认 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}",
+            PromptModes.Text => $"💬 弹窗：输入文本 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}",
+            PromptModes.Number => $"💬 弹窗：输入数值 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}",
+            _ => "💬 弹窗：用户确认",
+        },
         _ => Action is null ? "(空动作)" : $"{Action.PatternName}.{Action.MethodName} {Brief(Action.ElementName)}",
     };
 
@@ -122,7 +153,8 @@ public sealed class StepNode
         : Kind == StepKinds.Trigger && Trigger is not null
             ? $"超时 {Trigger.TimeoutSec}s" + (Children.Count > 0 ? $"，子步骤 {Children.Count} 个" : "（纯等待点）")
             : Kind == StepKinds.Loop ? $"子步骤 {Children.Count} 个"
-            : Kind == StepKinds.Screenshot ? $"保存于 {ScreenshotDir}" : "";
+            : Kind == StepKinds.Screenshot ? $"保存于 {ScreenshotDir}"
+            : Kind is StepKinds.Notification or StepKinds.Prompt ? RunResult : "";
 
     private static string CondText(string c) => c switch
     {

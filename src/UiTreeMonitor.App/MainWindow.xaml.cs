@@ -300,7 +300,7 @@ public partial class MainWindow : Window
         entry.Runner?.Dispose();
         // 元素解析复用录制面板注入的 resolver（spec → A11yElement，回放线程 STA 调用）
         var resolver = RecordingPanel.ResolveElement ?? (_ => (Axe.Windows.Core.Bases.A11yElement?)null);
-        var runner = new Core.Tasks.RecordingTaskRunner(entry.Task, resolver, ShowScreenHighlight);
+        var runner = new Core.Tasks.RecordingTaskRunner(entry.Task, resolver, BuildPlaybackUi(taskName: entry.Name));
         runner.StateChanged += snap => Dispatcher.BeginInvoke(() =>
         {
             RefreshRecTaskStates();
@@ -344,6 +344,24 @@ public partial class MainWindow : Window
         _screenHighlight?.Close(); // 上一次没关干净（异常路径）先兜底
         _screenHighlight = new ScreenHighlightWindow(r);
     }
+
+    // ==== 通知/弹窗步骤的 UI 通道（回放 STA 线程触发，这里负责调度回主线程） ====
+
+    /// <summary>右下角弹 Windows 式通知（4 秒自动消失，点击关闭，多条堆叠）。</summary>
+    private void ShowNotify(string title, string text) => ToastWindow.Show(title, text);
+
+    /// <summary>回放 UI 交互通道：主线程实现 + Dispatcher 调度（通知发后即忘，弹窗同步等应答）。</summary>
+    private Core.Tasks.PlaybackUi BuildPlaybackUi(string taskName) => new()
+    {
+        ScreenHighlight = ShowScreenHighlight,
+        Notify = (t, x) => Dispatcher.BeginInvoke(() => ShowNotify(string.IsNullOrEmpty(t) ? taskName : t, x)),
+        Prompt = n => Dispatcher.Invoke(() =>
+        {
+            var dlg = new PromptStepDialog(n, taskName) { Owner = this };
+            dlg.ShowDialog();
+            return dlg.Answer;
+        }),
+    };
 
     private void MenuRecTaskStatus_Click(object sender, RoutedEventArgs e)
     {
@@ -389,6 +407,14 @@ public partial class MainWindow : Window
         RecordingPanel.ResolveElement = ResolveElementForPlayback;
         // 截图步骤高亮：回放线程经主线程 Dispatcher 显示/关闭屏幕空心框
         RecordingPanel.ShowScreenHighlight = ShowScreenHighlight;
+        // 通知/弹窗步骤：右下角通知 + 模态用户应答（均调度回主线程）
+        RecordingPanel.ShowNotify = ShowNotify;
+        RecordingPanel.ShowPrompt = node =>
+        {
+            var dlg = new PromptStepDialog(node, "") { Owner = Application.Current?.MainWindow };
+            dlg.ShowDialog();
+            return dlg.Answer;
+        };
         RecordingPanel.GetTargetElementUniqueId = () =>
             _detailsA11yElement is not null ? (int?)_detailsA11yElement.UniqueId : null;
         // ★ 注入当前元素引用回调（RecordingPanel 用它判断是否有目标元素，不再直接访问 MainWindow 私有字段）

@@ -137,6 +137,10 @@
                     <MenuItem Header="插入延时" Click="MenuInsertDelay_Click"/>
                     <MenuItem Header="插入定时器" Click="MenuInsertTimer_Click"
                               ToolTip="运行到此步时等待到指定年月日时分秒再继续"/>
+                    <MenuItem Header="插入通知（🔔 Windows 弹窗通知）" Click="MenuInsertNotification_Click"
+                              ToolTip="运行到此步时右下角弹通知（默认=执行进度，可自定义文案），任务继续不等待"/>
+                    <MenuItem Header="插入弹窗（💬 用户确认/输入）" Click="MenuInsertPrompt_Click"
+                              ToolTip="运行到此步时暂停任务，弹窗等待用户确认（确定/是否）或输入（文本/数值）"/>
                     <MenuItem Header="插入触发器（⚗ 元素监控）" Click="MenuInsertTrigger_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角烧杯按钮后弹编辑（录制中也可直接点烧杯）"/>
                     <Separator/>

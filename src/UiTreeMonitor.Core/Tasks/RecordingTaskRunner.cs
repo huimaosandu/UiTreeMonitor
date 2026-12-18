@@ -1,4 +1,4 @@
-// 录制任务执行引擎：树形步骤遍历（action/loop/delay/timer/trigger），STA 后台线程，可取消
+// 录制任务执行引擎：树形步骤遍历（action/loop/delay/timer/trigger/screenshot/notify/prompt），STA 后台线程，可取消
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -44,13 +44,15 @@ public sealed class TaskRunSnapshot
 /// - delay：可取消等待
 /// - timer：等待到指定时刻（已过则立即继续）
 /// - trigger：轮询元素属性，条件满足后执行子步骤（无子步骤=纯等待点）；超时失败
+/// - screenshot：按 spec 重定位目标元素 → 置前 + 高亮框感知 → 截图保存
+/// - notify：弹 Windows 弹窗通知（发后即忘）；prompt：模态等待用户确认/输入（取消=失败）
 /// </summary>
 public sealed class RecordingTaskRunner : IDisposable
 {
     private readonly Func<string, A11yElement?> _elementResolver;
-    /// <summary>截图步骤的屏幕高亮回调（App 注入，主线程 Dispatcher 上显示/关闭空心框）。
-    /// null = 不高亮（纯截图）。回放要可感知：让人看见截图区域再拍（ScreenFlash.FlashMs 默认延时）。</summary>
-    private readonly Action<System.Drawing.Rectangle, bool>? _screenHighlight;
+    /// <summary>UI 交互通道（截图高亮 / 弹窗通知 / 模态用户应答），App 注入、主线程 Dispatcher 上执行。
+    /// null 或通道为 null = 对应交互不可用（通知静默跳过；弹窗步骤按失败处理）。</summary>
+    private readonly PlaybackUi? _ui;
     private readonly CancellationTokenSource _cts = new();
     private Thread? _thread;
     private volatile TaskRunSnapshot _snapshot = new() { State = RecTaskRunState.Pending };
@@ -65,11 +67,11 @@ public sealed class RecordingTaskRunner : IDisposable
     public event Action<TaskRunSnapshot>? StateChanged;
 
     public RecordingTaskRunner(RecordingTask task, Func<string, A11yElement?> elementResolver,
-        Action<System.Drawing.Rectangle, bool>? screenHighlight = null)
+        PlaybackUi? ui = null)
     {
         Task = task;
         _elementResolver = elementResolver;
-        _screenHighlight = screenHighlight;
+        _ui = ui;
     }
 
     public void Start()
@@ -183,7 +185,89 @@ public sealed class RecordingTaskRunner : IDisposable
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
                 ExecuteScreenshot(node);
                 break;
+
+            case StepKinds.Notification:
+                Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
+                ExecuteNotification(node, flat, index);
+                break;
+
+            case StepKinds.Prompt:
+                Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
+                ExecutePrompt(node);
+                break;
         }
+    }
+
+    /// <summary>通知步骤：弹 Windows 弹窗通知（发后即忘，不阻塞任务）。文案默认=任务名 + 执行进度。</summary>
+    private void ExecuteNotification(StepNode node, List<StepNode> flat, int index)
+    {
+        var title = string.IsNullOrEmpty(node.NotifyTitle) ? Task.Name : node.NotifyTitle;
+        var text = string.IsNullOrEmpty(node.NotifyText)
+            ? $"执行到第 {index + 1}/{flat.Count} 步（通知步骤）"
+            : node.NotifyText;
+        if (_ui?.Notify is null)
+        {
+            // 无 UI 通道（如未来无界面宿主）：如实记账，不阻塞
+            node.RunResult = "（无通知通道，已跳过弹窗）";
+            AppLog.Write("TASK", $"Notify step (no UI channel): {title} / {text}");
+            return;
+        }
+        try
+        {
+            _ui.Notify(title, text);
+            node.RunResult = $"已通知：{Brief(text)}";
+            AppLog.Write("TASK", $"Notify step OK: {title} / {text}");
+        }
+        catch (Exception ex)
+        {
+            node.RunResult = $"通知失败: {ex.Message}";
+            AppLog.Write("TASK", $"Notify step FAIL: {ex.Message}");
+        }
+    }
+
+    /// <summary>弹窗步骤：模态等待用户应答（阻塞回放线程直至用户操作）。
+    /// · ok：确定后继续；yesno：应答（是/否）记录进步骤结果后继续；
+    /// · text/number：输入记录进步骤结果（number 校验数值，非法=失败）；
+/// · 用户取消弹窗 = 步骤失败、任务中止（fail-closed：无法假设用户想继续）。</summary>
+    private void ExecutePrompt(StepNode node)
+    {
+        if (_ui?.Prompt is null)
+            throw new InvalidOperationException("弹窗步骤需要 UI 通道（应用内运行才可用）");
+        try
+        {
+            var answer = _ui.Prompt(node);
+            if (answer.Cancelled)
+            {
+                node.RunResult = "用户取消了弹窗";
+                throw new InvalidOperationException("用户取消了弹窗，任务中止");
+            }
+            node.RunResult = node.PromptMode switch
+            {
+                PromptModes.YesNo => answer.Confirmed ? "用户选择：是" : "用户选择：否",
+                PromptModes.Text => $"用户输入：{answer.Input ?? ""}",
+                PromptModes.Number => $"用户输入：{answer.Input ?? ""}",
+                _ => "用户已确认",
+            };
+            AppLog.Write("TASK", $"Prompt step answered: mode={node.PromptMode} confirmed={answer.Confirmed} input={answer.Input}");
+            if (node.PromptMode == PromptModes.Number
+                && !double.TryParse(answer.Input, out _))
+            {
+                node.RunResult += "（非数值）";
+                throw new InvalidOperationException($"弹窗输入不是合法数值：'{answer.Input}'");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new InvalidOperationException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>元素名压成单行并截断（步骤结果记账用，同 StepNode.Brief）。</summary>
+    private static string Brief(string? text, int max = 60)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        var s = System.Text.RegularExpressions.Regex.Replace(text, @"[\r\n\t]+", " ").Trim();
+        return s.Length <= max ? s : s[..(max - 1)] + "…";
     }
 
     private void ExecuteAction(StepNode node)
@@ -341,10 +425,10 @@ public sealed class RecordingTaskRunner : IDisposable
             // ★ 用户交互感知：置顶置前 → 高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
             //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
             ScreenFlash.BringTargetToFront(TryNativeWindow(el), el.BoundingRectangle);
-            _screenHighlight?.Invoke(el.BoundingRectangle, true);
+            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
             AppLog.Write("TASK", $"Screenshot flash: 目标已置前，高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
             Sleep(ScreenFlash.FlashMs);
-            _screenHighlight?.Invoke(el.BoundingRectangle, false);
+            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
 
             var (ok, file) = ScreenCapture.CaptureRegion(el.BoundingRectangle, node.ScreenshotDir);
             if (!ok)

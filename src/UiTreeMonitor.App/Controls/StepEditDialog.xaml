@@ -170,6 +170,37 @@
                        Text="执行语义：运行到此步时轮询监控属性，条件满足后执行其子步骤（无子步骤=纯等待点）；可嵌套循环。"/>
         </Grid>
 
+        <!-- 通知步骤：标题/正文可自定义；留空=默认（标题=任务名，正文=执行进度） -->
+        <StackPanel Grid.Row="1" x:Name="PnlNotify" Visibility="Collapsed" Margin="0,0,0,6">
+            <TextBlock Text="通知标题（留空=任务名）：" FontWeight="Bold"/>
+            <TextBox x:Name="TxtNotifyTitle" Margin="0,2,0,8" Padding="2"/>
+            <TextBlock Text="通知正文（留空=默认：执行进度）：可在运行前改，运行到此步时右下角弹 Windows 式通知" FontWeight="Bold" TextWrapping="Wrap"/>
+            <TextBox x:Name="TxtNotifyText" Margin="0,2,0,4" Padding="2" TextWrapping="Wrap"
+                     AcceptsReturn="True" Height="52" VerticalScrollBarVisibility="Auto"/>
+            <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
+                       Text="执行语义：运行到此步时右下角弹出通知（约 4 秒自动消失，点击关闭），任务继续不等待。"/>
+        </StackPanel>
+
+        <!-- 弹窗步骤：模式四选一（确定 / 是·否 / 文本 / 数值）；运行到此步暂停等待用户应答 -->
+        <StackPanel Grid.Row="1" x:Name="PnlPrompt" Visibility="Collapsed" Margin="0,0,0,6">
+            <TextBlock Text="交互模式：" FontWeight="Bold"/>
+            <ComboBox x:Name="CboPromptMode" Margin="0,2,0,8" SelectedIndex="0">
+                <ComboBoxItem Content="确认（仅「确定」按钮）"/>
+                <ComboBoxItem Content="是 / 否 二选一"/>
+                <ComboBoxItem Content="输入文本"/>
+                <ComboBoxItem Content="输入数值"/>
+            </ComboBox>
+            <TextBlock Text="弹窗标题（留空=任务名）：" FontWeight="Bold"/>
+            <TextBox x:Name="TxtPromptTitle" Margin="0,2,0,8" Padding="2"/>
+            <TextBlock Text="说明文字（要问用户什么）：" FontWeight="Bold"/>
+            <TextBox x:Name="TxtPromptText" Margin="0,2,0,8" Padding="2" TextWrapping="Wrap"
+                     AcceptsReturn="True" Height="52" VerticalScrollBarVisibility="Auto"/>
+            <TextBlock Text="输入框默认值（仅文本/数值模式）：" FontWeight="Bold"/>
+            <TextBox x:Name="TxtPromptDefault" Margin="0,2,0,4" Padding="2"/>
+            <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
+                       Text="执行语义：运行到此步暂停任务、弹出窗口等待用户应答；是/否与输入值记录在步骤结果里继续跑，用户点取消=该步失败、任务中止。"/>
+        </StackPanel>
+
         <TextBlock Grid.Row="2" x:Name="TxtError" Foreground="Red" FontSize="11" Margin="0,2,0,4" TextWrapping="Wrap"/>
 
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">

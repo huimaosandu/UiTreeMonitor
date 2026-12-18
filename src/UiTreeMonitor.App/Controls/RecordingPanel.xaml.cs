@@ -101,6 +101,10 @@ public partial class RecordingPanel : UserControl
 
     /// <summary>截图步骤的屏幕高亮（MainWindow 注入：主线程上显示/关闭空心框；on=false 关闭）。</summary>
     public static Action<System.Drawing.Rectangle, bool>? ShowScreenHighlight { get; set; }
+    /// <summary>通知步骤的弹窗通道（MainWindow 注入，主线程 Dispatcher 上弹右下角通知）。</summary>
+    public static Action<string, string>? ShowNotify { get; set; }
+    /// <summary>弹窗步骤的模态应答通道（MainWindow 注入；ShowDialog 阻塞回放线程直至用户应答）。</summary>
+    public static Func<StepNode, Core.Tasks.PromptAnswer>? ShowPrompt { get; set; }
 
     /// <summary>获取当前目标元素的 UniqueId（自动模式需要，MainWindow 注入）。</summary>
     public Func<int?>? GetTargetElementUniqueId { get; set; }
@@ -1617,8 +1621,13 @@ public partial class RecordingPanel : UserControl
         BtnStep.IsEnabled = false;
         TxtStatus.Text = "▶ 回放中…";
 
-        _playRunner = new RecordingTaskRunner(task, ResolveElement ?? (_ => null),
-            (r, on) => Dispatcher.Invoke(() => ShowScreenHighlight?.Invoke(r, on)));
+        _playRunner = new RecordingTaskRunner(task, ResolveElement ?? (_ => null), new Core.Tasks.PlaybackUi
+        {
+            ScreenHighlight = (r, on) => Dispatcher.Invoke(() => ShowScreenHighlight?.Invoke(r, on)),
+            // 通知发后即忘：BeginInvoke 不阻塞回放线程；弹窗必须等用户应答：Invoke 同步阻塞
+            Notify = (t, x) => Dispatcher.BeginInvoke(() => ShowNotify?.Invoke(t, x)),
+            Prompt = n => Dispatcher.Invoke(() => ShowPrompt?.Invoke(n) ?? Core.Tasks.PromptAnswer.Cancel()),
+        });
         _playRunner.StateChanged += snap => Dispatcher.BeginInvoke(() =>
         {
             // ★ 颜色标注：当前步骤黄、已执行完绿、失败红（按 NodeId 找行，循环回绕也不会错）
@@ -2336,6 +2345,8 @@ public partial class RecordingPanel : UserControl
     private void MenuInsertLoop_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Loop);
     private void MenuInsertDelay_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Delay);
     private void MenuInsertTimer_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Timer);
+    private void MenuInsertNotification_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Notification);
+    private void MenuInsertPrompt_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Prompt);
 
     /// <summary>插入触发器：不立即弹窗——启动随鼠标捕获（蓝框+烧杯），用户点烧杯选定元素后再弹编辑。</summary>
     private void MenuInsertTrigger_Click(object sender, RoutedEventArgs e)

@@ -868,6 +868,61 @@ public class RecordingTaskTests
     }
 
     [Fact]
+    public void NotifyAndPrompt_JsonRoundTrip_PreservesConfig()
+    {
+        // 通知 + 弹窗两类新步骤：全部配置字段 camelCase JSON 往返；RunResult 运行态不入文件
+        var notify = new StepNode { Kind = StepKinds.Notification, NotifyTitle = "阶段完成", NotifyText = "已处理 10 条" };
+        var prompt = new StepNode
+        {
+            Kind = StepKinds.Prompt,
+            PromptMode = PromptModes.Number,
+            PromptTitle = "输入阈值",
+            PromptText = "请输入本次的上限值",
+            PromptDefault = "80",
+        };
+        var task = new RecordingTask { Name = "通知弹窗任务", Steps = { notify, prompt } };
+
+        var back = RecordingTask.FromJson(task.ToJson());
+
+        Assert.NotNull(back);
+        Assert.Equal(2, back!.Steps.Count);
+
+        var backNotify = back.Steps[0];
+        Assert.Equal(StepKinds.Notification, backNotify.Kind);
+        Assert.Equal("阶段完成", backNotify.NotifyTitle);
+        Assert.Equal("已处理 10 条", backNotify.NotifyText);
+
+        var backPrompt = back.Steps[1];
+        Assert.Equal(StepKinds.Prompt, backPrompt.Kind);
+        Assert.Equal(PromptModes.Number, backPrompt.PromptMode);
+        Assert.Equal("输入阈值", backPrompt.PromptTitle);
+        Assert.Equal("请输入本次的上限值", backPrompt.PromptText);
+        Assert.Equal("80", backPrompt.PromptDefault);
+    }
+
+    [Fact]
+    public void NotifyAndPrompt_DisplayText_And_RunResult()
+    {
+        // 通知：默认文案标注 / 自定义正文
+        Assert.Equal("🔔 通知（默认：执行进度）", new StepNode { Kind = StepKinds.Notification }.DisplayText);
+        Assert.Contains("自定义正文",
+            new StepNode { Kind = StepKinds.Notification, NotifyText = "一行\n自定义正文" }.DisplayText);
+
+        // 弹窗：按模式标注
+        Assert.Contains("是/否确认", new StepNode { Kind = StepKinds.Prompt, PromptMode = PromptModes.YesNo }.DisplayText);
+        Assert.Contains("输入文本", new StepNode { Kind = StepKinds.Prompt, PromptMode = PromptModes.Text }.DisplayText);
+        Assert.Contains("输入数值", new StepNode { Kind = StepKinds.Prompt, PromptMode = PromptModes.Number }.DisplayText);
+        Assert.Contains("用户确认", new StepNode { Kind = StepKinds.Prompt }.DisplayText);
+
+        // 运行结果记账：默认模式 PromptMode=ok → DetailText 显示最近应答
+        var ran = new StepNode { Kind = StepKinds.Prompt, PromptMode = PromptModes.YesNo, RunResult = "用户选择：是" };
+        Assert.Contains("用户选择：是", ran.DetailText);
+        // PromptAnswer 语义：取消标记独立于 Confirmed
+        Assert.True(PromptAnswer.Cancel().Cancelled);
+        Assert.False(new PromptAnswer(false, null).Cancelled); // 选"否"≠取消
+    }
+
+    [Fact]
     public void LoopEndModes_RoundTrip_And_Predicates()
     {
         // round-trip：duration/deadline 两新模式字段完整往返（camelCase JSON）
