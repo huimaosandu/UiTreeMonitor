@@ -52,6 +52,8 @@ public sealed class RecordingTaskRunner : IDisposable
     private Thread? _thread;
     private volatile TaskRunSnapshot _snapshot = new() { State = RecTaskRunState.Pending };
     private readonly ActionReplayer _replayer = new();
+    /// <summary>最近一次元素解析的附注（weak 定位原因）；空串=正常定位。</summary>
+    private string _resolveNote = "";
 
     public RecordingTask Task { get; }
     public Guid TaskId => Task.Id;
@@ -194,15 +196,26 @@ public sealed class RecordingTaskRunner : IDisposable
             if (needsElement)
             {
                 element = _elementResolver(record.ElementPath ?? "");
+                // 解析诊断（drifted 逐层差异/weak 弱相符原因）由 resolver 写在本线程的 PlaybackResolve 里
+                var resolveNote = Uia.PlaybackResolve.Detail;
                 if (element is null)
                 {
-                    AppLog.Write("TASK", $"Action step FAILED: element not found [{record.ElementPath}]");
-                    throw new InvalidOperationException($"元素未找到: {record.ElementPath}");
+                    var notFound = $"元素未找到: {record.ElementPath}" +
+                                   (resolveNote.Length > 0 ? $"（{resolveNote}）" : "");
+                    AppLog.Write("TASK", $"Action step FAILED: {notFound}");
+                    throw new InvalidOperationException(notFound);
                 }
+                if (resolveNote.Length > 0)
+                    AppLog.Write("TASK", $"Action step resolve note: {resolveNote}");
+                _resolveNote = resolveNote;
             }
             var (ok, result) = _replayer.ExecuteOne(record, element);
             // ★ 把本次执行结果写回节点：步骤详情列显示它，右键"复制结果"也取这里
             //   （原来只写日志，列表里显示的永远是录制时的旧 Result）
+            // ★ weak 定位（sig 弱相符）在这里如实记账——执行了，但不是"完全确认就是它"
+            if (ok && _resolveNote.Length > 0)
+                result = $"[弱定位] {_resolveNote}；{result}";
+            _resolveNote = "";
             node.Action = record with { Success = ok, Result = result };
             AppLog.Write("TASK", $"Action step {(ok ? "OK" : "FAIL")}: {record.PatternName}.{record.MethodName} → {result}");
             if (!ok) throw new InvalidOperationException(result ?? "执行失败");
@@ -227,7 +240,11 @@ public sealed class RecordingTaskRunner : IDisposable
 
             var el = _elementResolver(node.ScreenshotSpec);
             if (el is null || el.BoundingRectangle.IsEmpty)
-                throw new InvalidOperationException($"截图目标元素未找到: {node.ScreenshotName}");
+            {
+                var note = Uia.PlaybackResolve.Detail;
+                throw new InvalidOperationException(
+                    $"截图目标元素未找到: {node.ScreenshotName}" + (note.Length > 0 ? $"（{note}）" : ""));
+            }
 
             var (ok, file) = ScreenCapture.CaptureRegion(el.BoundingRectangle, node.ScreenshotDir);
             if (!ok)

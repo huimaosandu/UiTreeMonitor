@@ -1,0 +1,240 @@
+// path+sig 逐层身份：spec:v2 的核心（参照 ui-automation-mcp PathIdentity 的短码思路，按本工具定位裁剪）
+//
+// ★ 为什么需要它：spec:v1 只存元素级属性快照（位置不是身份），回放端被迫模糊评分猜目标。
+//   v2 在录制时刻把"从窗口根到目标元素的逐层身份 + 层序号"一并存下，回放时逐层比对——
+//   漂移显式失败（drifted），弱相符如实记账（weak），全符才叫已验证（verified）。
+//
+// ★ sig 用哈希不存真值：spec 串不膨胀；哈希碰撞只会让判定"更宽松"（弱相符），不会误报漂移。
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+
+namespace UiTreeMonitor.Core.Uia;
+
+/// <summary>一层的身份三元组（ControlType 短名 / AutomationId / Name）。</summary>
+public sealed record LayerIdentity(string Type, string AutoId, string Name);
+
+/// <summary>逐层比对结论。</summary>
+public enum PathVerifyKind
+{
+    /// <summary>所有非空层全部相符。</summary>
+    Verified,
+    /// <summary>有层弱相符（autoId 对但 Name 变 / autoId 换号但 Name 对 / 层数不符）——可用但如实记账。</summary>
+    Weak,
+    /// <summary>某层 ControlType 变了——目标已漂移，一个动作都不该发。</summary>
+    Drifted,
+}
+
+/// <summary>Verify 的结果（含记账：验证了几层、跳过几层、错在哪）。</summary>
+public sealed record PathVerdict
+{
+    public PathVerifyKind Kind { get; init; }
+    public int VerifiedLayers { get; init; }
+    public int SkippedLayers { get; init; }
+    /// <summary>漂移发生的层号（0 基，仅 Kind=Drifted 时有意义）。</summary>
+    public int DriftedAt { get; init; } = -1;
+    /// <summary>弱相符/漂移的具体原因（日志与失败消息用）。</summary>
+    public IReadOnlyList<string> Reasons { get; init; } = Array.Empty<string>();
+
+    public static readonly PathVerdict Empty = new() { Kind = PathVerifyKind.Verified };
+}
+
+/// <summary>单层比对结论。</summary>
+public enum LayerMatch
+{
+    /// <summary>期望层全空（"-"）：无法校验，跳过并记账。</summary>
+    ExpectedEmpty,
+    /// <summary>逐段全等。</summary>
+    Same,
+    /// <summary>type 段不同 → 漂移。</summary>
+    TypeDiff,
+    /// <summary>autoId/name 段不同（type 一致）→ 弱相符。</summary>
+    AttrDiff,
+}
+
+/// <summary>sig 编解码与逐层判定（纯逻辑，无 UIA 依赖，可单测）。</summary>
+public static class PathIdentity
+{
+    /// <summary>FNV-1a 32 位哈希 → base36 小写定长串（不足补 '0'）。空串返回全 '0'。</summary>
+    public static string HashPart(string s, int chars)
+    {
+        var h = 2166136261u;
+        foreach (var c in s ?? "")
+        {
+            h ^= c;
+            h *= 16777619;
+        }
+        const string alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+        var sb = new StringBuilder(chars);
+        for (var i = 0; i < chars; i++) { sb.Append('0'); }
+        for (var i = chars - 1; i >= 0; i--)
+        {
+            sb[i] = alphabet[(int)(h % 36)];
+            h /= 36;
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>编码一层："xx.yyy.zzz"；type 空且另两项空 → "-"（整层无法校验）；仅 type 有 → "xx"。</summary>
+    public static string EncodeLayer(LayerIdentity l)
+    {
+        var typePart = l.Type.Length > 0 ? HashPart(l.Type, 2) : "";
+        var aidPart = l.AutoId.Length > 0 ? HashPart(l.AutoId, 3) : "";
+        var namePart = l.Name.Length > 0 ? HashPart(l.Name, 3) : "";
+        if (typePart.Length == 0 && aidPart.Length == 0 && namePart.Length == 0) return "-";
+        if (aidPart.Length == 0 && namePart.Length == 0) return typePart;
+        return $"{(typePart.Length == 0 ? "--" : typePart)}.{(aidPart.Length == 0 ? "---" : aidPart)}.{namePart}";
+    }
+
+    /// <summary>编码整条 sig（层间 "," 连接——层内已用 "." 分段，层间不能用同字符）。</summary>
+    public static string EncodeSig(IReadOnlyList<LayerIdentity> layers) =>
+        string.Join(",", layers.Select(EncodeLayer));
+
+    /// <summary>拆开一条 sig 为逐层串（不校验格式；格式坏按原样返回，让比对自然失配）。</summary>
+    public static string[] DecodeSig(string sig) =>
+        string.IsNullOrEmpty(sig) ? Array.Empty<string>() : sig.Split(',');
+
+    /// <summary>单层比对：期望串 vs 实际身份（实际侧现场编码后逐段比）。</summary>
+    public static LayerMatch CompareLayer(string expectedLayer, LayerIdentity actual)
+    {
+        if (expectedLayer == "-") return LayerMatch.ExpectedEmpty;
+        var actualEnc = EncodeLayer(actual);
+        if (actualEnc == expectedLayer) return LayerMatch.Same;
+
+        // type 段：前 2 位（实际可能只有 "xx" 形态——无 aid/name 时）
+        var expType = expectedLayer.Length >= 2 ? expectedLayer[..2] : expectedLayer;
+        var actType = actualEnc.Length >= 2 ? actualEnc[..2] : actualEnc;
+        if (expType != actType) return LayerMatch.TypeDiff;
+        return LayerMatch.AttrDiff;
+    }
+
+    /// <summary>逐层判定：期望 sig 逐层串 vs 回放现场走到的实际身份链。
+    /// 规则：type 变 = 漂移（即停）；autoId/name 变 = 弱相符；期望全空层跳过并记账；层数不符 = 弱相符。</summary>
+    public static PathVerdict Verify(IReadOnlyList<string> expectedLayers, IReadOnlyList<LayerIdentity> actualLayers)
+    {
+        var reasons = new List<string>();
+        var verified = 0;
+        var skipped = 0;
+        var weak = false;
+
+        var n = Math.Min(expectedLayers.Count, actualLayers.Count);
+        for (var i = 0; i < n; i++)
+        {
+            switch (CompareLayer(expectedLayers[i], actualLayers[i]))
+            {
+                case LayerMatch.ExpectedEmpty:
+                    skipped++;
+                    break;
+                case LayerMatch.Same:
+                    verified++;
+                    break;
+                case LayerMatch.TypeDiff:
+                    return new PathVerdict
+                    {
+                        Kind = PathVerifyKind.Drifted,
+                        VerifiedLayers = verified,
+                        SkippedLayers = skipped,
+                        DriftedAt = i,
+                        Reasons = new[] { $"第 {i} 层 ControlType 不符（期望 sig={expectedLayers[i]}，实际 type={actualLayers[i].Type}）" },
+                    };
+                case LayerMatch.AttrDiff:
+                    weak = true;
+                    verified++;
+                    reasons.Add($"第 {i} 层身份弱相符（sig 期望={expectedLayers[i]}，实际 autoId='{actualLayers[i].AutoId}' name='{actualLayers[i].Name}'）");
+                    break;
+            }
+        }
+
+        if (expectedLayers.Count != actualLayers.Count)
+        {
+            weak = true;
+            reasons.Add($"层数不符（期望 {expectedLayers.Count} 层，实际 {actualLayers.Count} 层，已验证前缀 {verified} 层）");
+        }
+
+        return new PathVerdict
+        {
+            Kind = weak ? PathVerifyKind.Weak : PathVerifyKind.Verified,
+            VerifiedLayers = verified,
+            SkippedLayers = skipped,
+            Reasons = reasons,
+        };
+    }
+}
+
+/// <summary>spec 串的解析结果（v1/v2 通用；非 spec 串 Version 为空串）。</summary>
+public sealed record SpecFields
+{
+    public string Version { get; init; } = "";          // "v1" / "v2" / ""（非 spec）
+    public string AutomationId { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string ControlType { get; init; } = "";
+    public string ClassName { get; init; } = "";
+    public string RuntimeId { get; init; } = "";
+    public string Proc { get; init; } = "";             // v2：进程名（模糊匹配，不硬校验）
+    public uint Pid { get; init; }                      // v2：录制时进程 id（可作窗口枚举线索，重启后失效）
+    public string Title { get; init; } = "";            // v2：顶层窗口标题
+    public int[]? Path { get; init; }                   // v2：窗口根 → 目标的层序号
+    public string[]? Sig { get; init; }                 // v2：逐层 sig（与 Path 等长）
+    public bool HasRect { get; init; }
+    public int RectLeft { get; init; }
+    public int RectTop { get; init; }
+    public int RectRight { get; init; }
+    public int RectBottom { get; init; }
+
+    public bool HasPathSig => Path is { Length: > 0 } && Sig is { Length: > 0 } && Path.Length == Sig.Length;
+}
+
+/// <summary>spec 串解析（"spec:v1|k=v|…" / "spec:v2|proc=|pid=|title=|path=|sig=|k=v|…"；纯逻辑可单测）。</summary>
+public static class SpecV2
+{
+    public static SpecFields Parse(string spec)
+    {
+        var f = new SpecFields();
+        if (string.IsNullOrEmpty(spec)) return f;
+
+        var segs = spec.Split('|');
+        if (segs[0] == "spec:v1") f = f with { Version = "v1" };
+        else if (segs[0] == "spec:v2") f = f with { Version = "v2" };
+        else return f; // coord:v1 / 其他 → 非 spec
+
+        foreach (var seg in segs.Skip(1))
+        {
+            var eq = seg.IndexOf('=');
+            if (eq <= 0) continue;
+            var k = seg[..eq];
+            string v;
+            try { v = Uri.UnescapeDataString(seg[(eq + 1)..]); }
+            catch { v = seg[(eq + 1)..]; } // 转义坏的旧串按原值用，不炸解析
+            switch (k)
+            {
+                case "autoId": f = f with { AutomationId = v }; break;
+                case "name": f = f with { Name = v }; break;
+                case "type": f = f with { ControlType = v }; break;
+                case "class": f = f with { ClassName = v }; break;
+                case "rid": f = f with { RuntimeId = v }; break;
+                case "proc": f = f with { Proc = v }; break;
+                case "title": f = f with { Title = v }; break;
+                case "pid": f = uint.TryParse(v, out var pid) ? f with { Pid = pid } : f; break;
+                case "path":
+                    var parts = v.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                    var path = new int[parts.Length];
+                    var ok = true;
+                    for (var i = 0; i < parts.Length; i++)
+                    {
+                        if (!int.TryParse(parts[i], out path[i]) || path[i] < 0) { ok = false; break; }
+                    }
+                    f = ok ? f with { Path = path } : f;
+                    break;
+                case "sig": f = f with { Sig = PathIdentity.DecodeSig(v) }; break;
+                case "rect":
+                    var r = v.Split(',');
+                    if (r.Length == 4 && int.TryParse(r[0], out var rl) && int.TryParse(r[1], out var rt)
+                        && int.TryParse(r[2], out var rr) && int.TryParse(r[3], out var rb))
+                        f = f with { HasRect = true, RectLeft = rl, RectTop = rt, RectRight = rr, RectBottom = rb };
+                    break;
+            }
+        }
+        return f;
+    }
+}

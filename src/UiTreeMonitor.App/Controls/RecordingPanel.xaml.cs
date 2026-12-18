@@ -1231,7 +1231,9 @@ public partial class RecordingPanel : UserControl
     /// <summary>与 EventListenerCore.BuildSpec（COM 版）同格式的 WPF 元素 spec（回放 ResolveBySpec 通用）。
     /// ★ 必须**逐字段读** `AutomationElementInformation`：Chromium 弹出菜单项只要有一个属性读不到，
     ///   整包 `elem.Current` 就抛异常（原来 catch 后只剩 "spec:v1|" 空壳；实测只剩 RuntimeId 可读，
-    ///   回放报「元素未找到: spec:v1|autoId=|name=|type=|class=|rect=|rid=42.…」）。</summary>
+    ///   回放报「元素未找到: spec:v1|autoId=|name=|type=|class=|rect=|rid=42.…」）。
+    /// ★ v2 增强：窗口身份（proc/pid/title）+ 从窗口根到目标的逐层 path/sig——位置升级为身份，
+    ///   回放可逐层校验漂移。任一增强失败自动降级 v1 输出（增强逻辑绝不丢步）。</summary>
     private static string BuildSpec(AutomationElement elem)
     {
         string autoId = "", name = "", type = "", cls = "", rectStr = "", rid = "";
@@ -1258,9 +1260,87 @@ public partial class RecordingPanel : UserControl
         if (autoId.Length == 0 && name.Length == 0 && type.Length == 0
             && cls.Length == 0 && rectStr.Length == 0 && rid.Length == 0) return "";
 
+        var v2 = TryBuildSpecV2Parts(elem);
+        if (v2 is not null)
+        {
+            return $"spec:v2|proc={Esc(v2.Value.proc)}|pid={v2.Value.pid}|title={Esc(v2.Value.title)}" +
+                   $"|path={v2.Value.path}|sig={v2.Value.sig}" +
+                   $"|autoId={Esc(autoId) ?? ""}|name={Esc(name) ?? ""}|type={type}" +
+                   $"|class={Esc(cls) ?? ""}|rect={rectStr}" +
+                   (rid.Length > 0 ? $"|rid={rid}" : "");
+        }
         return $"spec:v1|autoId={Esc(autoId) ?? ""}|name={Esc(name) ?? ""}|type={type}" +
                $"|class={Esc(cls) ?? ""}|rect={rectStr}" +
                (rid.Length > 0 ? $"|rid={rid}" : "");
+    }
+
+    /// <summary>v2 增强段：窗口身份 + 逐层 path/sig。失败返回 null（调用方降级 v1）。
+    /// 爬升上限 24 层；窗口层自身是 path[0]=0，其余每层为该元素在父层子元素中的序号（0 基，与回放下行一致）。</summary>
+    private static (string proc, uint pid, string title, string path, string sig)? TryBuildSpecV2Parts(AutomationElement elem)
+    {
+        try
+        {
+            var els = new List<AutomationElement>();
+            IntPtr hwnd = IntPtr.Zero;
+            AutomationElement? winEl = null;
+            var cur = elem;
+            for (int i = 0; i < 24; i++)
+            {
+                els.Add(cur);
+                try
+                {
+                    var h = cur.Current.NativeWindowHandle;
+                    if (h != IntPtr.Zero) { hwnd = h; winEl = cur; break; }
+                }
+                catch { /* 元素销毁中，继续向父级找 */ }
+                var parent = TreeWalker.ControlViewWalker.GetParent(cur);
+                if (parent is null) break;
+                cur = parent;
+            }
+            if (hwnd == IntPtr.Zero || winEl is null) return null;
+
+            els.Reverse(); // els[0]=窗口根 … els[^1]=目标
+
+            GetWindowThreadProcessId(hwnd, out var pid);
+            var proc = "";
+            try { proc = Process.GetProcessById((int)pid).ProcessName ?? ""; } catch { /* 进程已退出 */ }
+            var title = "";
+            try { title = winEl.Current.Name ?? ""; } catch { }
+
+            // path：每层在父层子元素中的序号（按 RuntimeId 认亲，不受 Name 变化影响）
+            var path = new int[els.Count];
+            path[0] = 0;
+            for (var i = 1; i < els.Count; i++)
+            {
+                var childRid = string.Join(".", els[i].GetRuntimeId() ?? Array.Empty<int>());
+                var idx = 0;
+                var child = TreeWalker.ControlViewWalker.GetFirstChild(els[i - 1]);
+                var found = -1;
+                while (child is not null)
+                {
+                    if (string.Join(".", child.GetRuntimeId() ?? Array.Empty<int>()) == childRid) { found = idx; break; }
+                    idx++;
+                    child = TreeWalker.ControlViewWalker.GetNextSibling(child);
+                }
+                if (found < 0) return null; // 爬升中途树变了：降级 v1，不冒险录错 path
+                path[i] = found;
+            }
+
+            var layers = new List<LayerIdentity>(els.Count);
+            foreach (var el in els)
+            {
+                string t = "", a = "", n = "";
+                try { t = ShortType(el.Current.ControlType?.ProgrammaticName ?? ""); } catch { }
+                try { a = el.Current.AutomationId ?? ""; } catch { }
+                try { n = el.Current.Name ?? ""; } catch { }
+                layers.Add(new LayerIdentity(t, a, n));
+            }
+
+            return (proc, pid, title,
+                string.Join("/", path),
+                PathIdentity.EncodeSig(layers));
+        }
+        catch { return null; }
     }
 
     private static string? Esc(string? s) => string.IsNullOrEmpty(s) ? "" : Uri.EscapeDataString(s);

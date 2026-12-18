@@ -1636,9 +1636,10 @@ public partial class MainWindow : Window
     /// <summary>回放时的元素解析器：通过 ElementPath 在当前目标窗口 UIA 树中找到实时 A11yElement。</summary>
     private Axe.Windows.Core.Bases.A11yElement? ResolveElementForPlayback(string elementPath)
     {
-        // ★ UIA 语义录制的定位 spec（spec:v1|autoId=..|name=..|type=..|class=..|rect=..）：
-        //   在目标窗口树中按属性+矩形评分重定位（回放不受窗口移动影响，rect 仅作近似加分）
-        if (elementPath.StartsWith("spec:v1|", StringComparison.Ordinal))
+        // ★ UIA 语义录制的定位 spec（spec:v1/v2|autoId=..|name=..|type=..|class=..|rect=..）：
+        //   v2 先走逐层 path+sig 身份校验（ResolveBySpec 内），未带 path/sig 的在目标窗口树中
+        //   按属性+矩形评分重定位（回放不受窗口移动影响，rect 仅作近似加分）
+        if (elementPath.StartsWith("spec:", StringComparison.Ordinal))
         {
             // ★ 弹出菜单/对话框是**异步**出现的：上一步刚 Expand 了菜单，菜单项要 200~500ms 才真正
             //   进入 UIA 树。单次探测会直接判"元素未找到"，表现为浏览器回放随机失败（GitHub 弹出
@@ -1770,32 +1771,15 @@ public partial class MainWindow : Window
     {
         try
         {
-            string autoId = "", name = "", type = "", cls = "", rectStr = "", rid = "";
-            foreach (var seg in spec.Split('|'))
-            {
-                int eq = seg.IndexOf('=');
-                if (eq <= 0) continue;
-                var k = seg[..eq];
-                var v = Uri.UnescapeDataString(seg[(eq + 1)..]);
-                switch (k)
-                {
-                    case "autoId": autoId = v; break;
-                    case "name": name = v; break;
-                    case "type": type = v; break;
-                    case "class": cls = v; break;
-                    case "rect": rectStr = v; break;
-                    case "rid": rid = v; break;
-                }
-            }
+            var f = Core.Uia.SpecV2.Parse(spec);
+            var autoId = f.AutomationId;
+            var name = f.Name;
+            var type = f.ControlType;
+            var cls = f.ClassName;
+            var rid = f.RuntimeId;
             // 期望矩形（未移动窗口时的强佐证；移动后失效不惩罚）
-            var hasRect = false;
-            int rl = 0, rt = 0, rr = 0, rb = 0;
-            if (rectStr.Length > 0)
-            {
-                var p = rectStr.Split(',');
-                if (p.Length == 4 && int.TryParse(p[0], out rl) && int.TryParse(p[1], out rt)
-                    && int.TryParse(p[2], out rr) && int.TryParse(p[3], out rb)) hasRect = true;
-            }
+            var hasRect = f.HasRect;
+            int rl = f.RectLeft, rt = f.RectTop, rr = f.RectRight, rb = f.RectBottom;
 
             // ★ 目标窗口不是回放的硬前提：录制用"随鼠标捕获"（静默捕获）时并不设置目标窗口，
             //   原来这里直接 return null → 每一步都报「元素未找到」，看着像 spec 坏了，其实是没目标。
@@ -1813,6 +1797,34 @@ public partial class MainWindow : Window
                 RectLeft = rl,
                 RectTop = rt,
             };
+
+            // ★ v2 优先：逐层 path/sig 身份校验（身份判定优先于一切模糊兜底）。
+            //   verified/weak → 命中（weak 原因经 PlaybackResolve 记账，步骤结果会带 [弱定位] 标注）；
+            //   drifted → 一个动作都不发，逐层差异 + 同窗候选随失败消息带出（fail-closed——绝不让
+            //   模糊评分在身份判定"漂移"之后接着猜，那正是"点错也报✓"的来源）。
+            if (f.HasPathSig)
+            {
+                var lastDetail = "";
+                foreach (var h in CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb))
+                {
+                    try
+                    {
+                        var hit = Core.Uia.SpecResolver.FindByPathSig(h, f.Path!, f.Sig!, query, out var verdict, out var vdetail);
+                        if (hit is not null)
+                        {
+                            Log($"ResolveBySpec: {vdetail} (hwnd {h}) → 回放目标");
+                            Core.Uia.PlaybackResolve.SetDetail(
+                                verdict.Kind == Core.Uia.PathVerifyKind.Weak ? vdetail : "");
+                            return hit;
+                        }
+                        lastDetail = vdetail;
+                    }
+                    catch { /* 窗口可能已关闭 */ }
+                }
+                Log($"ResolveBySpec: path+sig 判定 drifted → 拒绝执行该步（不做模糊兜底）：{lastDetail}");
+                Core.Uia.PlaybackResolve.SetDetail(lastDetail.Length > 0 ? lastDetail : "path+sig drifted");
+                return null;
+            }
 
             // ★ 快速定位：raw UIA walker 遍历（只读几个属性），不再走 UiaSession 的
             //   "每节点 new DesktopElement(setMembers:true)≈10ms" —— 229 节点从 2.3s 降到 ~0.2s。
@@ -1881,10 +1893,11 @@ public partial class MainWindow : Window
                 Log($"ResolveBySpec: 兜底（rect 中心 ({cx},{cy}) → hwnd {seed}/{RootOf(seed)}）未命中");
             }
 
-            // ★ 兜底二：autoId 是跨进程重启也稳定的锚（num5Button 这类），直接全桌面找一次。
+            // ★ 兜底二（仅 v1 / 无进程名时）：autoId 是跨进程重启也稳定的锚（num5Button 这类），全桌面找一次。
             //   UWP 应用重开后 hwnd/pid/runtimeId 全变、窗口也可能被移动，只有 autoId 还能认。
-            //   走 Core 的 raw UIA 全局查询（回放跑在后台 MTA 线程，WPF 的 AutomationElement 要 STA，不能用）。
-            if (autoId.Length > 0)
+            //   ★ v2 带进程名时不走全桌面裸搜：改为按进程名枚举可见顶层窗口逐个 Find——
+            //     其他应用若有相同 autoId（通用框架命名很常见），全桌面裸搜会无校验地误命中。
+            if (autoId.Length > 0 && !(f.Version == "v2" && f.Proc.Length > 0))
             {
                 var globalHit = Core.Uia.SpecResolver.FindGlobalByAutomationId(autoId, out var gnote);
                 if (globalHit is not null)
@@ -1893,6 +1906,28 @@ public partial class MainWindow : Window
                     return globalHit;
                 }
                 Log($"ResolveBySpec: 兜底全桌面搜索失败（{gnote}）");
+            }
+            else if (autoId.Length > 0 && f.Proc.Length > 0)
+            {
+                foreach (var h in EnumTopLevelVisible(h =>
+                {
+                    GetWindowThreadProcessId(h, out var pp);
+                    try { return string.Equals(System.Diagnostics.Process.GetProcessById((int)pp).ProcessName, f.Proc, StringComparison.OrdinalIgnoreCase); }
+                    catch { return false; }
+                }))
+                {
+                    try
+                    {
+                        var procHit = Core.Uia.SpecResolver.Find(h, query, out var pnote);
+                        if (procHit is not null)
+                        {
+                            Log($"ResolveBySpec: 兜底命中（同进程窗口 {h}）{pnote} → 回放目标");
+                            return procHit;
+                        }
+                    }
+                    catch { /* 窗口可能已关闭 */ }
+                }
+                Log($"ResolveBySpec: 兜底（进程 '{f.Proc}' 的全部可见窗口）未命中");
             }
 
             Log($"ResolveBySpec: no match (spec autoId='{autoId}' name='{name}' type='{type}', {note})");
@@ -1903,6 +1938,53 @@ public partial class MainWindow : Window
             Log($"ResolveBySpec: {ex.GetType().Name}: {ex.Message}");
             return null;
         }
+    }
+
+    /// <summary>v2 path+sig 的候选窗口序列（去重保序）：目标窗口 → 录制 pid 的可见顶层窗（弹窗/主窗都可），
+    /// → 同进程名可见顶层窗（应用重启后 pid 已变时靠它认亲）→ rect 中心反查窗口（含 GA_ROOT）。</summary>
+    private List<IntPtr> CandidateWindows(Core.Uia.SpecFields f, bool hasTarget, bool hasRect,
+        int rl, int rt, int rr, int rb)
+    {
+        var hwnds = new List<IntPtr>();
+        if (hasTarget && _currentTarget is not null) hwnds.Add(_currentTarget.Handle);
+        if (f.Pid > 0) hwnds.AddRange(EnumTopLevelVisible(h => { GetWindowThreadProcessId(h, out var pp); return pp == f.Pid; }));
+        if (f.Proc.Length > 0)
+            hwnds.AddRange(EnumTopLevelVisible(h =>
+            {
+                GetWindowThreadProcessId(h, out var pp);
+                try { return string.Equals(System.Diagnostics.Process.GetProcessById((int)pp).ProcessName, f.Proc, StringComparison.OrdinalIgnoreCase); }
+                catch { return false; }
+            }));
+        if (hasRect && rr > rl)
+        {
+            var seed = WindowFromPoint((rl + rr) / 2, (rt + rb) / 2);
+            hwnds.Add(seed);
+            hwnds.Add(RootOf(seed));
+        }
+
+        var seen = new HashSet<IntPtr>();
+        var result = new List<IntPtr>();
+        foreach (var h in hwnds)
+        {
+            if (h != IntPtr.Zero && seen.Add(h)) result.Add(h);
+        }
+        return result;
+    }
+
+    /// <summary>枚举所有满足条件的可见顶层窗口。</summary>
+    private List<IntPtr> EnumTopLevelVisible(Func<IntPtr, bool> predicate)
+    {
+        var list = new List<IntPtr>();
+        try
+        {
+            EnumWindows((h, _) =>
+            {
+                if (IsWindowVisible(h) && predicate(h)) list.Add(h);
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { /* 枚举失败按空处理 */ }
+        return list;
     }
     
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lp);
