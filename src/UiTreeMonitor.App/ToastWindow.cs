@@ -80,6 +80,7 @@ public sealed class ToastWindow : Window
         {
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(autoCloseSec) };
             _timer.Tick += (_, _) => Close();
+            _timer.Start(); // ★ DispatcherTimer 不 Start 就永不 Tick——漏了这句 toast 会常驻不关
         }
     }
 
