@@ -1,17 +1,27 @@
-// 元素截图：目标元素包围矩形（屏幕物理像素）区域 → PNG 保存指定目录（录制截图步骤与捕获插入"试截一张"共用）
+// 元素截图（录制截图步骤与捕获插入"试截一张"共用）：
+// 两条捕获路线（2026-12-19 借鉴 uamcp screenshot 的生产验证设计）：
+//   1) CaptureWindow  — 窗口内容离屏捕获（PrintWindow+PW_RENDERFULLCONTENT）：遮挡/非前台也能拍到目标本身，
+//     元素矩形换算客户区坐标裁剪；全黑帧判失败（GPU 渲染窗口会"成功"返回黑图，比失败更坏）。
+//   2) CaptureRegion — 屏幕区域拷贝（CopyFromScreen）：拿不到窗口句柄时的唯一路线，拍到的是屏幕真像素。
+// 坐标统一使用屏幕物理像素（与 UIA BoundingRectangle 同源）。
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace UiTreeMonitor.Core.Uia;
 
 /// <summary>
-/// 屏幕区域截图。坐标使用屏幕物理像素（与 UIA BoundingRectangle 同源），
-/// Graphics.CopyFromScreen 亦按物理像素工作，无需 DPI 换算。
+/// 截图保存：窗口内容捕获（PrintWindow）或屏幕区域拷贝，统一 PNG 落盘。
 /// </summary>
 public static class ScreenCapture
 {
+    // ── 验黑阈值（与 uamcp screenshot 同值：黑图判定生产实测口径）──
+    /// <summary>采样平均亮度低于此值（0-255）视为可疑黑图。</summary>
+    public const double BlackMeanThreshold = 12;
+    /// <summary>纯黑采样占比不低于此值（平均亮度同时低于阈值）才判黑图。</summary>
+    public const double BlackRatioThreshold = 0.92;
     /// <summary>
     /// 截取矩形区域并保存于 dir（目录不存在则创建）。fileName 空 = {prefix}-yyyyMMdd_HHmmssfff.png；
     /// 自定义文件名可含相对子目录（无 .png 扩展名自动补；非法文件名字符替换为 _）。
@@ -32,15 +42,7 @@ public static class ScreenCapture
             if (clip.Width <= 0 || clip.Height <= 0)
                 return (false, $"截图区域在屏幕外（{rect.Left},{rect.Top} {rect.Width}x{rect.Height}）");
 
-            var name = (fileName ?? "").Trim();
-            if (name.Length == 0)
-                name = $"{prefix}-{DateTime.Now:yyyyMMdd_HHmmssfff}.png";
-            else
-            {
-                foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-                if (!Path.GetExtension(name).Equals(".png", StringComparison.OrdinalIgnoreCase))
-                    name += ".png";
-            }
+            var name = BuildFileName(prefix, fileName);
             Directory.CreateDirectory(dir);
             using var bmp = new Bitmap(clip.Width, clip.Height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
@@ -56,5 +58,122 @@ public static class ScreenCapture
             AppLog.Write("SHOT", $"CaptureRegion FAILED ({rect.Left},{rect.Top} {rect.Width}x{rect.Height} → {dir}): {ex.Message}");
             return (false, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 窗口内容捕获：向 hwnd 所在窗口离屏要内容（PrintWindow+PW_RENDERFULLCONTENT，Win8.1+ 覆盖 GPU 渲染窗口），
+    /// 按元素矩形（屏幕物理像素）换算客户区坐标裁剪保存。遮挡/非前台均可拍到目标本身。
+    /// 失败一律报错返回 (false, 原因)，不退回屏幕拷贝——遮挡下 CopyFromScreen 拍到的是盖在上面的窗口，
+    /// 那种"看着正常的错图"比失败更坏。
+    /// </summary>
+    public static (bool Ok, string File) CaptureWindow(IntPtr hwnd, Rectangle elementRect, string dir, string prefix = "img", string fileName = "")
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(dir))
+                return (false, "保存目录未配置");
+            if (elementRect.Width <= 0 || elementRect.Height <= 0)
+                return (false, $"截图区域无效（{elementRect.Width}x{elementRect.Height}）");
+            if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var win))
+                return (false, "目标窗口句柄无效（GetWindowRect 失败）");
+            if (IsIconic(hwnd))
+                return (false, "目标窗口已最小化，无法取窗口内容");
+
+            var winRect = Rectangle.FromLTRB(win.Left, win.Top, win.Right, win.Bottom);
+            var crop = new Rectangle(elementRect.X - winRect.X, elementRect.Y - winRect.Y, elementRect.Width, elementRect.Height);
+            if (!winRect.Contains(elementRect))
+                return (false, $"元素矩形超出目标窗口范围（元素 {elementRect.Left},{elementRect.Top} {elementRect.Width}x{elementRect.Height} / 窗口 {winRect.Left},{winRect.Top} {winRect.Width}x{winRect.Height}），句柄可能与元素不匹配");
+
+            var name = BuildFileName(prefix, fileName);
+            Directory.CreateDirectory(dir);
+
+            using var full = new Bitmap(winRect.Width, winRect.Height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(full))
+            {
+                var hdc = g.GetHdc();
+                try
+                {
+                    if (!PrintWindow(hwnd, hdc, PwRenderFullContent))
+                        return (false, "PrintWindow 调用失败（目标窗口拒绝离屏渲染）");
+                }
+                finally
+                {
+                    g.ReleaseHdc(hdc);
+                }
+            }
+
+            using var shot = full.Clone(crop, PixelFormat.Format32bppArgb);
+            var (mean, darkRatio) = SampleBrightness(shot);
+            if (mean < BlackMeanThreshold && darkRatio >= BlackRatioThreshold)
+                return (false, $"窗口内容渲染为全黑（亮度均值 {mean:F1}、黑占比 {darkRatio:P0}），GPU 渲染窗口离屏捕获不可用");
+
+            var file = Path.Combine(dir, name);
+            shot.Save(file, ImageFormat.Png);
+            return (true, file);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("SHOT", $"CaptureWindow FAILED (hwnd {hwnd}, {elementRect.Left},{elementRect.Top} {elementRect.Width}x{elementRect.Height} → {dir}): {ex.Message}");
+            return (false, ex.Message);
+        }
+    }
+
+    private const uint PwRenderFullContent = 0x2; // PW_RENDERFULLCONTENT：含 DX/GPU 直出内容（Win8.1+）
+
+    [DllImport("user32.dll")]
+    private static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    /// <summary>采样亮度统计：平均亮度（0-255）与纯黑（RGB 之和 &lt; 24）占比。隔行隔列抽样控制开销。</summary>
+    public static (double Mean, double DarkRatio) SampleBrightness(Bitmap bmp)
+    {
+        var bounds = new Rectangle(0, 0, bmp.Width, bmp.Height);
+        var data = bmp.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            int stride = data.Stride, height = bmp.Height, width = bmp.Width;
+            var bytes = new byte[stride * height];
+            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            long sum = 0;
+            int dark = 0, count = 0;
+            for (int y = 0; y < height; y += 4)
+            {
+                int row = y * stride;
+                for (int x = 0; x < width; x += 4)
+                {
+                    int i = row + x * 4; // BGRA
+                    int b = bytes[i], g = bytes[i + 1], r = bytes[i + 2];
+                    sum += r + g + b;
+                    if (r + g + b < 24) dark++;
+                    count++;
+                }
+            }
+            if (count == 0) return (255, 0);
+            return (sum / (double)(count * 3), dark / (double)count);
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+    }
+
+    /// <summary>统一文件名构造：空 = {prefix}-时间戳；自定义名补 .png 扩展、替换非法字符、允许相对子目录。</summary>
+    private static string BuildFileName(string prefix, string fileName)
+    {
+        var name = (fileName ?? "").Trim();
+        if (name.Length == 0)
+            return $"{prefix}-{DateTime.Now:yyyyMMdd_HHmmssfff}.png";
+        foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+        if (!Path.GetExtension(name).Equals(".png", StringComparison.OrdinalIgnoreCase))
+            name += ".png";
+        return name;
     }
 }

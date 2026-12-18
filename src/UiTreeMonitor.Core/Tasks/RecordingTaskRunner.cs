@@ -596,7 +596,7 @@ public sealed class RecordingTaskRunner : IDisposable
         catch { return null; }
     }
 
-    /// <summary>元素所属 native 窗口句柄（置前用；拿不到按 0 → ScreenFlash 走矩形中心反查兜底）。</summary>
+    /// <summary>元素所属 native 窗口句柄（窗口内容截图用；拿不到按 0 → 屏幕区域拷贝路线）。</summary>
     private static IntPtr TryNativeWindow(A11yElement el)
     {
         try { return (IntPtr)el.NativeWindowHandle; }
@@ -633,15 +633,19 @@ public sealed class RecordingTaskRunner : IDisposable
                     $"截图目标元素未找到: {node.ScreenshotName}" + (note.Length > 0 ? $"（{note}）" : ""));
             }
 
-            // ★ 用户交互感知：置顶置前 → 高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
+            // ★ 用户交互感知：高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
             //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
-            ScreenFlash.BringTargetToFront(TryNativeWindow(el), el.BoundingRectangle);
             _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
-            AppLog.Write("TASK", $"Screenshot flash: 目标已置前，高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
+            AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
             Sleep(ScreenFlash.FlashMs);
             _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
 
-            var (shotOk, shotFile) = ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
+            // 捕获路线：有窗口句柄走窗口内容离屏捕获（遮挡/非前台都能拍到目标本身，置前不再必要，
+            // 全黑帧判失败不退回屏幕拷贝）；拿不到句柄才用屏幕区域拷贝（拍到的是屏幕真像素）。
+            var hwnd = TryNativeWindow(el);
+            var (shotOk, shotFile) = hwnd != IntPtr.Zero
+                ? ScreenCapture.CaptureWindow(hwnd, el.BoundingRectangle, dir, fileName: file)
+                : ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
             if (!shotOk)
                 throw new InvalidOperationException($"截图失败: {shotFile}");
             SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last
