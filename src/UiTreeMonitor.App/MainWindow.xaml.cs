@@ -818,7 +818,14 @@ public partial class MainWindow : Window
                     var spec = BuildSpecFromCapture(sr);
                     var name = string.IsNullOrEmpty(sr.Name) ? $"{sr.ControlType}（pid {sr.ProcessId}）" : sr.Name!;
                     Log($"[SHOT-PICK] scissors on '{name}' → spec={Trunc(spec, 80)}");
-                    RecordingPanel.OnScreenshotCaptured(spec, name, sr.BoundingRectangle!.Value);
+                    // 试截一张与任务运行时同链路：带捕获元素的 native 句柄（取不到=0，OnScreenshotCaptured 内按 0 走屏幕拷贝）
+                    IntPtr shotHwnd = IntPtr.Zero;
+                    if (sr.ElementContextId is Guid ecId)
+                    {
+                        try { shotHwnd = (IntPtr)(GetDataAction.GetElementContext(ecId)?.Element?.NativeWindowHandle ?? 0); }
+                        catch { /* context 已被回收，按无句柄处理 */ }
+                    }
+                    RecordingPanel.OnScreenshotCaptured(spec, name, sr.BoundingRectangle!.Value, shotHwnd);
                 }
                 finally
                 {

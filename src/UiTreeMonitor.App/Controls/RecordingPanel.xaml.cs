@@ -2385,8 +2385,9 @@ public partial class RecordingPanel : UserControl
     }
 
     /// <summary>剪刀捕获完成（MainWindow OnSnapshotAddTarget 截图分叉调用，UI 线程）：
-    /// 弹目录选择 → 立即按捕获矩形试截一张 img-时间戳.png → 按"上方插入"规则加入截图步骤。</summary>
-    internal void OnScreenshotCaptured(string spec, string elementName, System.Drawing.Rectangle captureRect)
+    /// 弹目录选择 → 立即试截一张 img-时间戳.png（与运行时同链路：有句柄走窗口内容离屏捕获，无句柄屏幕拷贝）
+    /// → 按"上方插入"规则加入截图步骤。</summary>
+    internal void OnScreenshotCaptured(string spec, string elementName, System.Drawing.Rectangle captureRect, IntPtr nativeHwnd = default)
     {
         try
         {
@@ -2401,8 +2402,11 @@ public partial class RecordingPanel : UserControl
             }
             var dir = dlg.FolderName;
 
-            // 立即试截一张（img-时间戳.png 存入所选目录）：验证截图链路并给用户即时产物
-            var (ok, file) = ScreenCapture.CaptureRegion(captureRect, dir);
+            // 立即试截一张（img-时间戳.png 存入所选目录）：与任务运行时同一捕获路线（有句柄 PrintWindow 离屏，
+            // 拿不到句柄才屏幕拷贝）——预览即运行时真相，验证的链路和任务跑的时候一致
+            var (ok, file) = nativeHwnd != IntPtr.Zero
+                ? ScreenCapture.CaptureWindow(nativeHwnd, captureRect, dir)
+                : ScreenCapture.CaptureRegion(captureRect, dir);
 
             var node = new StepNode
             {
