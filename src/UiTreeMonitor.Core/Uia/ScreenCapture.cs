@@ -13,10 +13,11 @@ namespace UiTreeMonitor.Core.Uia;
 public static class ScreenCapture
 {
     /// <summary>
-    /// 截取矩形区域并保存为 {prefix}-yyyyMMdd_HHmmssfff.png 于 dir（目录不存在则创建）。
+    /// 截取矩形区域并保存于 dir（目录不存在则创建）。fileName 空 = {prefix}-yyyyMMdd_HHmmssfff.png；
+    /// 自定义文件名可含相对子目录（无 .png 扩展名自动补；非法文件名字符替换为 _）。
     /// 返回 (true, 完整文件路径) 或 (false, 失败原因)。
     /// </summary>
-    public static (bool Ok, string File) CaptureRegion(Rectangle rect, string dir, string prefix = "img")
+    public static (bool Ok, string File) CaptureRegion(Rectangle rect, string dir, string prefix = "img", string fileName = "")
     {
         try
         {
@@ -31,13 +32,22 @@ public static class ScreenCapture
             if (clip.Width <= 0 || clip.Height <= 0)
                 return (false, $"截图区域在屏幕外（{rect.Left},{rect.Top} {rect.Width}x{rect.Height}）");
 
+            var name = (fileName ?? "").Trim();
+            if (name.Length == 0)
+                name = $"{prefix}-{DateTime.Now:yyyyMMdd_HHmmssfff}.png";
+            else
+            {
+                foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+                if (!Path.GetExtension(name).Equals(".png", StringComparison.OrdinalIgnoreCase))
+                    name += ".png";
+            }
             Directory.CreateDirectory(dir);
             using var bmp = new Bitmap(clip.Width, clip.Height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.CopyFromScreen(clip.Left, clip.Top, 0, 0, new Size(clip.Width, clip.Height));
             }
-            var file = Path.Combine(dir, $"{prefix}-{DateTime.Now:yyyyMMdd_HHmmssfff}.png");
+            var file = Path.Combine(dir, name);
             bmp.Save(file, ImageFormat.Png);
             return (true, file);
         }

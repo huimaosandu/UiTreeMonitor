@@ -125,6 +125,8 @@
                 <ContextMenu x:Name="MenuSteps">
                     <MenuItem Header="▶ 运行此步骤（含子步骤）" Click="MenuRunStep_Click"
                               ToolTip="只运行选中步骤（循环/触发器按展开语义执行子树；运行中再点=停止）"/>
+                    <MenuItem Header="📄 变量列表…" Click="MenuVariables_Click"
+                              ToolTip="查看/新增/编辑任务变量（变量=步骤间的通用数据总线：步骤输出存进变量，步骤参数以 {变量名} 引用）；内置变量 last/lastOk/index/round/total 无需声明"/>
                     <MenuItem Header="📋 复制结果" Click="MenuCopyResult_Click"
                               ToolTip="复制该步骤最近一次执行的结果/错误文本（Shift 多选时复制全部选中行）；右键点中哪行就复制哪行"/>
                     <Separator/>
@@ -138,15 +140,11 @@
                     <MenuItem Header="⏰ 插入定时器" Click="MenuInsertTimer_Click"
                               ToolTip="运行到此步时等待到指定年月日时分秒再继续"/>
                     <MenuItem Header="🔔 插入通知（Windows 弹窗通知）" Click="MenuInsertNotification_Click"
-                              ToolTip="运行到此步时右下角弹通知（默认=执行进度，可自定义文案），任务继续不等待"/>
+                              ToolTip="运行到此步时右下角弹通知（默认 3 秒自动关闭，0=常驻；文案可自定义，支持 {变量} 传参），任务继续不等待"/>
                     <MenuItem Header="💬 插入弹窗（用户确认/输入）" Click="MenuInsertPrompt_Click"
-                              ToolTip="运行到此步时暂停任务，弹窗等待用户确认（确定/是否）或输入（文本/数值）"/>
-                    <MenuItem Header="📥 插入读值（元素值存变量）" Click="MenuInsertReadValue_Click"
-                              ToolTip="启动随鼠标捕获：点蓝框烧杯选定元素 → 读属性值存入变量；后续步骤以 {变量名} 引用"/>
+                              ToolTip="运行到此步时暂停任务，弹窗等待用户确认（确定/是否）或输入（文本/数值）；输入值可存入变量供后续步骤引用"/>
                     <MenuItem Header="🧮 插入计算（表达式存变量）" Click="MenuInsertCalc_Click"
-                              ToolTip="算术表达式（可引用 {变量}）求值后存入新变量"/>
-                    <MenuItem Header="📦 插入变量（设置任务变量）" Click="MenuInsertSetVar_Click"
-                              ToolTip="把字面值（可引用 {变量}）直接存入任务变量；步骤输出值经 {last} 也可传给变量，变量值经 {变量名} 传给后续步骤；算术求值用插入计算"/>
+                              ToolTip="算术表达式（可引用 {变量}）求值后存入新变量——变量联动的数据加工原子"/>
                     <MenuItem Header="🔀 插入条件判断（满足才执行子步骤）" Click="MenuInsertCondition_Click"
                               ToolTip="左值 运算符 右值（可引用 {变量}）；插入后 Shift 多选行按 Tab 移入作为子步骤"/>
                     <MenuItem Header="⚗ 插入触发器（元素监控）" Click="MenuInsertTrigger_Click"

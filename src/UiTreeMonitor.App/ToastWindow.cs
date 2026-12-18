@@ -11,18 +11,18 @@ using System.Windows.Threading;
 
 namespace UiTreeMonitor.App;
 
-/// <summary>右下角通知气泡：深色卡片 + 左侧强调条，4 秒自动消失，点击任意处关闭，多条纵向堆叠。</summary>
+/// <summary>右下角通知气泡：深色卡片 + 左侧强调条，默认 4 秒自动消失（可自定义秒数，0=常驻直到点击），
+/// 点击任意处关闭，多条纵向堆叠。</summary>
 public sealed class ToastWindow : Window
 {
-    private const int AutoDismissMs = 4000;
     private const int WidthPx = 320;
     private const int Gap = 10;          // 堆叠间距
     private const int MarginFromEdge = 16;
 
     private static readonly List<ToastWindow> Active = new();
-    private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer? _timer;
 
-    public ToastWindow(string title, string text)
+    public ToastWindow(string title, string text, int autoCloseSec = 4)
     {
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -76,8 +76,11 @@ public sealed class ToastWindow : Window
         Content = card;
         MouseDown += (_, _) => Close();
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(AutoDismissMs) };
-        _timer.Tick += (_, _) => Close();
+        if (autoCloseSec > 0)
+        {
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(autoCloseSec) };
+            _timer.Tick += (_, _) => Close();
+        }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -89,15 +92,15 @@ public sealed class ToastWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
-        _timer.Stop();
+        _timer?.Stop();
         Active.Remove(this);
         RepositionAll();
     }
 
-    /// <summary>显示一条通知（自动堆叠：新条出现在最下方，总宽高避让任务栏）。</summary>
-    public static void Show(string title, string text)
+    /// <summary>显示一条通知（autoCloseSec：自动关闭秒数，0=常驻；自动堆叠：新条出现在最下方，总宽高避让任务栏）。</summary>
+    public static void Show(string title, string text, int autoCloseSec = 4)
     {
-        var toast = new ToastWindow(title, text);
+        var toast = new ToastWindow(title, text, autoCloseSec);
         Active.Add(toast);
         toast.Show();
         _ = toast.Activate(); // ShowActivated=false：不抢焦点，仅刷新 Z 序

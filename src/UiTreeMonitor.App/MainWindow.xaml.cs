@@ -347,14 +347,14 @@ public partial class MainWindow : Window
 
     // ==== 通知/弹窗步骤的 UI 通道（回放 STA 线程触发，这里负责调度回主线程） ====
 
-    /// <summary>右下角弹 Windows 式通知（4 秒自动消失，点击关闭，多条堆叠）。</summary>
-    private void ShowNotify(string title, string text) => ToastWindow.Show(title, text);
+    /// <summary>右下角弹 Windows 式通知（autoCloseSec 秒自动关闭，0=常驻点击才关；默认 4 秒，点击关闭，多条堆叠）。</summary>
+    private void ShowNotify(string title, string text, int autoCloseSec = 4) => ToastWindow.Show(title, text, autoCloseSec);
 
     /// <summary>回放 UI 交互通道：主线程实现 + Dispatcher 调度（通知发后即忘，弹窗同步等应答）。</summary>
     private Core.Tasks.PlaybackUi BuildPlaybackUi(string taskName) => new()
     {
         ScreenHighlight = ShowScreenHighlight,
-        Notify = (t, x) => Dispatcher.BeginInvoke(() => ShowNotify(string.IsNullOrEmpty(t) ? taskName : t, x)),
+        Notify = (t, x, sec) => Dispatcher.BeginInvoke(() => ShowNotify(string.IsNullOrEmpty(t) ? taskName : t, x, sec)),
         Prompt = n => Dispatcher.Invoke(() =>
         {
             var dlg = new PromptStepDialog(n, taskName) { Owner = this };

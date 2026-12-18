@@ -113,11 +113,14 @@ public sealed class RecordingTaskRunner : IDisposable
     {
         Set(RecTaskRunState.Running, "启动");
         _vars.Clear();
-        var flat = FlattenEnabled(Task.Steps).ToList();
-        _vars["total"] = flat.Count.ToString(); // 内置默认变量
         var index = 0;
         try
         {
+            // 任务级变量声明 → 初值注入（fail-closed：名不合法/重名=任务失败）；
+            // ★ 必须在 try 内抛——本方法跑在后台 STA 线程，逃出 try = 进程崩溃
+            SeedDeclaredVariables();
+            var flat = FlattenEnabled(Task.Steps).ToList();
+            _vars["total"] = flat.Count.ToString(); // 内置默认变量
             foreach (var step in Task.Steps)
             {
                 if (_cts.IsCancellationRequested) break;
@@ -136,6 +139,22 @@ public sealed class RecordingTaskRunner : IDisposable
             AppLog.Write("TASK", $"RecordingTask '{Task.Name}' FAILED: {ex.Message}");
             Set(RecTaskRunState.Failed, "失败", error: ex.Message);
         }
+    }
+
+    /// <summary>任务变量声明注入：变量是步骤间的通用数据总线，声明表给总线预置初值（步骤运行期可覆盖）。
+    /// fail-closed：变量名不合法或重名直接抛（任务失败并显示原因），不做静默改名/跳过。</summary>
+    private void SeedDeclaredVariables()
+    {
+        foreach (var v in Task.Variables)
+        {
+            if (!TaskExpression.IsValidVarName(v.Name))
+                throw new InvalidOperationException($"任务变量名不合法：'{v.Name}'（须字母/下划线开头，仅字母数字下划线）");
+            if (_vars.ContainsKey(v.Name))
+                throw new InvalidOperationException($"任务变量重名：'{v.Name}'（变量列表中声明了两次）");
+            _vars[v.Name] = v.DefaultValue;
+        }
+        if (Task.Variables.Count > 0)
+            AppLog.Write("TASK", $"Seeded {Task.Variables.Count} declared variables: {string.Join(", ", Task.Variables.Select(v => v.Name))}");
     }
 
     private void ExecuteNode(StepNode node, List<StepNode> flat, ref int index, int round)
@@ -263,10 +282,10 @@ public sealed class RecordingTaskRunner : IDisposable
         }
         try
         {
-            _ui.Notify(title, text);
+            _ui.Notify(title, text, node.NotifyDurationSec);
             node.RunResult = $"已通知：{Brief(text)}";
             SetLastVars(true, text);
-            AppLog.Write("TASK", $"Notify step OK: {title} / {text}");
+            AppLog.Write("TASK", $"Notify step OK: {title} / {text} (auto-close {node.NotifyDurationSec}s, 0=sticky)");
         }
         catch (Exception ex)
         {
@@ -586,7 +605,9 @@ public sealed class RecordingTaskRunner : IDisposable
         catch { return 0; }
     }
 
-    /// <summary>截图步骤：按 spec 重定位目标元素 → 对其包围矩形（屏幕物理像素）截图存 img-时间戳.png 到配置目录。</summary>
+    /// <summary>截图步骤：按 spec 重定位目标元素 → 对其包围矩形（屏幕物理像素）截图保存。
+    /// 目录与文件名支持 {变量}（运行期替换后创建目录；文件名无 .png 扩展名自动补；空=默认 img-时间戳.png）。
+    /// ★ {变量} 替换先于元素定位：未定义变量立即失败（fail-closed），不浪费时间重定位。</summary>
     private void ExecuteScreenshot(StepNode node)
     {
         try
@@ -595,6 +616,8 @@ public sealed class RecordingTaskRunner : IDisposable
                 throw new InvalidOperationException("截图步骤未配置目标元素");
             if (string.IsNullOrEmpty(node.ScreenshotDir))
                 throw new InvalidOperationException("截图步骤未配置保存目录");
+            var dir = TaskExpression.Substitute(node.ScreenshotDir, _vars);
+            var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : TaskExpression.Substitute(node.ScreenshotFile, _vars).Trim();
 
             var el = _elementResolver(node.ScreenshotSpec);
             if (el is null || el.BoundingRectangle.IsEmpty)
@@ -612,7 +635,7 @@ public sealed class RecordingTaskRunner : IDisposable
             Sleep(ScreenFlash.FlashMs);
             _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
 
-            var (shotOk, shotFile) = ScreenCapture.CaptureRegion(el.BoundingRectangle, node.ScreenshotDir);
+            var (shotOk, shotFile) = ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
             if (!shotOk)
                 throw new InvalidOperationException($"截图失败: {shotFile}");
             SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last

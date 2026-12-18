@@ -1180,6 +1180,175 @@ public class RecordingTaskTests
     }
 
     [Fact]
+    public void TaskVariables_JsonRoundTrip_AndNotifyDurationDefault()
+    {
+        // 任务级变量声明随任务 JSON 往返；通知步骤默认 3 秒自动关闭（0=常驻）也随 JSON 往返
+        var task = new RecordingTask
+        {
+            Name = "变量声明测试",
+            Variables =
+            {
+                new TaskVariable { Name = "label", DefaultValue = "待机-2026", Note = "产品状态标签" },
+                new TaskVariable { Name = "threshold", DefaultValue = "80", Note = "" },
+            },
+            Steps = { new StepNode { Kind = StepKinds.Notification, NotifyText = "状态：{label}" } },
+        };
+        Assert.Equal(3, task.Steps[0].NotifyDurationSec); // 默认 3 秒
+
+        var back = RecordingTask.FromJson(task.ToJson());
+        Assert.NotNull(back);
+        Assert.Equal(2, back.Variables.Count);
+        Assert.Equal("label", back.Variables[0].Name);
+        Assert.Equal("待机-2026", back.Variables[0].DefaultValue);
+        Assert.Equal("产品状态标签", back.Variables[0].Note);
+        Assert.Equal("threshold", back.Variables[1].Name);
+        Assert.Equal(3, back.Steps[0].NotifyDurationSec); // 默认时长往返保留
+
+        // 0=常驻 也随 JSON 往返
+        var stickyTask = new RecordingTask { Name = "常驻通知", Steps = { new StepNode { Kind = StepKinds.Notification, NotifyDurationSec = 0 } } };
+        var stickyBack = RecordingTask.FromJson(stickyTask.ToJson());
+        Assert.NotNull(stickyBack);
+        Assert.Equal(0, stickyBack.Steps[0].NotifyDurationSec);
+    }
+
+    [Fact]
+    public void Runner_SeedsDeclaredVariables_FailClosedOnInvalidOrDuplicate()
+    {
+        // 声明注入：条件直接消费声明变量（无需 setvar 步骤）——变量表是任务级初值总线
+        var ok = new RecordingTask
+        {
+            Name = "声明注入",
+            Variables = { new TaskVariable { Name = "gate", DefaultValue = "10" } },
+            Steps =
+            {
+                new StepNode
+                {
+                    Kind = StepKinds.Condition,
+                    ConditionLeft = "{gate}",
+                    ConditionOp = ConditionOps.GreaterOrEqual,
+                    ConditionRight = "10",
+                    Children = { new StepNode { Kind = StepKinds.SetVar, VarName = "verdict", VarValue = "过闸" } },
+                },
+            },
+        };
+        using (var runner = new RecordingTaskRunner(ok, _ => null))
+        {
+            var done = new ManualResetEventSlim();
+            runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };
+            runner.Start();
+            Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+            Assert.Equal(RecTaskRunState.Completed, runner.Snapshot.State);
+            Assert.Equal("10", runner.Variables["gate"]);       // 声明初值已注入
+            Assert.Equal("过闸", runner.Variables["verdict"]);  // 条件消费声明变量
+        }
+
+        // fail-closed：变量名不合法 → 任务失败且错误可读（不静默改名/跳过）
+        var badName = new RecordingTask
+        {
+            Name = "非法变量名",
+            Variables = { new TaskVariable { Name = "2bad", DefaultValue = "x" } },
+            Steps = { new StepNode { Kind = StepKinds.Delay, DelayMs = 1 } },
+        };
+        using (var runner = new RecordingTaskRunner(badName, _ => null))
+        {
+            var done = new ManualResetEventSlim();
+            runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };
+            runner.Start();
+            Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+            Assert.Equal(RecTaskRunState.Failed, runner.Snapshot.State);
+            Assert.Contains("2bad", runner.Snapshot.LastError);
+        }
+
+        // fail-closed：重名声明 → 任务失败
+        var dup = new RecordingTask
+        {
+            Name = "重名变量",
+            Variables = { new TaskVariable { Name = "a", DefaultValue = "1" }, new TaskVariable { Name = "A", DefaultValue = "2" } },
+            Steps = { new StepNode { Kind = StepKinds.Delay, DelayMs = 1 } },
+        };
+        using (var runner = new RecordingTaskRunner(dup, _ => null))
+        {
+            var done = new ManualResetEventSlim();
+            runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };
+            runner.Start();
+            Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+            Assert.Equal(RecTaskRunState.Failed, runner.Snapshot.State);
+            Assert.Contains("重名", runner.Snapshot.LastError);
+        }
+    }
+
+    [Fact]
+    public void Runner_Notify_PassesAutoCloseDuration()
+    {
+        // 通知通道契约：标题/正文/自动关闭秒数三参（0=常驻）；未配置=默认 3 秒
+        int? stickySec = null, defaultSec = null;
+        var task = new RecordingTask
+        {
+            Name = "通知时长",
+            Steps =
+            {
+                new StepNode { Kind = StepKinds.Notification, NotifyTitle = "常驻", NotifyText = "0 秒", NotifyDurationSec = 0 },
+                new StepNode { Kind = StepKinds.Notification, NotifyText = "默认时长" },
+            },
+        };
+        var ui = new PlaybackUi { Notify = (t, x, sec) => { if (t == "常驻") stickySec = sec; else defaultSec = sec; } };
+        using var runner = new RecordingTaskRunner(task, _ => null, ui);
+        var done = new ManualResetEventSlim();
+        runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };
+        runner.Start();
+        Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+        Assert.Equal(RecTaskRunState.Completed, runner.Snapshot.State);
+        Assert.Equal(0, stickySec);   // 0=常驻透传
+        Assert.Equal(3, defaultSec);  // 默认 3 秒
+    }
+
+    [Fact]
+    public void Runner_Screenshot_VarSubstitution_HappensBeforeResolve_FailClosed()
+    {
+        // 截图目录/文件名 {变量}：替换先于元素定位——未定义变量立即失败且错误可读（不浪费时间重定位）；
+        // 已定义变量替换成功后才会走到定位（定位失败=元素未找到，证明替换链路无变量错误）
+        var resolverCalled = 0;
+        var undefined = new RecordingTask
+        {
+            Name = "截图未定义变量",
+            Steps =
+            {
+                new StepNode { Kind = StepKinds.Screenshot, ScreenshotSpec = "spec:x", ScreenshotDir = @"D:\shots", ScreenshotFile = "{nope}.png" },
+            },
+        };
+        using (var runner = new RecordingTaskRunner(undefined, _ => { resolverCalled++; return null; }))
+        {
+            var done = new ManualResetEventSlim();
+            runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };
+            runner.Start();
+            Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+            Assert.Equal(RecTaskRunState.Failed, runner.Snapshot.State);
+            Assert.Contains("nope", runner.Snapshot.LastError); // fail-closed：变量错误优先
+            Assert.Equal(0, resolverCalled);                    // 未做无谓的元素定位
+        }
+
+        var defined = new RecordingTask
+        {
+            Name = "截图变量命名",
+            Variables = { new TaskVariable { Name = "label", DefaultValue = "跑批-A" } },
+            Steps =
+            {
+                new StepNode { Kind = StepKinds.Screenshot, ScreenshotSpec = "spec:x", ScreenshotDir = @"D:\shots\{label}", ScreenshotFile = "{label}_结果" },
+            },
+        };
+        using (var runner = new RecordingTaskRunner(defined, _ => null))
+        {
+            var done = new ManualResetEventSlim();
+            runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };
+            runner.Start();
+            Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+            Assert.Equal(RecTaskRunState.Failed, runner.Snapshot.State);
+            Assert.Contains("截图目标元素未找到", runner.Snapshot.LastError); // {变量} 已全部替换成功 → 卡在定位（测试无真元素）
+            Assert.DoesNotContain("变量", runner.Snapshot.LastError);
+        }
+    }
+
+    [Fact]
     public void Runner_ConditionNotMet_SkipsChildren_LastStillOk()
     {
         // 条件不满足：子步骤整段跳过（不是失败），lastOk=True、last=不满足

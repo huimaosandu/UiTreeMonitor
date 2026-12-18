@@ -17,10 +17,10 @@ public static class StepKinds
     public const string Screenshot = "screenshot"; // 元素截图：按 spec 定位目标元素并对其区域截图保存
     public const string Notification = "notify";   // Windows 弹窗通知：运行到此步弹出通知（默认=执行进度，可自定义文案）
     public const string Prompt = "prompt";         // 用户弹窗：暂停任务等待用户确认（是/否）或输入（文本/数值）
-    public const string ReadValue = "readvalue";   // 读值：按 spec 定位元素读属性值，存入任务变量（供计算/条件/动作参数引用）
+    public const string ReadValue = "readvalue";   // 读值：按 spec 定位元素读属性值，存入任务变量（UI 入口已移除；引擎保留=旧任务仍可运行）
     public const string Calc = "calc";             // 计算：算术表达式（可引用 {变量}）求值，结果存入任务变量
     public const string Condition = "condition";   // 条件判断：左值 条件 右值（可引用 {变量}），满足才执行子步骤
-    public const string SetVar = "setvar";         // 设置变量：字面值/表达式（可引用 {变量}）直接存入任务变量
+    public const string SetVar = "setvar";         // 设置变量：字面值（可引用 {变量}）直接存入（UI 入口已移除——声明走任务级变量列表；引擎保留=旧任务仍可运行）
 }
 
 /// <summary>条件判断的比较运算符（存储值即为 JSON 值；变量/表达式求值后比较，
@@ -101,9 +101,11 @@ public sealed class StepNode
     public ElementTriggerSpec? Trigger { get; set; }     // Kind=trigger
     public string ScreenshotSpec { get; set; } = "";     // Kind=screenshot 目标元素定位（spec:v2|…|rid=…）
     public string ScreenshotName { get; set; } = "";     // Kind=screenshot 目标元素显示名（配置时快照）
-    public string ScreenshotDir { get; set; } = "";      // Kind=screenshot 保存目录（img-时间戳.png）
+    public string ScreenshotDir { get; set; } = "";      // Kind=screenshot 保存目录（可 {变量}，运行期替换后创建）
+    public string ScreenshotFile { get; set; } = "";     // Kind=screenshot 文件名模板（可 {变量}，无扩展名自动补 .png；空=img-时间戳.png）
     public string NotifyTitle { get; set; } = "";        // Kind=notify 通知标题（空=任务名）
     public string NotifyText { get; set; } = "";         // Kind=notify 通知正文（空=默认：任务名 + 执行进度）
+    public int NotifyDurationSec { get; set; } = 3;      // Kind=notify 自动关闭秒数（0=常驻，点一下才关；默认 3 秒）
     public string PromptMode { get; set; } = PromptModes.Ok;   // Kind=prompt 交互模式（PromptModes）
     public string PromptTitle { get; set; } = "";        // Kind=prompt 弹窗标题（空=任务名）
     public string PromptText { get; set; } = "";         // Kind=prompt 弹窗说明文字
@@ -209,6 +211,18 @@ public sealed class StepNode
     };
 }
 
+/// <summary>任务级变量声明（变量列表统一管理；运行启动时按声明注入初值——变量是步骤间的通用数据总线：
+/// 输入侧步骤参数以 {名} 引用，输出侧读值/计算/弹窗/截图路径写回）。</summary>
+public sealed class TaskVariable
+{
+    /// <summary>变量名（字母/下划线开头，仅字母数字下划线；任务内唯一，不区分大小写）。</summary>
+    public string Name { get; set; } = "";
+    /// <summary>初值（字面文本；运行启动时注入，步骤运行期可覆盖）。</summary>
+    public string DefaultValue { get; set; } = "";
+    /// <summary>用途说明（仅展示用）。</summary>
+    public string Note { get; set; } = "";
+}
+
 /// <summary>录制任务（树形步骤脚本，JSON 落盘于 exe 目录 RecordingTasks\）。</summary>
 public sealed class RecordingTask
 {
@@ -218,6 +232,8 @@ public sealed class RecordingTask
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
     /// <summary>录制来源模式（"uia"=UIA 语义 / "input"=鼠标键盘），仅提示用。</summary>
     public string Mode { get; set; } = "uia";
+    /// <summary>任务变量声明表（启动时注入初值；编辑经右键"变量列表"对话框）。</summary>
+    public List<TaskVariable> Variables { get; set; } = new();
     public List<StepNode> Steps { get; set; } = new();
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOpts);

@@ -79,7 +79,7 @@
             <TextBox x:Name="TxtTriggerAt" Margin="0,2,0,4" Padding="2"/>
         </StackPanel>
 
-        <!-- 截图步骤：目标元素由剪刀捕获只读展示；保存目录可改（运行时自动存 img-时间戳.png） -->
+        <!-- 截图步骤：目标元素由剪刀捕获只读展示；保存目录/文件名可 {变量}（运行期替换后保存） -->
         <Grid Grid.Row="1" x:Name="PnlScreenshot" Visibility="Collapsed" Margin="0,0,0,6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
@@ -87,6 +87,7 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -100,15 +101,27 @@
                            ToolTipService.ShowDuration="30000"/>
             </StackPanel>
 
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="保存目录：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,6"/>
-            <TextBox Grid.Row="1" Grid.Column="1" x:Name="TxtShotDir" Margin="0,0,4,6" Padding="2"
-                     ToolTip="运行到此步时对目标元素区域截图，以 img-时间戳.png 保存到该目录"/>
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="保存目录（可 {变量}）：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,6"/>
+            <DockPanel Grid.Row="1" Grid.Column="1" Margin="0,0,4,6">
+                <ComboBox x:Name="CboInsShotDir" Width="110" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtShotDir" Padding="2"
+                         ToolTip="运行到此步时对目标元素区域截图保存到该目录；支持 {变量}（如 D:\shots\{任务名}）"/>
+            </DockPanel>
             <Button Grid.Row="1" Grid.Column="2" x:Name="BtnShotBrowse" Content="浏览…" Padding="6,2"
                     Margin="0,0,0,6" Click="BtnShotBrowse_Click" ToolTip="选择保存目录"/>
 
-            <TextBlock Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Foreground="#666666" FontSize="11"
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="文件名（可 {变量}）：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,6"/>
+            <DockPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,0,0,6">
+                <ComboBox x:Name="CboInsShotFile" Width="110" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtShotFile" Padding="2"
+                         ToolTip="留空=默认 img-年月日_时分秒毫秒.png；可 {变量}（如 {label}_结果.png，无扩展名自动补 .png）"/>
+            </DockPanel>
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3" Foreground="#666666" FontSize="11"
                        TextWrapping="Wrap" Margin="0,0,0,2"
-                       Text="执行语义：运行到此步时按目标元素定位实时截图（元素移位自动跟随），文件名 img-年月日_时分秒毫秒.png，不弹窗。"/>
+                       Text="执行语义：运行到此步按目标元素定位实时截图（元素移位自动跟随）；文件名留空=img-时间戳.png，{变量} 未定义=该步失败；截图完整路径存入 {last} 供后续步骤引用。"/>
         </Grid>
 
         <Grid Grid.Row="1" x:Name="PnlTrigger" Visibility="Collapsed" Margin="0,0,0,6">
@@ -170,15 +183,28 @@
                        Text="执行语义：运行到此步时轮询监控属性，条件满足后执行其子步骤（无子步骤=纯等待点）；可嵌套循环。"/>
         </Grid>
 
-        <!-- 通知步骤：标题/正文可自定义；留空=默认（标题=任务名，正文=执行进度） -->
+        <!-- 通知步骤：标题/正文可自定义（支持 {变量}，可从下拉选插）；自动关闭秒数可调（0=常驻） -->
         <StackPanel Grid.Row="1" x:Name="PnlNotify" Visibility="Collapsed" Margin="0,0,0,6">
-            <TextBlock Text="通知标题（留空=任务名）：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtNotifyTitle" Margin="0,2,0,8" Padding="2"/>
-            <TextBlock Text="通知正文（留空=默认：执行进度）：可在运行前改，运行到此步时右下角弹 Windows 式通知" FontWeight="Bold" TextWrapping="Wrap"/>
-            <TextBox x:Name="TxtNotifyText" Margin="0,2,0,4" Padding="2" TextWrapping="Wrap"
-                     AcceptsReturn="True" Height="52" VerticalScrollBarVisibility="Auto"/>
+            <TextBlock Text="通知标题（留空=任务名，可 {变量}）：可在下拉选变量插入" FontWeight="Bold"/>
+            <DockPanel Margin="0,2,0,8">
+                <ComboBox x:Name="CboInsNotifyTitle" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表（含内置变量）：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtNotifyTitle" Padding="2"/>
+            </DockPanel>
+            <TextBlock Text="通知正文（留空=默认：执行进度，可 {变量}）：运行到此步时右下角弹 Windows 式通知" FontWeight="Bold" TextWrapping="Wrap"/>
+            <DockPanel Margin="0,2,0,4">
+                <ComboBox x:Name="CboInsNotifyText" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表（含内置变量）：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtNotifyText" Padding="2" TextWrapping="Wrap"
+                         AcceptsReturn="True" Height="52" VerticalScrollBarVisibility="Auto"/>
+            </DockPanel>
+            <DockPanel Margin="0,0,0,4">
+                <TextBlock Text="自动关闭（秒，0=常驻）：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBox x:Name="TxtNotifyDuration" Text="3" Width="60" HorizontalAlignment="Left" Padding="2"
+                         ToolTip="通知显示该秒数后自动消失（点击可提前关）；0=常驻直到点击；默认 3 秒"/>
+            </DockPanel>
             <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
-                       Text="执行语义：运行到此步时右下角弹出通知（约 4 秒自动消失，点击关闭），任务继续不等待。"/>
+                       Text="执行语义：运行到此步时右下角弹出通知（默认 3 秒自动消失，点击立即关；0=常驻），任务继续不等待。{变量} 未定义=该步失败。"/>
         </StackPanel>
 
         <!-- 弹窗步骤：模式四选一（确定 / 是·否 / 文本 / 数值）；运行到此步暂停等待用户应答 -->
@@ -190,15 +216,31 @@
                 <ComboBoxItem Content="输入文本"/>
                 <ComboBoxItem Content="输入数值"/>
             </ComboBox>
-            <TextBlock Text="弹窗标题（留空=任务名）：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtPromptTitle" Margin="0,2,0,8" Padding="2"/>
-            <TextBlock Text="说明文字（要问用户什么）：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtPromptText" Margin="0,2,0,8" Padding="2" TextWrapping="Wrap"
-                     AcceptsReturn="True" Height="52" VerticalScrollBarVisibility="Auto"/>
-            <TextBlock Text="输入框默认值（仅文本/数值模式）：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtPromptDefault" Margin="0,2,0,8" Padding="2"/>
-            <TextBlock Text="存入变量名（仅文本/数值模式，可留空）：后续步骤以 {变量名} 引用用户输入" FontWeight="Bold" TextWrapping="Wrap"/>
-            <TextBox x:Name="TxtPromptVarName" Margin="0,2,0,4" Padding="2"/>
+            <TextBlock Text="弹窗标题（留空=任务名，可 {变量}）：" FontWeight="Bold"/>
+            <DockPanel Margin="0,2,0,8">
+                <ComboBox x:Name="CboInsPromptTitle" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtPromptTitle" Padding="2"/>
+            </DockPanel>
+            <TextBlock Text="说明文字（要问用户什么，可 {变量}）：" FontWeight="Bold"/>
+            <DockPanel Margin="0,2,0,8">
+                <ComboBox x:Name="CboInsPromptText" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtPromptText" Padding="2" TextWrapping="Wrap"
+                         AcceptsReturn="True" Height="52" VerticalScrollBarVisibility="Auto"/>
+            </DockPanel>
+            <TextBlock Text="输入框默认值（仅文本/数值模式，可 {变量}）：" FontWeight="Bold"/>
+            <DockPanel Margin="0,2,0,8">
+                <ComboBox x:Name="CboInsPromptDefault" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtPromptDefault" Padding="2"/>
+            </DockPanel>
+            <TextBlock Text="存入变量名（仅文本/数值模式，可留空；可从下拉选已有变量覆盖）：" FontWeight="Bold" TextWrapping="Wrap"/>
+            <DockPanel Margin="0,2,0,4">
+                <ComboBox x:Name="CboPickPromptVar" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即填入左侧（覆盖该变量值）"/>
+                <TextBox x:Name="TxtPromptVarName" Padding="2"/>
+            </DockPanel>
             <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
                        Text="执行语义：运行到此步暂停任务、弹出窗口等待用户应答；是/否与输入值记录在步骤结果里继续跑，用户点取消=该步失败、任务中止。"/>
         </StackPanel>
@@ -233,27 +275,43 @@
                 <ComboBoxItem Content="IsEnabled（是否启用）"/>
             </ComboBox>
 
-            <TextBlock Grid.Row="2" Grid.Column="0" Text="存入变量名：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,4"/>
-            <TextBox Grid.Row="2" Grid.Column="1" x:Name="TxtReadVarName" Margin="0,0,0,4" Padding="2"
-                     ToolTip="字母/下划线开头，仅字母数字下划线；后续步骤用 {变量名} 引用该值"/>
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="存入变量名（可从下拉选已有变量覆盖）：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,4"/>
+            <DockPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,4">
+                <ComboBox x:Name="CboPickReadVar" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即填入左侧（覆盖该变量值）"/>
+                <TextBox Grid.Row="2" x:Name="TxtReadVarName" Padding="2"
+                         ToolTip="字母/下划线开头，仅字母数字下划线；后续步骤用 {变量名} 引用该值"/>
+            </DockPanel>
         </Grid>
 
-        <!-- 计算步骤：算术表达式（可引用 {变量}）→ 结果存变量 -->
+        <!-- 计算步骤：算术表达式（可引用 {变量}，可从下拉选插）→ 结果存变量 -->
         <StackPanel Grid.Row="1" x:Name="PnlCalc" Visibility="Collapsed" Margin="0,0,0,6">
-            <TextBlock Text="存入变量名：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtCalcVarName" Margin="0,2,0,8" Padding="2"
-                     ToolTip="字母/下划线开头，仅字母数字下划线"/>
-            <TextBlock Text="算术表达式（+ - * / % 和括号，可引用 {变量}）：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtCalcExpression" Margin="0,2,0,4" Padding="2"
-                     ToolTip="例：({a} + {b}) * 2  或  {limit} * 1.5"/>
+            <TextBlock Text="存入变量名（可从下拉选已有变量覆盖）：" FontWeight="Bold"/>
+            <DockPanel Margin="0,2,0,8">
+                <ComboBox x:Name="CboPickCalcVar" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即填入左侧（覆盖该变量值）"/>
+                <TextBox x:Name="TxtCalcVarName" Padding="2"
+                         ToolTip="字母/下划线开头，仅字母数字下划线"/>
+            </DockPanel>
+            <TextBlock Text="算术表达式（+ - * / % 和括号，可引用 {变量}）：可在下拉选变量插入" FontWeight="Bold"/>
+            <DockPanel Margin="0,2,0,4">
+                <ComboBox x:Name="CboInsCalcExpr" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtCalcExpression" Padding="2"
+                         ToolTip="例：({a} + {b}) * 2  或  {limit} * 1.5"/>
+            </DockPanel>
             <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
                        Text="执行语义：运行到此步先替换 {变量}，再算术求值（除以 0 = 该步失败）；结果以数字存入变量，供条件判断和动作参数使用。内置变量：{last}=上一步结果、{lastOk}=上一步是否成功、{index}=当前序号、{round}=循环轮次、{total}=总步骤数。"/>
         </StackPanel>
 
         <!-- 条件判断：左值 运算符 右值（可引用 {变量} 与算式）；满足才执行子步骤 -->
         <StackPanel Grid.Row="1" x:Name="PnlCondition" Visibility="Collapsed" Margin="0,0,0,6">
-            <TextBlock Text="左值（数值 / 文本 / {变量} / 算式，内置变量 last/lastOk/index/round/total 可直接引用）：" FontWeight="Bold" TextWrapping="Wrap"/>
-            <TextBox x:Name="TxtCondLeft" Margin="0,2,0,6" Padding="2" ToolTip="例：{total} * 2 或 文本或纯数值"/>
+            <TextBlock Text="左值（数值 / 文本 / {变量} / 算式，内置变量 last/lastOk/index/round/total 可直接引用）：可在下拉选变量插入" FontWeight="Bold" TextWrapping="Wrap"/>
+            <DockPanel Margin="0,2,0,6">
+                <ComboBox x:Name="CboInsCondLeft" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtCondLeft" Padding="2" ToolTip="例：{total} * 2 或 文本或纯数值"/>
+            </DockPanel>
             <TextBlock Text="比较运算符：" FontWeight="Bold"/>
             <ComboBox x:Name="CboCondOp" Margin="0,2,0,6" SelectedIndex="0">
                 <ComboBoxItem Content="= 等于"/>
@@ -264,19 +322,31 @@
                 <ComboBoxItem Content="≤ 小于等于（数值比较）"/>
                 <ComboBoxItem Content="包含（文本比较）"/>
             </ComboBox>
-            <TextBlock Text="右值（数值 / 文本 / {变量} / 算式）：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtCondRight" Margin="0,2,0,4" Padding="2"/>
+            <TextBlock Text="右值（数值 / 文本 / {变量} / 算式）：可在下拉选变量插入" FontWeight="Bold"/>
+            <DockPanel Margin="0,2,0,4">
+                <ComboBox x:Name="CboInsCondRight" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtCondRight" Padding="2"/>
+            </DockPanel>
             <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
                        Text="执行语义：运行到此步求值两侧（{变量} 替换后含算术符号则按表达式算），满足=执行子步骤（插入后 Shift 多选行按 Tab 移入），不满足=整段跳过继续。"/>
         </StackPanel>
 
-        <!-- 设置变量：值（字面值/算式，可引用 {变量}）直接存入任务变量 -->
+        <!-- 设置变量：值（字面值，可引用 {变量}）直接存入任务变量（编辑入口保留：变量声明走右键"变量列表"） -->
         <StackPanel Grid.Row="1" x:Name="PnlSetVar" Visibility="Collapsed" Margin="0,0,0,6">
-            <TextBlock Text="变量名：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtSetVarName" Margin="0,2,0,8" Padding="2"
-                     ToolTip="字母/下划线开头，仅字母数字下划线；后续步骤用 {变量名} 引用"/>
-            <TextBlock Text="值（文本 / {变量}，算术求值请用插入计算）：" FontWeight="Bold"/>
-            <TextBox x:Name="TxtSetValue" Margin="0,2,0,4" Padding="2" ToolTip="例：待机  或  {last}  或  2026-12-31"/>
+            <TextBlock Text="变量名（可从下拉选已有变量覆盖）：" FontWeight="Bold"/>
+            <DockPanel Margin="0,2,0,8">
+                <ComboBox x:Name="CboPickSetVarName" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即填入左侧（覆盖该变量值）"/>
+                <TextBox x:Name="TxtSetVarName" Padding="2"
+                         ToolTip="字母/下划线开头，仅字母数字下划线；后续步骤用 {变量名} 引用"/>
+            </DockPanel>
+            <TextBlock Text="值（文本 / {变量}，算术求值请用插入计算）：可在下拉选变量插入" FontWeight="Bold"/>
+            <DockPanel Margin="0,2,0,4">
+                <ComboBox x:Name="CboInsSetValue" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                <TextBox x:Name="TxtSetValue" Padding="2" ToolTip="例：待机  或  {last}  或  2026-12-31"/>
+            </DockPanel>
             <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
                        Text="执行语义：运行到此步把值按字面文本存入变量（先替换 {变量}，未定义变量=该步失败），供后续步骤引用；留空=存空字符串。"/>
         </StackPanel>

@@ -13,18 +13,24 @@ public partial class StepEditDialog : Window
     private readonly string _elementSpec;              // 烧杯捕获的目标元素 spec（spec:v2|…|rid=…）
     private readonly string _elementName;              // 目标元素显示名
     private readonly Func<string, string?>? _readProperty; // 属性名 → 实时值（"读取当前值"用）
+    /// <summary>任务变量声明（名称 → 初值/说明）：下拉选择用；null/空=只列内置变量。</summary>
+    private readonly IReadOnlyList<TaskVariable>? _taskVars;
 
     public bool Saved { get; private set; }
 
-    /// <summary>触发器节点须传入烧杯捕获的元素定位；循环/延时/定时元素参数可传空。</summary>
+    /// <summary>触发器节点须传入烧杯捕获的元素定位；循环/延时/定时元素参数可传空；
+    /// taskVariables=任务变量声明（编辑弹窗的"选变量"下拉数据源）。</summary>
     public StepEditDialog(StepNode node, string elementSpec = "", string elementName = "",
-        Func<string, string?>? readProperty = null)
+        Func<string, string?>? readProperty = null, IReadOnlyList<TaskVariable>? taskVariables = null)
     {
         InitializeComponent();
         _node = node;
         _elementSpec = elementSpec;
         _elementName = elementName;
         _readProperty = readProperty;
+        _taskVars = taskVariables;
+
+        WireVarCombos();
 
         TxtTitle.Text = node.Kind switch
         {
@@ -116,12 +122,14 @@ public partial class StepEditDialog : Window
                 LblShotElementSpec.Text = shotSpec;
                 _elementSpecUsed = shotSpec;
                 TxtShotDir.Text = node.ScreenshotDir;
+                TxtShotFile.Text = node.ScreenshotFile;
                 break;
 
             case StepKinds.Notification:
                 PnlNotify.Visibility = Visibility.Visible;
                 TxtNotifyTitle.Text = node.NotifyTitle;
                 TxtNotifyText.Text = node.NotifyText;
+                TxtNotifyDuration.Text = node.NotifyDurationSec.ToString();
                 break;
 
             case StepKinds.Prompt:
@@ -215,7 +223,7 @@ public partial class StepEditDialog : Window
         1 => "Name", 2 => "RangeValue", 3 => "ToggleState", 4 => "ExpandCollapseState", 5 => "IsEnabled", _ => "Value",
     };
 
-    /// <summary>选择截图保存目录（运行时自动保存 img-时间戳.png 到该目录）。</summary>
+    /// <summary>选择截图保存目录（运行时自动保存到该目录；目录可 {变量}）。</summary>
     private void BtnShotBrowse_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new Microsoft.Win32.OpenFolderDialog
@@ -225,6 +233,66 @@ public partial class StepEditDialog : Window
         };
         if (dlg.ShowDialog(this) == true)
             TxtShotDir.Text = dlg.FolderName;
+    }
+
+    // ==== 变量下拉（输入侧联动：任务变量 + 内置变量，点选插入目标输入框；输出侧经"存入变量名"写回总线） ====
+
+    /// <summary>内置变量（运行器每步自动维护，无需声明即可 {名} 引用）。</summary>
+    private static readonly (string Name, string Desc)[] BuiltinVars =
+    {
+        ("last", "最近一步的输出（结果文本/错误/截图路径/用户输入）"),
+        ("lastOk", "最近一步是否成功（True/False）"),
+        ("index", "当前步骤序号（1 起）"),
+        ("round", "当前循环轮次（循环外=0）"),
+        ("total", "启用步骤总数"),
+    };
+
+    /// <summary>给全部"选变量"下拉填充并接线；bare=true 点选直接填变量名（"存入变量名"字段），false 插 {名}。</summary>
+    private void WireVarCombos()
+    {
+        WireVarCombo(CboInsNotifyTitle, TxtNotifyTitle, bare: false);
+        WireVarCombo(CboInsNotifyText, TxtNotifyText, bare: false);
+        WireVarCombo(CboInsShotDir, TxtShotDir, bare: false);
+        WireVarCombo(CboInsShotFile, TxtShotFile, bare: false);
+        WireVarCombo(CboInsPromptTitle, TxtPromptTitle, bare: false);
+        WireVarCombo(CboInsPromptText, TxtPromptText, bare: false);
+        WireVarCombo(CboInsPromptDefault, TxtPromptDefault, bare: false);
+        WireVarCombo(CboPickPromptVar, TxtPromptVarName, bare: true);
+        WireVarCombo(CboPickReadVar, TxtReadVarName, bare: true);
+        WireVarCombo(CboPickCalcVar, TxtCalcVarName, bare: true);
+        WireVarCombo(CboInsCalcExpr, TxtCalcExpression, bare: false);
+        WireVarCombo(CboInsCondLeft, TxtCondLeft, bare: false);
+        WireVarCombo(CboInsCondRight, TxtCondRight, bare: false);
+        WireVarCombo(CboPickSetVarName, TxtSetVarName, bare: true);
+        WireVarCombo(CboInsSetValue, TxtSetValue, bare: false);
+    }
+
+    private void WireVarCombo(System.Windows.Controls.ComboBox combo, System.Windows.Controls.TextBox target, bool bare)
+    {
+        foreach (var (name, desc) in BuiltinVars)
+            combo.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = name, ToolTip = $"内置变量：{desc}" });
+        if (_taskVars is not null)
+            foreach (var v in _taskVars)
+                combo.Items.Add(new System.Windows.Controls.ComboBoxItem
+                {
+                    Content = v.Name,
+                    ToolTip = $"任务变量{(v.Note.Length > 0 ? $"：{v.Note}" : "")}{(v.DefaultValue.Length > 0 ? $"（初值 {v.DefaultValue}）" : "")}",
+                });
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is not System.Windows.Controls.ComboBoxItem it || it.Content is not string name) return;
+            InsertText(target, bare ? name : "{" + name + "}");
+            combo.SelectedIndex = -1; // 复位：同一变量可反复点选
+        };
+    }
+
+    /// <summary>把文本插入输入框光标处（光标停在其后）。</summary>
+    private static void InsertText(System.Windows.Controls.TextBox box, string text)
+    {
+        var caret = Math.Min(box.CaretIndex, box.Text.Length);
+        box.Text = box.Text.Insert(caret, text);
+        box.CaretIndex = caret + text.Length;
+        box.Focus();
     }
 
     /// <summary>结束条件下拉切换：显示对应输入区（次数/时长/截至时间）。</summary>
@@ -320,11 +388,15 @@ public partial class StepEditDialog : Window
                     ? (string.IsNullOrEmpty(LblShotElementName.Text) || LblShotElementName.Text == "(未指定)" ? "(元素)" : LblShotElementName.Text)
                     : _elementName;
                 _node.ScreenshotDir = dir;
+                _node.ScreenshotFile = TxtShotFile.Text.Trim();
                 break;
 
             case StepKinds.Notification:
+                if (!int.TryParse(TxtNotifyDuration.Text.Trim(), out var nd) || nd < 0)
+                { TxtError.Text = "自动关闭秒数须为 ≥0 的整数（0=常驻）"; return; }
                 _node.NotifyTitle = TxtNotifyTitle.Text.Trim();
                 _node.NotifyText = TxtNotifyText.Text.Trim();
+                _node.NotifyDurationSec = nd;
                 break;
 
             case StepKinds.Prompt:

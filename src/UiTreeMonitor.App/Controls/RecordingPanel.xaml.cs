@@ -48,7 +48,8 @@ public partial class RecordingPanel : UserControl
     private StepVm? _contextVm;         // 右键命中的行（"复制结果"用它，未命中则回落到 _selectedVm）
     private bool _triggerPickSolo;      // 触发器捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获
     private bool _screenshotPickSolo;   // 截图捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获并恢复烧杯
-    private bool _readValuePick;        // 本次烧杯捕获是为"插入读值"发起（OnTriggerElementCaptured 分叉用）
+    /// <summary>任务变量声明表（无打开任务时的编辑缓冲；"保存为新任务"时随任务落盘）。</summary>
+    private readonly List<TaskVariable> _sessionVariables = new();
     private StepNode? _insertAnchor;    // "插入动作"录制锚点：新录动作依次插到该节点之后（null=根级末尾追加）
     private StepNode? _lastAppendedNode; // 录制链路上最后追加/合并的动作节点（merge 判定与锚点插入用）
     private RecordingTaskRunner? _playRunner; // 面板内"全部回放"的执行器（可停止）
@@ -103,7 +104,7 @@ public partial class RecordingPanel : UserControl
     /// <summary>截图步骤的屏幕高亮（MainWindow 注入：主线程上显示/关闭空心框；on=false 关闭）。</summary>
     public static Action<System.Drawing.Rectangle, bool>? ShowScreenHighlight { get; set; }
     /// <summary>通知步骤的弹窗通道（MainWindow 注入，主线程 Dispatcher 上弹右下角通知）。</summary>
-    public static Action<string, string>? ShowNotify { get; set; }
+    public static Action<string, string, int>? ShowNotify { get; set; }
     /// <summary>弹窗步骤的模态应答通道（MainWindow 注入；ShowDialog 阻塞回放线程直至用户应答）。</summary>
     public static Func<StepNode, Core.Tasks.PromptAnswer>? ShowPrompt { get; set; }
 
@@ -1607,8 +1608,16 @@ public partial class RecordingPanel : UserControl
         if (_steps.Count == 0) return;
 
         var task = _currentTask != null
-            ? new RecordingTask { Name = $"{_currentTask.Name}（面板回放）", Steps = _steps, Mode = _currentTask.Mode }
-            : new RecordingTask { Name = "面板回放", Steps = _steps, Mode = _uiaSemanticMode ? "uia" : "input" };
+            ? new RecordingTask
+            {
+                Name = $"{_currentTask.Name}（面板回放）", Steps = _steps, Mode = _currentTask.Mode,
+                Variables = _currentTask.Variables,
+            }
+            : new RecordingTask
+            {
+                Name = "面板回放", Steps = _steps, Mode = _uiaSemanticMode ? "uia" : "input",
+                Variables = CloneVariables(_sessionVariables),
+            };
         StartPlayback(task);
     }
 
@@ -1626,7 +1635,7 @@ public partial class RecordingPanel : UserControl
         {
             ScreenHighlight = (r, on) => Dispatcher.Invoke(() => ShowScreenHighlight?.Invoke(r, on)),
             // 通知发后即忘：BeginInvoke 不阻塞回放线程；弹窗必须等用户应答：Invoke 同步阻塞
-            Notify = (t, x) => Dispatcher.BeginInvoke(() => ShowNotify?.Invoke(t, x)),
+            Notify = (t, x, sec) => Dispatcher.BeginInvoke(() => ShowNotify?.Invoke(t, x, sec)),
             Prompt = n => Dispatcher.Invoke(() => ShowPrompt?.Invoke(n) ?? Core.Tasks.PromptAnswer.Cancel()),
         });
         _playRunner.StateChanged += snap => Dispatcher.BeginInvoke(() =>
@@ -1789,6 +1798,10 @@ public partial class RecordingPanel : UserControl
         return name.Trim();
     }
 
+    /// <summary>任务变量深拷贝（会话缓冲 → 新任务；避免两处列表共享同一对象）。</summary>
+    private static List<TaskVariable> CloneVariables(List<TaskVariable> src) =>
+        src.Select(v => new TaskVariable { Name = v.Name, DefaultValue = v.DefaultValue, Note = v.Note }).ToList();
+
     /// <summary>保存为新任务：输入名称 → 步骤树快照存 JSON。</summary>
     private void BtnCreateTask_Click(object sender, RoutedEventArgs e)
     {
@@ -1801,6 +1814,7 @@ public partial class RecordingPanel : UserControl
             Name = name.Trim(),
             Mode = _uiaSemanticMode ? "uia" : "input",
             Steps = CloneSteps(_steps),
+            Variables = CloneVariables(CurrentVariables()),
         };
         try
         {
@@ -2305,22 +2319,22 @@ public partial class RecordingPanel : UserControl
         string spec = node.Kind == StepKinds.Screenshot ? node.ScreenshotSpec : node.Trigger?.ElementSpec ?? "";
         string name = node.Kind == StepKinds.Screenshot ? node.ScreenshotName : node.Trigger?.ElementName ?? "";
         var dlg = new StepEditDialog(node, spec, name,
-            prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null)
+            prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
+            CurrentVariables())
         { Owner = Window.GetWindow(this) };
         return dlg.ShowDialog() == true;
     }
 
-    /// <summary>烧杯捕获完成（MainWindow OnSnapshotAddTarget 调用，UI 线程）：按发起方分叉——
-    /// 插入读值 → 读值编辑弹窗；触发器插入 → 触发器编辑弹窗。确认后按"上方插入"规则加入步骤树。</summary>
+    /// <summary>烧杯捕获完成（MainWindow OnSnapshotAddTarget 调用，UI 线程）：弹触发器编辑。
+    /// 确认后按"上方插入"规则加入步骤树。</summary>
     internal void OnTriggerElementCaptured(string spec, string elementName)
     {
         try
         {
-            var isReadValue = _readValuePick;
-            _readValuePick = false;
-            var node = new StepNode { Kind = isReadValue ? StepKinds.ReadValue : StepKinds.Trigger };
+            var node = new StepNode { Kind = StepKinds.Trigger };
             var dlg = new StepEditDialog(node, spec, elementName,
-                prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null)
+                prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
+                CurrentVariables())
             { Owner = Window.GetWindow(this) };
 
             if (dlg.ShowDialog() == true)
@@ -2332,7 +2346,7 @@ public partial class RecordingPanel : UserControl
                 TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
             }
             else
-                TxtStatus.Text = isReadValue ? "已取消读值插入" : "已取消触发器插入";
+                TxtStatus.Text = "已取消触发器插入";
         }
         finally
         {
@@ -2351,23 +2365,20 @@ public partial class RecordingPanel : UserControl
     private void MenuInsertNotification_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Notification);
     private void MenuInsertPrompt_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Prompt);
     private void MenuInsertCalc_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Calc);
-    private void MenuInsertSetVar_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.SetVar);
     private void MenuInsertCondition_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Condition);
 
-    /// <summary>插入读值：启动随鼠标捕获（蓝框+烧杯），用户点烧杯选定元素后再弹编辑（属性+变量名）。</summary>
-    private void MenuInsertReadValue_Click(object sender, RoutedEventArgs e)
+    /// <summary>右键"变量列表"：弹任务变量管理窗（查看/新增/编辑/删除；变量=步骤间的通用数据总线）。</summary>
+    private void MenuVariables_Click(object sender, RoutedEventArgs e)
     {
-        if (StartTriggerCapture?.Invoke() != true)
-        {
-            TxtStatus.Text = "无法启动捕获（正常\"随鼠标捕获\"进行中？先停止它再插入读值）";
-            return;
-        }
-        _readValuePick = true; // OnTriggerElementCaptured 按此分叉建读值节点
-        _triggerPickSolo = !_isRecording;
-        TxtStatus.Text = "📥 读值：把鼠标移到目标元素上，点蓝框右上角 🧪 烧杯按钮选定元素…";
+        var vars = CurrentVariables();
+        VariablesDialog.Show(Window.GetWindow(this), vars);
+        RefreshTree(); // 变量名可能变了，弹窗下拉提示的 ToolTip 依赖变量表（下次打开编辑器时生效）
+        TxtStatus.Text = $"变量列表已更新（当前 {vars.Count} 个任务变量）";
     }
 
-    /// <summary>插入触发器：不立即弹窗——启动随鼠标捕获（蓝框+烧杯），用户点烧杯选定元素后再弹编辑。</summary>
+    /// <summary>当前生效的任务变量表：打开的任务优先，否则用会话缓冲（保存为新任务时随任务落盘）。</summary>
+    private List<TaskVariable> CurrentVariables() => _currentTask?.Variables ?? _sessionVariables;
+
     private void MenuInsertTrigger_Click(object sender, RoutedEventArgs e)
     {
         if (StartTriggerCapture?.Invoke() != true)
@@ -2375,7 +2386,6 @@ public partial class RecordingPanel : UserControl
             TxtStatus.Text = "无法启动捕获（正常\"随鼠标捕获\"进行中？先停止它再插入触发器）";
             return;
         }
-        _readValuePick = false; // 默认建触发器节点
         _triggerPickSolo = !_isRecording; // 录制中静默捕获本就在跑（用完不停）；未录制则为插入而启动（完成即停）
         TxtStatus.Text = "⚗ 触发器：把鼠标移到要监控的元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
     }
