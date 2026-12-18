@@ -39,6 +39,9 @@ public partial class PatternActionView : UserControl
     /// <summary>执行完成回调。</summary>
     public event Action<ActionResult>? ActionExecuted;
 
+    /// <summary>当前 Action 的方法名（如 "Invoke"、"Toggle"）。</summary>
+    public string MethodName => _method.Name;
+
     public PatternActionView(A11yElement element, A11yPattern pattern, MethodInfo method)
     {
         InitializeComponent();

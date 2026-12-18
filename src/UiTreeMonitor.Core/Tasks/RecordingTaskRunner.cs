@@ -241,13 +241,14 @@ public sealed class RecordingTaskRunner : IDisposable
         }
     }
 
-    /// <summary>通知步骤：弹 Windows 弹窗通知（发后即忘，不阻塞任务）。文案默认=任务名 + 执行进度。</summary>
+    /// <summary>通知步骤：弹 Windows 弹窗通知（发后即忘，不阻塞任务）。
+    /// 文案默认=任务名 + 执行进度；自定义文案支持 {变量} 传参（未定义变量=该步失败，fail-closed）。</summary>
     private void ExecuteNotification(StepNode node, List<StepNode> flat, int index)
     {
-        var title = string.IsNullOrEmpty(node.NotifyTitle) ? Task.Name : node.NotifyTitle;
+        var title = string.IsNullOrEmpty(node.NotifyTitle) ? Task.Name : TaskExpression.Substitute(node.NotifyTitle, _vars);
         var text = string.IsNullOrEmpty(node.NotifyText)
             ? $"执行到第 {index + 1}/{flat.Count} 步（通知步骤）"
-            : node.NotifyText;
+            : TaskExpression.Substitute(node.NotifyText, _vars);
         if (_ui?.Notify is null)
         {
             // 无 UI 通道（如未来无界面宿主）：如实记账，不阻塞

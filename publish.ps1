@@ -1,17 +1,17 @@
-﻿# UiTreeMonitor 独立 exe 打包脚本
-# 产物:
-#   dist\publish\            原始发布目录
-#   dist\UiTreeMonitor.exe   自包含单文件（目标机无需安装 .NET，双击即用）
-#   dist\UiTreeMonitor_win-x64_<时间戳>.zip  分发压缩包
-# 用法: powershell -ExecutionPolicy Bypass -File publish.ps1  （或双击 publish.cmd）
+# UiTreeMonitor standalone exe packaging script
+# Outputs:
+#   dist\publish\            raw publish directory
+#   dist\UiTreeMonitor.exe   self-contained single-file (no .NET runtime needed on target)
+#   dist\UiTreeMonitor_<runtime>_<timestamp>.zip  distribution archive
+# Usage: powershell -ExecutionPolicy Bypass -File publish.ps1  (or double-click publish.cmd)
 param(
-    [string]$Runtime = 'win-x64'   # 目标平台，如 win-x64 / win-arm64
+    [string]$Runtime = 'win-x64'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-# ---- 1) 定位带 SDK 的 dotnet（PATH 中的可能只有运行时） ----
+# ---- 1) Find dotnet with SDK (PATH may have only runtime) ----
 $dotnet = $null
 $candidates = @()
 $cmd = Get-Command dotnet -ErrorAction SilentlyContinue
@@ -23,19 +23,19 @@ foreach ($c in ($candidates | Where-Object { $_ -and (Test-Path $_) } | Select-O
     if ($LASTEXITCODE -eq 0 -and $sdks) { $dotnet = $c; break }
 }
 if (-not $dotnet) {
-    Write-Host 'ERROR: 未找到 .NET SDK（dotnet --list-sdks 为空）。请安装 .NET 8 SDK 后重试。' -ForegroundColor Red
+    Write-Host 'ERROR: .NET SDK not found (dotnet --list-sdks empty). Install .NET 8 SDK.' -ForegroundColor Red
     exit 1
 }
-Write-Host "使用 SDK: $dotnet"
+Write-Host "Using SDK: $dotnet"
 
-# ---- 2) 停止运行中的实例（防文件占用） ----
+# ---- 2) Stop running instances (prevent file lock) ----
 Get-Process -Name 'UiTreeMonitor.App', 'UiTreeMonitor' -ErrorAction SilentlyContinue |
     Stop-Process -Force -ErrorAction SilentlyContinue
 
-# ---- 3) 发布：Release + 自包含 + 单文件 + 压缩 + 原生库内嵌 ----
+# ---- 3) Publish: Release + self-contained + single-file + compress + embed native libs ----
 $pubDir = Join-Path $root 'dist\publish'
 if (Test-Path $pubDir) { Remove-Item $pubDir -Recurse -Force }
-Write-Host "发布中（$Runtime, self-contained single-file）..."
+Write-Host "Publishing ($Runtime, self-contained single-file)..."
 & $dotnet publish (Join-Path $root 'src\UiTreeMonitor.App\UiTreeMonitor.App.csproj') `
     -c Release -r $Runtime --self-contained true `
     -p:PublishSingleFile=true `
@@ -43,18 +43,18 @@ Write-Host "发布中（$Runtime, self-contained single-file）..."
     -p:EnableCompressionInSingleFile=true `
     -p:DebugType=none `
     -o $pubDir
-if ($LASTEXITCODE -ne 0) { Write-Host '发布失败。' -ForegroundColor Red; exit 1 }
+if ($LASTEXITCODE -ne 0) { Write-Host 'Publish failed.' -ForegroundColor Red; exit 1 }
 
-# ---- 4) 整理产物：exe 提到 dist 根 + 打 zip ----
+# ---- 4) Organize artifacts: exe to dist root + zip ----
 $srcExe = Join-Path $pubDir 'UiTreeMonitor.App.exe'
-if (-not (Test-Path $srcExe)) { Write-Host "ERROR: 未找到 $srcExe" -ForegroundColor Red; exit 1 }
+if (-not (Test-Path $srcExe)) { Write-Host "ERROR: not found $srcExe" -ForegroundColor Red; exit 1 }
 $finalExe = Join-Path $root 'dist\UiTreeMonitor.exe'
 Copy-Item $srcExe $finalExe -Force
 $zip = Join-Path $root ('dist\UiTreeMonitor_{0}_{1:yyyyMMdd_HHmm}.zip' -f $Runtime, (Get-Date))
 Compress-Archive -Path $finalExe -DestinationPath $zip -Force
 
 Write-Host ''
-Write-Host '打包完成：' -ForegroundColor Green
-Write-Host ('  单文件 exe : {0} ({1} MB)' -f $finalExe, [math]::Round((Get-Item $finalExe).Length / 1MB, 1))
-Write-Host ('  分发 zip   : {0}' -f $zip)
-Write-Host '目标机无需安装 .NET 运行时，双击 exe 即可运行。'
+Write-Host 'Package done:' -ForegroundColor Green
+Write-Host ('  Single exe : {0} ({1} MB)' -f $finalExe, [math]::Round((Get-Item $finalExe).Length / 1MB, 1))
+Write-Host ('  Dist zip   : {0}' -f $zip)
+Write-Host 'Target machine needs no .NET runtime. Double-click exe to run.'

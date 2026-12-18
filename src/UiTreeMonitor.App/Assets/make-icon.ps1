@@ -1,4 +1,4 @@
-﻿# 生成 UiTreeMonitor 应用图标（程序化绘制，无需设计工具）：
+# 生成 UiTreeMonitor 应用图标（程序化绘制，无需设计工具）：
 #   结构树（根+三子节点）+ 信号波形 → 透明 PNG(1024) → 多尺寸 ICO(256/64/48/32/16)
 # 用法: powershell -ExecutionPolicy Bypass -File make-icon.ps1
 # 产物: app_icon_1024.png / app.ico（同目录）
