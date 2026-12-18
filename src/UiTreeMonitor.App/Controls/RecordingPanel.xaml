@@ -125,39 +125,41 @@
                 <ContextMenu x:Name="MenuSteps">
                     <MenuItem Header="▶ 运行此步骤（含子步骤）" Click="MenuRunStep_Click"
                               ToolTip="只运行选中步骤（循环/触发器按展开语义执行子树；运行中再点=停止）"/>
-                    <MenuItem Header="复制结果" Click="MenuCopyResult_Click"
+                    <MenuItem Header="📋 复制结果" Click="MenuCopyResult_Click"
                               ToolTip="复制该步骤最近一次执行的结果/错误文本（Shift 多选时复制全部选中行）；右键点中哪行就复制哪行"/>
                     <Separator/>
-                    <MenuItem Header="插入动作（自动开录制）" Click="MenuInsertAction_Click"
+                    <MenuItem Header="🎬 插入动作（自动开录制）" Click="MenuInsertAction_Click"
                               ToolTip="未录制时自动开始录制（保留现有步骤），此后录制的动作依次插到选中行上方"/>
-                    <MenuItem Header="插入截图步骤（📷 元素截图）" Click="MenuInsertScreenshot_Click"
+                    <MenuItem Header="📷 插入截图步骤（元素截图）" Click="MenuInsertScreenshot_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角 ✂ 剪刀按钮 → 选保存目录 → 插入（运行时自动存 img-时间戳.png）"/>
-                    <MenuItem Header="插入循环体（嵌套）" Click="MenuInsertLoop_Click"
+                    <MenuItem Header="🔁 插入循环体（嵌套）" Click="MenuInsertLoop_Click"
                               ToolTip="插入到选中步骤上方（未选中=根级末尾）；Shift 多选行后按 Tab 可把步骤移入"/>
-                    <MenuItem Header="插入延时" Click="MenuInsertDelay_Click"/>
-                    <MenuItem Header="插入定时器" Click="MenuInsertTimer_Click"
+                    <MenuItem Header="⏱ 插入延时" Click="MenuInsertDelay_Click"/>
+                    <MenuItem Header="⏰ 插入定时器" Click="MenuInsertTimer_Click"
                               ToolTip="运行到此步时等待到指定年月日时分秒再继续"/>
-                    <MenuItem Header="插入通知（🔔 Windows 弹窗通知）" Click="MenuInsertNotification_Click"
+                    <MenuItem Header="🔔 插入通知（Windows 弹窗通知）" Click="MenuInsertNotification_Click"
                               ToolTip="运行到此步时右下角弹通知（默认=执行进度，可自定义文案），任务继续不等待"/>
-                    <MenuItem Header="插入弹窗（💬 用户确认/输入）" Click="MenuInsertPrompt_Click"
+                    <MenuItem Header="💬 插入弹窗（用户确认/输入）" Click="MenuInsertPrompt_Click"
                               ToolTip="运行到此步时暂停任务，弹窗等待用户确认（确定/是否）或输入（文本/数值）"/>
-                    <MenuItem Header="插入读值（📥 元素值存变量）" Click="MenuInsertReadValue_Click"
+                    <MenuItem Header="📥 插入读值（元素值存变量）" Click="MenuInsertReadValue_Click"
                               ToolTip="启动随鼠标捕获：点蓝框烧杯选定元素 → 读属性值存入变量；后续步骤以 {变量名} 引用"/>
-                    <MenuItem Header="插入计算（🧮 表达式存变量）" Click="MenuInsertCalc_Click"
+                    <MenuItem Header="🧮 插入计算（表达式存变量）" Click="MenuInsertCalc_Click"
                               ToolTip="算术表达式（可引用 {变量}）求值后存入新变量"/>
-                    <MenuItem Header="插入条件判断（🔀 满足才执行子步骤）" Click="MenuInsertCondition_Click"
+                    <MenuItem Header="📦 插入变量（设置任务变量）" Click="MenuInsertSetVar_Click"
+                              ToolTip="把字面值（可引用 {变量}）直接存入任务变量；步骤输出值经 {last} 也可传给变量，变量值经 {变量名} 传给后续步骤；算术求值用插入计算"/>
+                    <MenuItem Header="🔀 插入条件判断（满足才执行子步骤）" Click="MenuInsertCondition_Click"
                               ToolTip="左值 运算符 右值（可引用 {变量}）；插入后 Shift 多选行按 Tab 移入作为子步骤"/>
-                    <MenuItem Header="插入触发器（⚗ 元素监控）" Click="MenuInsertTrigger_Click"
+                    <MenuItem Header="⚗ 插入触发器（元素监控）" Click="MenuInsertTrigger_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角烧杯按钮后弹编辑（录制中也可直接点烧杯）"/>
                     <Separator/>
-                    <MenuItem Header="编辑…" Click="MenuEditStep_Click"/>
-                    <MenuItem Header="上移" Click="MenuMoveUp_Click"/>
-                    <MenuItem Header="下移" Click="MenuMoveDown_Click"/>
-                    <MenuItem Header="移入上方循环/触发器" Click="MenuMoveIntoContainer_Click"
+                    <MenuItem Header="✏ 编辑…" Click="MenuEditStep_Click"/>
+                    <MenuItem Header="⬆ 上移" Click="MenuMoveUp_Click"/>
+                    <MenuItem Header="⬇ 下移" Click="MenuMoveDown_Click"/>
+                    <MenuItem Header="📂 移入上方循环/触发器" Click="MenuMoveIntoContainer_Click"
                               ToolTip="把选中步骤移动到其上方最近的循环/触发器容器内"/>
                     <Separator/>
-                    <MenuItem Header="启用/禁用" Click="MenuToggleEnabled_Click"/>
-                    <MenuItem Header="删除" Click="MenuDeleteStep_Click"/>
+                    <MenuItem Header="🚦 启用/禁用" Click="MenuToggleEnabled_Click"/>
+                    <MenuItem Header="🗑 删除" Click="MenuDeleteStep_Click"/>
                 </ContextMenu>
             </TreeView.ContextMenu>
         </TreeView>

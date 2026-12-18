@@ -270,6 +270,17 @@
                        Text="执行语义：运行到此步求值两侧（{变量} 替换后含算术符号则按表达式算），满足=执行子步骤（插入后 Shift 多选行按 Tab 移入），不满足=整段跳过继续。"/>
         </StackPanel>
 
+        <!-- 设置变量：值（字面值/算式，可引用 {变量}）直接存入任务变量 -->
+        <StackPanel Grid.Row="1" x:Name="PnlSetVar" Visibility="Collapsed" Margin="0,0,0,6">
+            <TextBlock Text="变量名：" FontWeight="Bold"/>
+            <TextBox x:Name="TxtSetVarName" Margin="0,2,0,8" Padding="2"
+                     ToolTip="字母/下划线开头，仅字母数字下划线；后续步骤用 {变量名} 引用"/>
+            <TextBlock Text="值（文本 / {变量}，算术求值请用插入计算）：" FontWeight="Bold"/>
+            <TextBox x:Name="TxtSetValue" Margin="0,2,0,4" Padding="2" ToolTip="例：待机  或  {last}  或  2026-12-31"/>
+            <TextBlock Foreground="#666666" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2"
+                       Text="执行语义：运行到此步把值按字面文本存入变量（先替换 {变量}，未定义变量=该步失败），供后续步骤引用；留空=存空字符串。"/>
+        </StackPanel>
+
         <TextBlock Grid.Row="2" x:Name="TxtError" Foreground="Red" FontSize="11" Margin="0,2,0,4" TextWrapping="Wrap"/>
 
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">

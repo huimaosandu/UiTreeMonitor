@@ -2351,6 +2351,7 @@ public partial class RecordingPanel : UserControl
     private void MenuInsertNotification_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Notification);
     private void MenuInsertPrompt_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Prompt);
     private void MenuInsertCalc_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Calc);
+    private void MenuInsertSetVar_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.SetVar);
     private void MenuInsertCondition_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Condition);
 
     /// <summary>插入读值：启动随鼠标捕获（蓝框+烧杯），用户点烧杯选定元素后再弹编辑（属性+变量名）。</summary>

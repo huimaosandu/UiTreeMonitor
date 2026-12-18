@@ -1028,6 +1028,41 @@ public class RecordingTaskTests
     }
 
     [Fact]
+    public void SetVar_JsonRoundTrip_PreservesConfig()
+    {
+        var task = new RecordingTask
+        {
+            Name = "设置变量任务",
+            Steps =
+            {
+                new StepNode { Kind = StepKinds.SetVar, VarName = "mode", VarValue = "待机" },
+                new StepNode { Kind = StepKinds.SetVar, VarName = "threshold", VarValue = "{v} * 2 + 10" },
+            },
+        };
+
+        var back = RecordingTask.FromJson(task.ToJson());
+
+        Assert.NotNull(back);
+        Assert.Equal(2, back!.Steps.Count);
+        Assert.All(back.Steps, s => Assert.Equal(StepKinds.SetVar, s.Kind));
+        Assert.Equal("mode", back.Steps[0].VarName);
+        Assert.Equal("待机", back.Steps[0].VarValue);
+        Assert.Equal("threshold", back.Steps[1].VarName);
+        Assert.Equal("{v} * 2 + 10", back.Steps[1].VarValue);
+    }
+
+    [Fact]
+    public void SetVar_DisplayText_Formatted()
+    {
+        var unconfigured = new StepNode { Kind = StepKinds.SetVar };
+        Assert.Equal("📦 变量（未配置）", unconfigured.DisplayText);
+
+        var configured = new StepNode { Kind = StepKinds.SetVar, VarName = "mode", VarValue = "待机" };
+        Assert.Equal("📦 变量 {mode} = 待机", configured.DisplayText);
+        Assert.Equal("存入变量 {mode}", configured.DetailText);
+    }
+
+    [Fact]
     public void ReadValueCalcCondition_DisplayText_Formatted()
     {
         // 读值：元素.属性 → {变量}；未配置标注
@@ -1100,6 +1135,48 @@ public class RecordingTaskTests
         Assert.Equal("50", runner.Variables["last"]);
         Assert.Equal("True", runner.Variables["lastOk"]);
         Assert.Equal("y = 50", task.Steps[1].Children[0].RunResult); // RunResult 记账
+    }
+
+    [Fact]
+    public void Runner_SetVar_LiteralExprAndVarRef()
+    {
+        // 端到端：设置变量（字面值 / 含 {变量} 引用）→ 计算引用变量 → 条件消费 → 条件子步骤再引用；
+        // 验证"新增变量"步骤把值传给变量、变量再传给后续步骤的完整链路（算术求值走 calc 链式替换）
+        var task = new RecordingTask
+        {
+            Name = "设置变量流测试",
+            Steps =
+            {
+                new StepNode { Kind = StepKinds.SetVar, VarName = "label", VarValue = "待机" },
+                new StepNode { Kind = StepKinds.SetVar, VarName = "stamp", VarValue = "2026-12-18" }, // 含 - 的文本不被误当算式
+                new StepNode { Kind = StepKinds.Calc, VarName = "total", CalcExpression = "{index} * 10" },
+                new StepNode
+                {
+                    Kind = StepKinds.Condition,
+                    ConditionLeft = "{index}",
+                    ConditionOp = ConditionOps.GreaterOrEqual,
+                    ConditionRight = "2",
+                    Children = { new StepNode { Kind = StepKinds.SetVar, VarName = "verdict", VarValue = "{label}-OK" } },
+                },
+            },
+        };
+        using var runner = new RecordingTaskRunner(task, _ => null);
+        var done = new ManualResetEventSlim();
+        runner.StateChanged += s =>
+        {
+            if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed or RecTaskRunState.Cancelled)
+                done.Set();
+        };
+        runner.Start();
+        Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+        Assert.Equal(RecTaskRunState.Completed, runner.Snapshot.State);
+
+        Assert.Equal("待机", runner.Variables["label"]);       // 字面值直存
+        Assert.Equal("2026-12-18", runner.Variables["stamp"]); // 含 - 的文本原样保存（不误判算式）
+        Assert.Equal("30", runner.Variables["total"]);         // calc 引用内置变量 index（第 3 步 index=3）→ 30
+        Assert.Equal("待机-OK", runner.Variables["verdict"]);  // 条件子步骤引用变量
+        Assert.Equal("True", runner.Variables["lastOk"]);
+        Assert.Equal("verdict = 待机-OK", task.Steps[3].Children[0].RunResult);
     }
 
     [Fact]

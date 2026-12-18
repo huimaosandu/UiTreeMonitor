@@ -20,6 +20,7 @@ public static class StepKinds
     public const string ReadValue = "readvalue";   // 读值：按 spec 定位元素读属性值，存入任务变量（供计算/条件/动作参数引用）
     public const string Calc = "calc";             // 计算：算术表达式（可引用 {变量}）求值，结果存入任务变量
     public const string Condition = "condition";   // 条件判断：左值 条件 右值（可引用 {变量}），满足才执行子步骤
+    public const string SetVar = "setvar";         // 设置变量：字面值/表达式（可引用 {变量}）直接存入任务变量
 }
 
 /// <summary>条件判断的比较运算符（存储值即为 JSON 值；变量/表达式求值后比较，
@@ -108,7 +109,8 @@ public sealed class StepNode
     public string PromptText { get; set; } = "";         // Kind=prompt 弹窗说明文字
     public string PromptDefault { get; set; } = "";      // Kind=prompt 输入框默认值（text/number 模式）
     public ReadValueSpec? ReadValueTarget { get; set; }  // Kind=readvalue 读值目标（spec+属性）
-    public string VarName { get; set; } = "";            // Kind=readvalue/calc 存入的任务变量名（运行期字典）
+    public string VarName { get; set; } = "";            // Kind=readvalue/calc/setvar/prompt 存入的任务变量名（运行期字典）
+    public string VarValue { get; set; } = "";           // Kind=setvar 存入的值（字面文本，可引用 {变量}；算术用 calc）
     public string CalcExpression { get; set; } = "";     // Kind=calc 算术表达式，可引用 {变量}
     public string ConditionLeft { get; set; } = "";      // Kind=condition 左值（数值/文本/{变量}）
     public string ConditionOp { get; set; } = ConditionOps.Equal;   // Kind=condition 比较运算符（ConditionOps）
@@ -140,6 +142,8 @@ public sealed class StepNode
         StepKinds.Calc => string.IsNullOrEmpty(VarName) ? "🧮 计算（未配置）"
             : $"🧮 计算 {{{VarName}}} = {Brief(CalcExpression, 40)}",
         StepKinds.Condition => $"🔀 条件 {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（满足才执行 {Children.Count} 个子步骤）",
+        StepKinds.SetVar => string.IsNullOrEmpty(VarName) ? "📦 变量（未配置）"
+            : $"📦 变量 {{{VarName}}} = {Brief(VarValue, 40)}",
         StepKinds.Prompt => PromptMode switch
         {
             PromptModes.YesNo => $"💬 弹窗：是/否确认 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}",
@@ -194,6 +198,7 @@ public sealed class StepNode
             : Kind == StepKinds.Screenshot ? $"保存于 {ScreenshotDir}"
             : Kind is StepKinds.Notification or StepKinds.Prompt ? RunResult
             : Kind == StepKinds.Condition ? $"子步骤 {Children.Count} 个（不满足=整段跳过）"
+            : Kind == StepKinds.SetVar ? $"存入变量 {{{VarName}}}"
             : Kind == StepKinds.Calc ? $"表达式：{CalcExpression}"
             : Kind == StepKinds.ReadValue ? $"存入变量 {{{VarName}}}" : "";
 

@@ -38,6 +38,7 @@ public partial class StepEditDialog : Window
             StepKinds.ReadValue => "编辑读值步骤",
             StepKinds.Calc => "编辑计算步骤",
             StepKinds.Condition => "编辑条件判断",
+            StepKinds.SetVar => "编辑变量步骤",
             _ => "编辑步骤",
         };
 
@@ -165,6 +166,12 @@ public partial class StepEditDialog : Window
                     ConditionOps.NotEqual => 1, ConditionOps.Greater => 2, ConditionOps.GreaterOrEqual => 3,
                     ConditionOps.Less => 4, ConditionOps.LessOrEqual => 5, ConditionOps.Contains => 6, _ => 0,
                 };
+                break;
+
+            case StepKinds.SetVar:
+                PnlSetVar.Visibility = Visibility.Visible;
+                TxtSetVarName.Text = node.VarName;
+                TxtSetValue.Text = node.VarValue;
                 break;
         }
     }
@@ -377,6 +384,13 @@ public partial class StepEditDialog : Window
                     4 => ConditionOps.Less, 5 => ConditionOps.LessOrEqual, 6 => ConditionOps.Contains, _ => ConditionOps.Equal,
                 };
                 _node.ConditionRight = TxtCondRight.Text.Trim();
+                break;
+
+            case StepKinds.SetVar:
+                if (!Core.Tasks.TaskExpression.IsValidVarName(TxtSetVarName.Text.Trim()))
+                { TxtError.Text = "变量名不合法：须字母/下划线开头，仅字母数字下划线"; return; }
+                _node.VarName = TxtSetVarName.Text.Trim();
+                _node.VarValue = TxtSetValue.Text;
                 break;
         }
         Saved = true;

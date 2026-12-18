@@ -238,6 +238,11 @@ public sealed class RecordingTaskRunner : IDisposable
             case StepKinds.Condition:
                 ExecuteCondition(node, flat, ref index, round);
                 break;
+
+            case StepKinds.SetVar:
+                Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
+                ExecuteSetVar(node);
+                break;
         }
     }
 
@@ -353,6 +358,19 @@ public sealed class RecordingTaskRunner : IDisposable
         node.RunResult = $"{node.VarName} = {text}";
         SetLastVars(true, text);
         AppLog.Write("TASK", $"Calc step OK: {node.CalcExpression} → {{{node.VarName}}} = {text}");
+    }
+
+    /// <summary>设置变量步骤：值按字面文本存入任务变量（先做 {变量} 替换，未定义变量=该步失败 fail-closed）；
+    /// 算术求值用计算步骤（calc）——此处不自动识别算式，避免 "2026-12-18" 这类含 - 的文本被误当表达式。</summary>
+    private void ExecuteSetVar(StepNode node)
+    {
+        if (!TaskExpression.IsValidVarName(node.VarName))
+            throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
+        var value = TaskExpression.Substitute(node.VarValue, _vars);
+        _vars[node.VarName] = value;
+        node.RunResult = $"{node.VarName} = {value}";
+        SetLastVars(true, value);
+        AppLog.Write("TASK", $"SetVar step OK: {{{node.VarName}}} = {value}");
     }
 
     /// <summary>条件判断步骤：左值 条件 右值（两侧先 {变量} 替换，含算术符号再按表达式求值）；
