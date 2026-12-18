@@ -99,6 +99,9 @@ public partial class RecordingPanel : UserControl
     /// <summary>请求解析元素的回调（MainWindow 注入：ElementPath → 实时 A11yElement）。</summary>
     public Func<string, A11yElement?>? ResolveElement { get; set; }
 
+    /// <summary>截图步骤的屏幕高亮（MainWindow 注入：主线程上显示/关闭空心框；on=false 关闭）。</summary>
+    public static Action<System.Drawing.Rectangle, bool>? ShowScreenHighlight { get; set; }
+
     /// <summary>获取当前目标元素的 UniqueId（自动模式需要，MainWindow 注入）。</summary>
     public Func<int?>? GetTargetElementUniqueId { get; set; }
 
@@ -1614,7 +1617,8 @@ public partial class RecordingPanel : UserControl
         BtnStep.IsEnabled = false;
         TxtStatus.Text = "▶ 回放中…";
 
-        _playRunner = new RecordingTaskRunner(task, ResolveElement ?? (_ => null));
+        _playRunner = new RecordingTaskRunner(task, ResolveElement ?? (_ => null),
+            (r, on) => Dispatcher.Invoke(() => ShowScreenHighlight?.Invoke(r, on)));
         _playRunner.StateChanged += snap => Dispatcher.BeginInvoke(() =>
         {
             // ★ 颜色标注：当前步骤黄、已执行完绿、失败红（按 NodeId 找行，循环回绕也不会错）

@@ -282,16 +282,34 @@ public partial class MainWindow : Window
 
     private void MenuRecTaskStart_Click(object sender, RoutedEventArgs e)
     {
-        if (RecTaskList.SelectedItem is not RecTaskEntry entry) return;
-        if (entry.Runner is not null)
+        if (RecTaskList.SelectedItem is not RecTaskEntry entry)
         {
-            TxtStatus.Text = $"任务 '{entry.Name}' 已在运行";
+            // ★ 不再静默：右键空白处打开的菜单没有选中行，必须告诉用户为什么没动静
+            TxtStatus.Text = "启动录制任务：请先右键单击任务行选中它（空白处右键只有“添加任务”）";
             return;
         }
+        // ★ 跑完的任务（完成/失败/停止）Runner 还挂在 entry 上：直接复用会永远"已在运行"，
+        //   必须允许终态重启——清理旧 Runner 起新的（再跑一次是常规操作）
+        if (entry.Runner is not null
+            && entry.Runner.Snapshot.State is not (Core.Tasks.RecTaskRunState.Completed
+                or Core.Tasks.RecTaskRunState.Failed or Core.Tasks.RecTaskRunState.Cancelled))
+        {
+            TxtStatus.Text = $"任务 '{entry.Name}' 已在运行（状态：{entry.StateText}）";
+            return;
+        }
+        entry.Runner?.Dispose();
         // 元素解析复用录制面板注入的 resolver（spec → A11yElement，回放线程 STA 调用）
         var resolver = RecordingPanel.ResolveElement ?? (_ => (Axe.Windows.Core.Bases.A11yElement?)null);
-        var runner = new Core.Tasks.RecordingTaskRunner(entry.Task, resolver);
-        runner.StateChanged += snap => Dispatcher.BeginInvoke(RefreshRecTaskStates);
+        var runner = new Core.Tasks.RecordingTaskRunner(entry.Task, resolver, ShowScreenHighlight);
+        runner.StateChanged += snap => Dispatcher.BeginInvoke(() =>
+        {
+            RefreshRecTaskStates();
+            // ★ 失败要顶到状态栏：只写任务行的话用户一眼看不到"为什么没反应"
+            if (snap.State == Core.Tasks.RecTaskRunState.Failed && snap.LastError is { Length: > 0 } err)
+                TxtStatus.Text = $"✗ 录制任务 '{entry.Name}' 失败：{Trunc(err, 160)}";
+            else if (snap.State == Core.Tasks.RecTaskRunState.Completed)
+                TxtStatus.Text = $"✓ 录制任务 '{entry.Name}' 完成";
+        });
         entry.Runner = runner;
         entry.StartedText = "";
         entry.StateText = "运行中";
@@ -302,9 +320,29 @@ public partial class MainWindow : Window
 
     private void MenuRecTaskStop_Click(object sender, RoutedEventArgs e)
     {
-        if (RecTaskList.SelectedItem is not RecTaskEntry entry || entry.Runner is null) return;
+        if (RecTaskList.SelectedItem is not RecTaskEntry entry || entry.Runner is null)
+        {
+            TxtStatus.Text = "停止录制任务：请先右键单击任务行选中它，且任务已启动";
+            return;
+        }
         entry.Runner.Stop();
         TxtStatus.Text = $"■ 录制任务 '{entry.Name}' 停止中…";
+    }
+
+    // ==== 截图步骤的屏幕高亮框（回放线程经 Dispatcher 调用；on=false 关闭） ====
+
+    private ScreenHighlightWindow? _screenHighlight;
+
+    private void ShowScreenHighlight(System.Drawing.Rectangle r, bool on)
+    {
+        if (!on)
+        {
+            _screenHighlight?.Close();
+            _screenHighlight = null;
+            return;
+        }
+        _screenHighlight?.Close(); // 上一次没关干净（异常路径）先兜底
+        _screenHighlight = new ScreenHighlightWindow(r);
     }
 
     private void MenuRecTaskStatus_Click(object sender, RoutedEventArgs e)
@@ -349,6 +387,8 @@ public partial class MainWindow : Window
 
         // 录制回放面板：注入元素解析回调（ElementPath → 实时 A11yElement，需 STA 线程抓树）
         RecordingPanel.ResolveElement = ResolveElementForPlayback;
+        // 截图步骤高亮：回放线程经主线程 Dispatcher 显示/关闭屏幕空心框
+        RecordingPanel.ShowScreenHighlight = ShowScreenHighlight;
         RecordingPanel.GetTargetElementUniqueId = () =>
             _detailsA11yElement is not null ? (int?)_detailsA11yElement.UniqueId : null;
         // ★ 注入当前元素引用回调（RecordingPanel 用它判断是否有目标元素，不再直接访问 MainWindow 私有字段）

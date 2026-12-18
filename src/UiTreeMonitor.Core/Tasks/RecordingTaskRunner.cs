@@ -48,6 +48,9 @@ public sealed class TaskRunSnapshot
 public sealed class RecordingTaskRunner : IDisposable
 {
     private readonly Func<string, A11yElement?> _elementResolver;
+    /// <summary>截图步骤的屏幕高亮回调（App 注入，主线程 Dispatcher 上显示/关闭空心框）。
+    /// null = 不高亮（纯截图）。回放要可感知：让人看见截图区域再拍（ScreenFlash.FlashMs 默认延时）。</summary>
+    private readonly Action<System.Drawing.Rectangle, bool>? _screenHighlight;
     private readonly CancellationTokenSource _cts = new();
     private Thread? _thread;
     private volatile TaskRunSnapshot _snapshot = new() { State = RecTaskRunState.Pending };
@@ -61,10 +64,12 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>状态变化回调（后台 STA 线程触发，UI 需自行调度）。</summary>
     public event Action<TaskRunSnapshot>? StateChanged;
 
-    public RecordingTaskRunner(RecordingTask task, Func<string, A11yElement?> elementResolver)
+    public RecordingTaskRunner(RecordingTask task, Func<string, A11yElement?> elementResolver,
+        Action<System.Drawing.Rectangle, bool>? screenHighlight = null)
     {
         Task = task;
         _elementResolver = elementResolver;
+        _screenHighlight = screenHighlight;
     }
 
     public void Start()
@@ -300,6 +305,13 @@ public sealed class RecordingTaskRunner : IDisposable
         catch { return null; }
     }
 
+    /// <summary>元素所属 native 窗口句柄（置前用；拿不到按 0 → ScreenFlash 走矩形中心反查兜底）。</summary>
+    private static IntPtr TryNativeWindow(A11yElement el)
+    {
+        try { return (IntPtr)el.NativeWindowHandle; }
+        catch { return IntPtr.Zero; }
+    }
+
     /// <summary>从定位串取目标进程 id（效果探测的顶层窗枚举线索；非 spec/解析失败按 0=不枚举窗口）。</summary>
     private static uint PidOfSpec(string? path)
     {
@@ -325,6 +337,14 @@ public sealed class RecordingTaskRunner : IDisposable
                 throw new InvalidOperationException(
                     $"截图目标元素未找到: {node.ScreenshotName}" + (note.Length > 0 ? $"（{note}）" : ""));
             }
+
+            // ★ 用户交互感知：置顶置前 → 高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
+            //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
+            ScreenFlash.BringTargetToFront(TryNativeWindow(el), el.BoundingRectangle);
+            _screenHighlight?.Invoke(el.BoundingRectangle, true);
+            AppLog.Write("TASK", $"Screenshot flash: 目标已置前，高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
+            Sleep(ScreenFlash.FlashMs);
+            _screenHighlight?.Invoke(el.BoundingRectangle, false);
 
             var (ok, file) = ScreenCapture.CaptureRegion(el.BoundingRectangle, node.ScreenshotDir);
             if (!ok)
