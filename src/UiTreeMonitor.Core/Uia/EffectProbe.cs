@@ -9,6 +9,7 @@
 // UIA 读取（Snapshot/ReadPatternValue）分离，前者可注入 fake reader 单测。
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -190,12 +191,30 @@ public static class EffectProbe
                         || (property == "RangeValue" && full == "RangeValuePattern.Value")
                         || (property == "ToggleState" && full == "TogglePattern.ToggleState")
                         || (property == "ExpandCollapseState" && full == "ExpandCollapsePattern.ExpandCollapseState"))
-                        return pp.NodeValue;
+                        return StripNodeValueDisplay(pp.NodeValue);
                 }
             }
             return null;
         }
         catch { return null; }
+    }
+
+    /// <summary>Axe.Windows 属性的 NodeValue 是展示格式（如 `Value = "42.500000"`、`ToggleState = On(1)`），
+    /// 写后回读要与写入参数（裸值）比对，必须剥掉 `属性名 = ` 前缀、引号和枚举 `(n)` 后缀。
+    /// 没有 ` = ` 的（本来就是裸值）原样返回。</summary>
+    public static string? StripNodeValueDisplay(string? nodeValue)
+    {
+        if (nodeValue is null) return null;
+        var v = nodeValue;
+        var eq = v.IndexOf(" = ", StringComparison.Ordinal);
+        if (eq >= 0) v = v[(eq + 3)..];
+        v = v.Trim();
+        if (v.Length >= 2 && v[0] == '"' && v[^1] == '"') v = v[1..^1];
+        // 枚举后缀：On(1) / Expanded(0) → On / Expanded
+        var paren = v.LastIndexOf('(');
+        if (paren > 0 && v.EndsWith(")") && v[(paren + 1)..^1].All(char.IsDigit))
+            v = v[..paren];
+        return v;
     }
 
     /// <summary>目标进程当前可见顶层窗（数量 + 标题拼接）：弹窗打开/关闭是最硬的点击效果信号。

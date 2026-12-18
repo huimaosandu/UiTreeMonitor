@@ -200,4 +200,26 @@ public class EffectProbeTests
         Assert.NotEqual(EffectProbe.NormalizeWriteValue("42"), EffectProbe.NormalizeWriteValue("45"));
         Assert.Equal("a b", EffectProbe.NormalizeWriteValue("a  b"));
     }
+
+    // ==== StripNodeValueDisplay（Axe.Windows NodeValue 展示格式 → 裸值）====
+
+    [Fact]
+    public void StripNodeValueDisplay_UnwrapsQuotedValue_SoWriteBackDoesNotFalseAlarm()
+    {
+        // 实测误报：Qt QDoubleSpinBox 回读 'Value = "42.500000"'，与写入参数 "42.500000" 比对
+        // 不剥包装就判 write_mismatch（20261218_180153.log 18:04:15）
+        Assert.Equal("42.500000", EffectProbe.StripNodeValueDisplay("Value = \"42.500000\""));
+    }
+
+    [Fact]
+    public void StripNodeValueDisplay_StripsEnumSuffix_AndHandlesBareValues()
+    {
+        Assert.Equal("On", EffectProbe.StripNodeValueDisplay("ToggleState = On(1)"));
+        Assert.Equal("Expanded", EffectProbe.StripNodeValueDisplay("ExpandCollapseState = Expanded(0)"));
+        // 本来就是裸值 → 原样返回
+        Assert.Equal("42.5", EffectProbe.StripNodeValueDisplay("42.5"));
+        // 值本身含 " = "（取首个 " = " 之后全部）不被破坏
+        Assert.Equal("a = b", EffectProbe.StripNodeValueDisplay("Value = \"a = b\""));
+        Assert.Null(EffectProbe.StripNodeValueDisplay(null));
+    }
 }

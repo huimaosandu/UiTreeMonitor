@@ -1696,6 +1696,7 @@ public partial class MainWindow : Window
                     ControlType = f.ControlType,
                 };
                 var lastDetail = "";
+                var candidateDetails = new List<string>();
                 foreach (var h in CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb))
                 {
                     try
@@ -1708,11 +1709,14 @@ public partial class MainWindow : Window
                                 verdict.Kind == Core.Uia.PathVerifyKind.Weak ? vdetail : "");
                             return hit;
                         }
+                        candidateDetails.Add($"hwnd {h}: {vdetail}");
                         lastDetail = vdetail;
                     }
                     catch { /* 窗口可能已关闭 */ }
                 }
-                Log($"ResolveBySpec: path+sig 判定 drifted → 拒绝执行该步（不做模糊兜底）：{lastDetail}");
+                // ★ 逐候选全量记录（只留最后一个会掩盖正确窗口上的真实失败原因）
+                var allDetails = string.Join(" ┃ ", candidateDetails);
+                Log($"ResolveBySpec: path+sig 判定 drifted → 拒绝执行该步（不做模糊兜底）。逐候选: {allDetails}");
                 Core.Uia.PlaybackResolve.SetDetail(lastDetail.Length > 0 ? lastDetail : "path+sig drifted");
                 return null;
             }
@@ -1721,6 +1725,7 @@ public partial class MainWindow : Window
             if (f.RuntimeId.Length > 0)
             {
                 var lastDetail = "";
+                var candidateDetails = new List<string>();
                 foreach (var h in CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb))
                 {
                     try
@@ -1732,11 +1737,12 @@ public partial class MainWindow : Window
                             Core.Uia.PlaybackResolve.SetDetail("");
                             return hit;
                         }
+                        candidateDetails.Add($"hwnd {h}: {rdetail}");
                         lastDetail = rdetail;
                     }
                     catch { /* 窗口可能已关闭 */ }
                 }
-                Log($"ResolveBySpec: rid 精确匹配未命中（元素已重建/结构已变）→ 拒绝执行该步：{lastDetail}");
+                Log($"ResolveBySpec: rid 精确匹配未命中（元素已重建/结构已变）→ 拒绝执行该步。逐候选: {string.Join(" ┃ ", candidateDetails)}");
                 Core.Uia.PlaybackResolve.SetDetail(lastDetail.Length > 0 ? lastDetail : "rid 未命中");
                 return null;
             }

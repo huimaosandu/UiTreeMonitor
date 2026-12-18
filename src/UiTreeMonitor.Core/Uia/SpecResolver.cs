@@ -34,7 +34,10 @@ public static class SpecResolver
 
     /// <summary>spec:v2 定位：从窗口根按 path 层序号下行，逐层比对 sig（PathIdentity.Verify）。
     /// verified/weak → 返回目标元素（weak 时 detail/verdict 带弱相符原因，由调用方如实记账）；
-    /// drifted → 一个元素都不返回，detail 带逐层差异 + 同窗候选清单（按叶子 autoId 或 type+name 找，≤5 个）。</summary>
+    /// drifted → 一个元素都不返回，detail 带逐层差异 + 同窗候选清单（按叶子 autoId 或 type+name 找，≤5 个）。
+    /// ★ 逐层重锚（回放契约重构方案 §6.2）：目标软件重启后子层顺序可能微调（如 Qt 的 SystemMenuBar
+    ///   收进/弹出 TitleBar），序号会整体移位——此时按**身份哈希精确重锚**（本层子元素中 sig 全等的那一个，
+    ///   不是模糊评分），命中则以 weak 记账继续下行；找不到或命中多个 → 真漂移，fail-closed。</summary>
     public static A11yElement? FindByPathSig(IntPtr hwnd, int[] path, string[] sigLayers, SpecQuery leaf,
         out PathVerdict verdict, out string detail)
     {
@@ -52,10 +55,12 @@ public static class SpecResolver
 
         // 按 path 逐层下行，沿途收集实际身份
         var actual = new List<LayerIdentity> { ReadLayer(root) };
+        var resyncNotes = new List<string>();
         var cur = root;
         for (var i = 1; i < path.Length; i++)
         {
             IUIAutomationElement? next = null;
+            var nextIndex = path[i];
             try
             {
                 var idx = 0;
@@ -68,19 +73,64 @@ public static class SpecResolver
                 }
             }
             catch { /* 子树枚举失败 */ }
-            if (next is null)
+
+            // ★ 序号所指的子元素存在但身份不符（type 都不对，不是可弱化的属性差异）→ 先试身份重锚
+            var indexHitTypeDiff = next is not null && sigLayers[i] != "-"
+                && PathIdentity.CompareLayer(sigLayers[i], ReadLayer(next)) == LayerMatch.TypeDiff;
+            if (next is not null && !indexHitTypeDiff)
             {
-                // 实际层数不够：走不到目标 → 视为漂移（前缀判定结果一并带出供判读）
-                var shortVerdict = PathIdentity.Verify(sigLayers, actual);
-                verdict = shortVerdict with { Kind = PathVerifyKind.Drifted, DriftedAt = i };
-                detail = $"path 下行在第 {i} 层中断（期望第 {path[i]} 个子元素，实际没有这么多）；{Describe(shortVerdict, sigLayers, actual)}{CandidatesSuffix(walker, root, leaf)}";
-                return null;
+                actual.Add(ReadLayer(next));
+                cur = next;
+                continue;
             }
-            actual.Add(ReadLayer(next));
-            cur = next;
+
+            // ★ 序号走不到（层被增删/移位）→ 逐层身份重锚：在本层**直接子元素**中找 sig 全等的那个。
+            //   全等 = EncodeLayer 哈希完全一致（type/autoId/name 三段全对），不是评分近似；
+            //   恰好一个 → 以 weak 记账继续；零个或多个 → 真漂移/身份歧义，fail-closed。
+            IUIAutomationElement? reanchored = null;
+            var reanchorIndex = -1;
+            var matchCount = 0;
+            if (sigLayers[i] != "-")
+            {
+                try
+                {
+                    var idx = 0;
+                    var child = walker.GetFirstChildElement(cur);
+                    while (child is not null)
+                    {
+                        if (PathIdentity.CompareLayer(sigLayers[i], ReadLayer(child)) == LayerMatch.Same)
+                        {
+                            matchCount++;
+                            if (matchCount == 1) { reanchored = child; reanchorIndex = idx; }
+                        }
+                        idx++;
+                        child = walker.GetNextSiblingElement(child);
+                    }
+                }
+                catch { /* 子树枚举失败 */ }
+            }
+            if (reanchored is not null && matchCount == 1)
+            {
+                resyncNotes.Add($"第 {i} 层序号漂移（期望第 {path[i]} 个子元素，实际按身份重锚到第 {reanchorIndex} 个）");
+                actual.Add(ReadLayer(reanchored));
+                cur = reanchored;
+                continue;
+            }
+
+            // 实际层数不够/身份对不上：走不到目标 → 漂移（前缀判定结果一并带出供判读）
+            var shortVerdict = PathIdentity.Verify(sigLayers, actual);
+            var resyncHint = matchCount > 1 ? $"；第 {i} 层身份重锚歧义（{matchCount} 个子元素 sig 全等，无法唯一定位）" : "";
+            verdict = shortVerdict with { Kind = PathVerifyKind.Drifted, DriftedAt = i };
+            detail = $"path 下行在第 {i} 层中断（期望第 {path[i]} 个子元素，实际没有这么多）{resyncHint}；{Describe(shortVerdict, sigLayers, actual)}{CandidatesSuffix(walker, root, leaf)}";
+            return null;
         }
 
         verdict = PathIdentity.Verify(sigLayers, actual);
+        // ★ 发生过重锚 = 层序号已与录制时不同：verified 也降级为 weak（如实记账，绝不冒充全 verified）
+        if (resyncNotes.Count > 0 && verdict.Kind == PathVerifyKind.Verified)
+            verdict = verdict with { Kind = PathVerifyKind.Weak };
+        var allReasons = verdict.Reasons.Concat(resyncNotes).ToList();
+        verdict = verdict with { Reasons = allReasons };
         switch (verdict.Kind)
         {
             case PathVerifyKind.Verified:
