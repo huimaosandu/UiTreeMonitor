@@ -304,7 +304,13 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException("弹窗步骤需要 UI 通道（应用内运行才可用）");
         try
         {
-            var answer = _ui.Prompt(node);
+            // 展示层变量替换：弹窗标题/说明/默认值允许 {变量} 引用（与通知文案同语义）；
+            // 用 Clone 快照传展示副本，避免改写编辑中的任务树（应答仍以原 node 的 VarName 落变量）
+            var displayNode = node.Clone();
+            displayNode.PromptTitle = TaskExpression.Substitute(node.PromptTitle, _vars);
+            displayNode.PromptText = TaskExpression.Substitute(node.PromptText, _vars);
+            displayNode.PromptDefault = TaskExpression.Substitute(node.PromptDefault, _vars);
+            var answer = _ui.Prompt(displayNode);
             if (answer.Cancelled)
             {
                 node.RunResult = "用户取消了弹窗";
