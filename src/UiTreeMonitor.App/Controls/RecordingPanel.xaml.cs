@@ -611,8 +611,8 @@ public partial class RecordingPanel : UserControl
                 if (elem is not null && TryBuildSemanticRecord(input, elem, elemName, procName, ctrlType, specAtClick,
                         primedPattern, primedMethod, out clickProbeFailed, out var semantic, out var replacePrev))
                 {
-                    // ★ 语义探测成功但**元素定位属性全读空**：这样的语义步骤回放时无从定位元素，
-                    //   必然报"元素未找到: spec:v1|"。改录坐标延迟定位——回放按坐标探测实际语义动作，
+                    // ★ 语义探测成功但**定位 spec 构建不出来**：这样的语义步骤回放时无从定位元素，
+                    //   必然报「元素未找到」。改录坐标延迟定位——回放按坐标探测实际语义动作，
                     //   命中容器时自动下钻到真正被点的菜单项。
                     if (string.IsNullOrEmpty(semantic.ElementPath))
                     {
@@ -662,10 +662,18 @@ public partial class RecordingPanel : UserControl
                     if (elem is not null && TryBuildSemanticRecord(input, elem, elemName, procName, ctrlType, specAtClick,
                             primedPattern, primedMethod, out _, out var keyRecord, out var keyMerge))
                     {
-                        AppendRecord(keyRecord, keyMerge, source: $"input-semantic {input.Kind}");
-                        AppLog.Write("RECORD", $"OnInputAction→semantic: {keyRecord.PatternName}.{keyRecord.MethodName}" +
-                            $"({string.Join(", ", keyRecord.Parameters ?? Array.Empty<object?>())}) elem={elemName} type={ctrlType} pid={pid} proc={procName}");
-                        return;
+                        // ★ 空 spec（逐层身份构建失败）→ 回放无从定位，改走键盘 Enter 兜底（真实按键）
+                        if (string.IsNullOrEmpty(keyRecord.ElementPath))
+                        {
+                            AppLog.Write("RECORD", $"OnInputAction Enter: spec 构建失败（空串）→ 键盘 Enter 兜底 elem={elemName} type={ctrlType}");
+                        }
+                        else
+                        {
+                            AppendRecord(keyRecord, keyMerge, source: $"input-semantic {input.Kind}");
+                            AppLog.Write("RECORD", $"OnInputAction→semantic: {keyRecord.PatternName}.{keyRecord.MethodName}" +
+                                $"({string.Join(", ", keyRecord.Parameters ?? Array.Empty<object?>())}) elem={elemName} type={ctrlType} pid={pid} proc={procName}");
+                            return;
+                        }
                     }
                     // 回车兜底：键盘动作记录（UIA 语义模式唯一允许的 Input_Keyboard 记录——回车承载
                     // "提交"语义不可丢；回放 SendKeyCombo 真实按键）
@@ -697,6 +705,12 @@ public partial class RecordingPanel : UserControl
                 if (elem is not null && TryBuildSemanticRecord(input, elem, elemName, procName, ctrlType, specAtClick,
                         primedPattern, primedMethod, out _, out var dragRecord, out var dragMerge))
                 {
+                    // ★ 空 spec（逐层身份构建失败）→ 回放无从定位，拖动不录（滑块终值丢给探针日志）
+                    if (string.IsNullOrEmpty(dragRecord.ElementPath))
+                    {
+                        AppLog.Write("RECORD", $"OnInputAction drag: spec 构建失败（空串）→ 不录 elem={elemName} type={ctrlType}");
+                        return;
+                    }
                     AppendRecord(dragRecord, dragMerge, source: $"input-semantic {input.Kind}");
                     AppLog.Write("RECORD", $"OnInputAction→semantic: {dragRecord.PatternName}.{dragRecord.MethodName}" +
                         $"({string.Join(", ", dragRecord.Parameters ?? Array.Empty<object?>())}) elem={elemName} type={ctrlType} pid={pid} proc={procName}");
@@ -1228,12 +1242,12 @@ public partial class RecordingPanel : UserControl
         Result = $"按坐标探测语义动作 @({input.X},{input.Y})（{why}）",
     };
 
-    /// <summary>与 EventListenerCore.BuildSpec（COM 版）同格式的 WPF 元素 spec（回放 ResolveBySpec 通用）。
+    /// <summary>与回放 ResolveBySpec 对齐的 WPF 元素 spec（spec:v2，回放契约重构方案 §6.1）。
     /// ★ 必须**逐字段读** `AutomationElementInformation`：Chromium 弹出菜单项只要有一个属性读不到，
-    ///   整包 `elem.Current` 就抛异常（原来 catch 后只剩 "spec:v1|" 空壳；实测只剩 RuntimeId 可读，
-    ///   回放报「元素未找到: spec:v1|autoId=|name=|type=|class=|rect=|rid=42.…」）。
-    /// ★ v2 增强：窗口身份（proc/pid/title）+ 从窗口根到目标的逐层 path/sig——位置升级为身份，
-    ///   回放可逐层校验漂移。任一增强失败自动降级 v1 输出（增强逻辑绝不丢步）。</summary>
+    ///   整包 `elem.Current` 就抛异常（原来 catch 后只剩空壳 spec）。
+    /// ★ v2 契约：窗口身份（proc/pid/title）+ 从窗口根到目标的逐层 path/sig——位置升级为身份，
+    ///   回放逐层校验漂移。v2 增强段构建失败 → 返回空串（调用方改录坐标），绝不做无逐层身份的
+    ///   属性快照 spec（回放端已无模糊兜底通道，无身份的 spec 必然失败）。</summary>
     private static string BuildSpec(AutomationElement elem)
     {
         string autoId = "", name = "", type = "", cls = "", rectStr = "", rid = "";
@@ -1256,25 +1270,26 @@ public partial class RecordingPanel : UserControl
         }
         catch { }
 
-        // 定位信息一条都读不到 → 返回空串，调用方改录坐标（绝不录成 "spec:v1|" 这种回放必死的空步）
+        // 定位信息一条都读不到 → 返回空串，调用方改录坐标（绝不录成空壳 spec 这种回放必死的空步）
         if (autoId.Length == 0 && name.Length == 0 && type.Length == 0
             && cls.Length == 0 && rectStr.Length == 0 && rid.Length == 0) return "";
 
+        // ★ v2 或空串：逐层身份构建不出来就不录 spec（调用方对空串都有改录坐标/跳过的兜底）
         var v2 = TryBuildSpecV2Parts(elem);
-        if (v2 is not null)
+        if (v2 is null)
         {
-            return $"spec:v2|proc={Esc(v2.Value.proc)}|pid={v2.Value.pid}|title={Esc(v2.Value.title)}" +
-                   $"|path={v2.Value.path}|sig={v2.Value.sig}" +
-                   $"|autoId={Esc(autoId) ?? ""}|name={Esc(name) ?? ""}|type={type}" +
-                   $"|class={Esc(cls) ?? ""}|rect={rectStr}" +
-                   (rid.Length > 0 ? $"|rid={rid}" : "");
+            AppLog.Write("RECORD", $"BuildSpec: v2 逐层身份构建失败（爬升/枚举异常）→ 返回空串改录坐标" +
+                $"（autoId='{autoId}' name='{name}' type={type}）");
+            return "";
         }
-        return $"spec:v1|autoId={Esc(autoId) ?? ""}|name={Esc(name) ?? ""}|type={type}" +
+        return $"spec:v2|proc={Esc(v2.Value.proc)}|pid={v2.Value.pid}|title={Esc(v2.Value.title)}" +
+               $"|path={v2.Value.path}|sig={v2.Value.sig}" +
+               $"|autoId={Esc(autoId) ?? ""}|name={Esc(name) ?? ""}|type={type}" +
                $"|class={Esc(cls) ?? ""}|rect={rectStr}" +
                (rid.Length > 0 ? $"|rid={rid}" : "");
     }
 
-    /// <summary>v2 增强段：窗口身份 + 逐层 path/sig。失败返回 null（调用方降级 v1）。
+    /// <summary>v2 增强段：窗口身份 + 逐层 path/sig。失败返回 null（调用方返回空串改录坐标）。
     /// 爬升上限 24 层；窗口层自身是 path[0]=0，其余每层为该元素在父层子元素中的序号（0 基，与回放下行一致）。</summary>
     private static (string proc, uint pid, string title, string path, string sig)? TryBuildSpecV2Parts(AutomationElement elem)
     {
@@ -1449,6 +1464,12 @@ public partial class RecordingPanel : UserControl
                 {
                     var rec = BuildSemantic(elem, "ValuePattern", "SetValue", new object?[] { value },
                         result: $"{proc} {ShortType(type)} → \"{value}\"", name, _pendingKeyAt);
+                    // ★ 空 spec（逐层身份构建失败）→ 回放无从定位，键入值不落盘（显式记账，不静默丢）
+                    if (string.IsNullOrEmpty(rec.ElementPath))
+                    {
+                        AppLog.Write("RECORD", $"KeyFlush[{reason}]: spec 构建失败（空串）→ SetValue(\"{value}\") 不落盘 elem={name} type={type}");
+                        return;
+                    }
                     AppendRecord(rec, replacePrevious: true, source: $"input-semantic key-flush({reason})");
                     AppLog.Write("RECORD", $"KeyFlush[{reason}]→semantic: ValuePattern.SetValue(\"{value}\") elem={name} type={type}");
                     return;
@@ -1459,6 +1480,11 @@ public partial class RecordingPanel : UserControl
                 var value = rp.Current.Value;
                 var rec = BuildSemantic(elem, "RangeValuePattern", "SetValue", new object?[] { value },
                     result: $"{proc} {ShortType(type)} → {value}", name, _pendingKeyAt);
+                if (string.IsNullOrEmpty(rec.ElementPath))
+                {
+                    AppLog.Write("RECORD", $"KeyFlush[{reason}]: spec 构建失败（空串）→ RangeValue SetValue({value}) 不落盘 elem={name} type={type}");
+                    return;
+                }
                 AppendRecord(rec, replacePrevious: true, source: $"input-semantic key-flush({reason})");
                 AppLog.Write("RECORD", $"KeyFlush[{reason}]→semantic: RangeValuePattern.SetValue({value}) elem={name} type={type}");
                 return;

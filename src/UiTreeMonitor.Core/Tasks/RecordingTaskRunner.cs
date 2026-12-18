@@ -209,6 +209,15 @@ public sealed class RecordingTaskRunner : IDisposable
                     AppLog.Write("TASK", $"Action step resolve note: {resolveNote}");
                 _resolveNote = resolveNote;
             }
+            // ★ 写类动作（Value/RangeValue/Toggle/ExpandCollapse）回读需要"动作前基线"，
+            //   必须在执行前采样（Toggle 状态切没切换要和动作前比）
+            var writeProp = needsElement ? Uia.EffectProbe.WriteBackProperty(record.PatternName, record.MethodName) : null;
+            var preWriteValue = writeProp is not null ? Uia.EffectProbe.ReadPatternValue(element!, writeProp) : null;
+            // 效果探测基线：点击/Invoke 类动作执行前采元素指纹 + 目标进程顶层窗集合
+            var probeBaseline = needsElement && writeProp is null
+                ? Uia.EffectProbe.Snapshot(element, PidOfSpec(record.ElementPath))
+                : null;
+
             var (ok, result) = _replayer.ExecuteOne(record, element);
             // ★ 把本次执行结果写回节点：步骤详情列显示它，右键"复制结果"也取这里
             //   （原来只写日志，列表里显示的永远是录制时的旧 Result）
@@ -216,6 +225,10 @@ public sealed class RecordingTaskRunner : IDisposable
             if (ok && _resolveNote.Length > 0)
                 result = $"[弱定位] {_resolveNote}；{result}";
             _resolveNote = "";
+            // ★ 阶段②：动作发出去 ≠ 动作生效。写类走写后回读（unverified→失败/mismatch→记账），
+            //   点击类走效果探测（无变化如实记 note，幂等不是错）；二者只取其一。
+            if (ok && needsElement)
+                result = VerifyAfterAction(record, writeProp, preWriteValue, probeBaseline, result ?? "");
             node.Action = record with { Success = ok, Result = result };
             AppLog.Write("TASK", $"Action step {(ok ? "OK" : "FAIL")}: {record.PatternName}.{record.MethodName} → {result}");
             if (!ok) throw new InvalidOperationException(result ?? "执行失败");
@@ -226,6 +239,73 @@ public sealed class RecordingTaskRunner : IDisposable
             node.Action = record with { Success = false, Result = ex.Message };
             throw new InvalidOperationException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
         }
+    }
+
+    /// <summary>动作后的效果证实（回放契约重构方案 §6.3）：
+    /// · 写类：按写入属性轮询回读（800ms/60ms）。读不到 → write_unverified 失败（fail-closed）；
+    ///   读到但不符/未切换 → write_mismatch 记账（成功保留，注记说明）。
+    /// · 点击类：效果探测短轮询（4×80ms）比对元素指纹 + 顶层窗集合；无变化 → [效果未确认] note。</summary>
+    /// <returns>追加到步骤 result 的注记（空串=无注记）。</returns>
+    private string VerifyAfterAction(ActionRecord record, string? writeProp, string? preWriteValue,
+        Uia.ProbeSnapshot? probeBaseline, string result)
+    {
+        if (writeProp is not null)
+        {
+            // 写后回读：重定位 fresh 元素（动作可能触发了重渲染/弹窗，原 COM 引用的缓存值是旧的）
+            string? actual = null;
+            var deadline = DateTime.UtcNow.AddMilliseconds(Uia.EffectProbe.WriteBackTimeoutMs);
+            while (DateTime.UtcNow < deadline)
+            {
+                _cts.Token.ThrowIfCancellationRequested();
+                var fresh = _elementResolver(record.ElementPath ?? "");
+                actual = fresh is null ? null : Uia.EffectProbe.ReadPatternValue(fresh, writeProp);
+                if (actual is not null) break;
+                Thread.Sleep(Uia.EffectProbe.WriteBackPollMs);
+            }
+            // 期望：值类=写入的参数；状态切换类（Toggle/ExpandCollapse）传 null，
+            //   由 DecideWriteVerdict 与动作前基线（preWriteValue）比对
+            var expected = writeProp is "Value" or "RangeValue"
+                ? record.Parameters is { Length: > 0 } ? record.Parameters[0]?.ToString() : null
+                : null;
+            var (verdict, message) = Uia.EffectProbe.DecideWriteVerdict(writeProp, expected, actual, preWriteValue);
+            AppLog.Write("TASK", $"Write-back check [{record.PatternName}.{record.MethodName}]: {message}");
+            switch (verdict)
+            {
+                case Uia.WriteVerdict.Unverified:
+                    throw new InvalidOperationException($"{message}；原结果: {result}");
+                case Uia.WriteVerdict.Mismatch:
+                    return $"[写后回读] {message}；{result}";
+            }
+            return "";
+        }
+
+        // 效果探测（点击/Invoke 类）：动作后短轮询，无任何变化如实记 note
+        if (probeBaseline is null) return "";
+        var (changed, _, signals) = Uia.EffectProbe.PollForChange(
+            () => Uia.EffectProbe.Snapshot(TryResolveQuiet(record.ElementPath ?? ""), PidOfSpec(record.ElementPath)),
+            probeBaseline, Uia.EffectProbe.ProbePollMs, Uia.EffectProbe.ProbeMaxAttempts, _cts.Token);
+        if (!changed)
+        {
+            AppLog.Write("TASK", $"Effect probe: 动作后 {Uia.EffectProbe.ProbeMaxAttempts * Uia.EffectProbe.ProbePollMs}ms 内界面无变化（可能幂等操作）: {record.PatternName}.{record.MethodName}");
+            return "[效果未确认] 动作后界面无变化（可能幂等操作）";
+        }
+        AppLog.Write("TASK", $"Effect probe: 界面已变化（{string.Join(", ", signals)}）→ {record.PatternName}.{record.MethodName}");
+        return "";
+    }
+
+    /// <summary>探测用的静默重定位（失败返回 null，不抛——效果探测本来就是"尽力取证"）。</summary>
+    private A11yElement? TryResolveQuiet(string path)
+    {
+        try { return _elementResolver(path); }
+        catch { return null; }
+    }
+
+    /// <summary>从定位串取目标进程 id（效果探测的顶层窗枚举线索；非 spec/解析失败按 0=不枚举窗口）。</summary>
+    private static uint PidOfSpec(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !path.StartsWith("spec:", StringComparison.Ordinal)) return 0;
+        try { return Uia.SpecV2.Parse(path).Pid; }
+        catch { return 0; }
     }
 
     /// <summary>截图步骤：按 spec 重定位目标元素 → 对其包围矩形（屏幕物理像素）截图存 img-时间戳.png 到配置目录。</summary>
@@ -322,37 +402,11 @@ public sealed class RecordingTaskRunner : IDisposable
             {
                 "Name" => el.Name,
                 "IsEnabled" => el.IsEnabled ? "True" : "False",
-                _ => PatternValue(el, property),
+                _ => Uia.EffectProbe.ReadPatternValue(el, property),
             };
             return true;
         }
         catch { return false; }
-    }
-
-    /// <summary>从元素 Patterns 中取属性值（"Value"→ValuePattern.Value 等便捷名，或 "Pattern.Prop" 全名）。</summary>
-    private static string? PatternValue(A11yElement el, string property)
-    {
-        try
-        {
-            if (el.Patterns is null) return null;
-            foreach (var p in el.Patterns)
-            {
-                if (p.Properties is null || p.Properties.Count == 0) continue;
-                foreach (var pp in p.Properties)
-                {
-                    var full = $"{p.Name}.{pp.Name}";
-                    if (string.Equals(pp.Name, property, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(full, property, StringComparison.OrdinalIgnoreCase)
-                        || (property == "Value" && full is "ValuePattern.Value" or "LegacyIAccessiblePattern.Value")
-                        || (property == "RangeValue" && full == "RangeValuePattern.Value")
-                        || (property == "ToggleState" && full == "TogglePattern.ToggleState")
-                        || (property == "ExpandCollapseState" && full == "ExpandCollapsePattern.ExpandCollapseState"))
-                        return pp.NodeValue;
-                }
-            }
-            return null;
-        }
-        catch { return null; }
     }
 
     private void Sleep(int ms)

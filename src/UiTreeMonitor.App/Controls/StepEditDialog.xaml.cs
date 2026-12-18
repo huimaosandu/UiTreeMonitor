@@ -10,7 +10,7 @@ namespace UiTreeMonitor.App.Controls;
 public partial class StepEditDialog : Window
 {
     private readonly StepNode _node;
-    private readonly string _elementSpec;              // 烧杯捕获的目标元素 spec（spec:v1|…）
+    private readonly string _elementSpec;              // 烧杯捕获的目标元素 spec（spec:v2|…|rid=…）
     private readonly string _elementName;              // 目标元素显示名
     private readonly Func<string, string?>? _readProperty; // 属性名 → 实时值（"读取当前值"用）
 

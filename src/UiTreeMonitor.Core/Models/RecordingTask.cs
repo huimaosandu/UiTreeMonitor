@@ -28,7 +28,7 @@ public static class LoopEndModes
 /// <summary>通用元素监控触发器配置（录制任务触发步骤）。</summary>
 public sealed class ElementTriggerSpec
 {
-    /// <summary>目标元素定位（spec:v1|… 或 coord:v1|x,y，与录制记录同格式）。</summary>
+    /// <summary>目标元素定位（spec:v2|… 或 coord:v1|x,y，与录制记录同格式）。</summary>
     public string ElementSpec { get; set; } = "";
     /// <summary>元素显示名（配置时快照，仅展示用）。</summary>
     public string ElementName { get; set; } = "";
@@ -60,7 +60,7 @@ public sealed class StepNode
     public int DelayMs { get; set; } = 1000;             // Kind=delay
     public DateTime TriggerAt { get; set; } = DateTime.Now.AddHours(1); // Kind=timer
     public ElementTriggerSpec? Trigger { get; set; }     // Kind=trigger
-    public string ScreenshotSpec { get; set; } = "";     // Kind=screenshot 目标元素定位（spec:v1|…）
+    public string ScreenshotSpec { get; set; } = "";     // Kind=screenshot 目标元素定位（spec:v2|…|rid=…）
     public string ScreenshotName { get; set; } = "";     // Kind=screenshot 目标元素显示名（配置时快照）
     public string ScreenshotDir { get; set; } = "";      // Kind=screenshot 保存目录（img-时间戳.png）
     public List<StepNode> Children { get; set; } = new(); // loop/trigger 子步骤

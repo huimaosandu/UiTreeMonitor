@@ -5,7 +5,7 @@ using Xunit;
 
 namespace UiTreeMonitor.Tests;
 
-/// <summary>spec:v2 逐层身份（sig 编解码 / 三态判定）与 spec 解析、评分规则的单测。</summary>
+/// <summary>spec:v2 逐层身份（sig 编解码 / 三态判定）与 spec 解析的单测。</summary>
 public class PathIdentityTests
 {
     // ==== HashPart ====
@@ -218,42 +218,5 @@ public class PathIdentityTests
         var escaped = Uri.EscapeDataString(title);
         var f = SpecV2.Parse($"spec:v2|title={escaped}|autoId=x");
         Assert.Equal(title, f.Title);
-    }
-
-    // ==== SpecResolver.Score（评分规则：Name 不符=候选而非命中）====
-
-    private static Core.Uia.SpecQuery Q(string autoId = "", string name = "", string type = "", string cls = "") =>
-        new() { AutomationId = autoId, Name = name, ControlType = type, ClassName = cls };
-
-    [Fact]
-    public void Score_FullMatch_Is90()
-    {
-        var s = SpecResolver.Score(Q("b1", "确定", "Button"), "b1", "确定", "Button", "", rectHit: false);
-        Assert.Equal(90, s.Value);
-        Assert.False(s.NameMismatch);
-    }
-
-    [Fact]
-    public void Score_NameMismatch_IsFlagged_EvenWhenOtherwiseStrong()
-    {
-        // v1 的漏洞场景：autoId+type+rect 都对但 Name 变了 → 原来能凑过阈值直接命中
-        var s = SpecResolver.Score(Q("b1", "确定", "Button"), "b1", "确认", "Button", "", rectHit: true);
-        Assert.True(s.NameMismatch);
-        Assert.Equal(75, s.Value); // 50+20+15-10
-    }
-
-    [Fact]
-    public void Score_EmptyActualName_IsNeutral_NotMismatch()
-    {
-        var s = SpecResolver.Score(Q("", "确定", "Button"), "", "", "Button", "", rectHit: false);
-        Assert.False(s.NameMismatch);
-        Assert.Equal(20, s.Value);
-    }
-
-    [Fact]
-    public void Score_RectOnly_IsBelowThreshold()
-    {
-        var s = SpecResolver.Score(Q(), "any", "any", "Any", "", rectHit: true);
-        Assert.Equal(15, s.Value);
     }
 }

@@ -814,14 +814,18 @@ public partial class MainWindow : Window
             extractors: dlg.Extractors);
     }
 
-    /// <summary>从鼠标捕获结果构建 spec（与 EventListenerCore/RecordingPanel 的 BuildSpec 同格式，
-    /// 回放经 ResolveBySpec 重定位通用）。返回后接录制定位链路，无需 A11yElement 实时引用。</summary>
+    /// <summary>从鼠标捕获结果构建捕获 spec（回放经 ResolveBySpec 的 rid 精确通道重定位，
+    /// 零模糊评分）。捕获时刻存下元素身份证 RuntimeId——位置升级为身份（回放契约重构方案 §6.2）；
+    /// 无 rid 的捕获结果无身份可依，返回空串（调用方不生成定位步骤）。</summary>
     private static string BuildSpecFromCapture(MouseCaptureResult r)
     {
+        if (string.IsNullOrEmpty(r.RuntimeId)) return ""; // 无身份：宁可空也不录回放必死的 spec
         var b = r.BoundingRectangle;
         var rect = b is { } rect2 && rect2.Width > 0 && rect2.Height > 0
             ? $"{rect2.Left},{rect2.Top},{rect2.Right},{rect2.Bottom}" : "";
-        return $"spec:v1|autoId={Uri.EscapeDataString(r.AutomationId ?? "")}" +
+        return $"spec:v2|proc={Uri.EscapeDataString(r.ProcessName ?? "")}|pid={r.ProcessId}" +
+               $"|rid={r.RuntimeId}" +
+               $"|autoId={Uri.EscapeDataString(r.AutomationId ?? "")}" +
                $"|name={Uri.EscapeDataString(r.Name ?? "")}|type={r.ControlType}" +
                $"|class={Uri.EscapeDataString(r.ClassName ?? "")}|rect={rect}";
     }
@@ -1633,12 +1637,11 @@ public partial class MainWindow : Window
         return null;
     }
 
-    /// <summary>回放时的元素解析器：通过 ElementPath 在当前目标窗口 UIA 树中找到实时 A11yElement。</summary>
+    /// <summary>回放时的元素解析器：只认 spec 定位串（契约：回放契约重构方案 §6.2）。
+    /// spec:v2（逐层 path+sig）与捕获 spec（rid 精确）经 ResolveBySpec；其余定位串（v1 旧脚本、
+    /// 裸名称等）一律显式失败——不做任何模糊兜底，宁可失败也不猜。</summary>
     private Axe.Windows.Core.Bases.A11yElement? ResolveElementForPlayback(string elementPath)
     {
-        // ★ UIA 语义录制的定位 spec（spec:v1/v2|autoId=..|name=..|type=..|class=..|rect=..）：
-        //   v2 先走逐层 path+sig 身份校验（ResolveBySpec 内），未带 path/sig 的在目标窗口树中
-        //   按属性+矩形评分重定位（回放不受窗口移动影响，rect 仅作近似加分）
         if (elementPath.StartsWith("spec:", StringComparison.Ordinal))
         {
             // ★ 弹出菜单/对话框是**异步**出现的：上一步刚 Expand 了菜单，菜单项要 200~500ms 才真正
@@ -1660,150 +1663,38 @@ public partial class MainWindow : Window
             return null;
         }
 
-        // ★ 关键修复：_detailsA11yElement 的 Patterns[] 包含过期的 COM 引用
-        //   即使 .Name 可访问（元素基础 COM 对象存活），pattern.Invoke() 仍会抛 0x80040201
-        //   解决方案：总是从 UIA 树获取全新元素引用，确保 Patterns 也是新鲜的
-        string? targetName = null;
-
-        // 策略1：从缓存元素获取目标名称（用于在树中查找同名新鲜元素）
-        if (_detailsA11yElement is not null)
-        {
-            try { targetName = _detailsA11yElement.Name; }
-            catch { _detailsA11yElement = null; }
-        }
-
-        // 策略2：通过窗口句柄获取全新根元素，再按名称查找目标子元素
-        if (_currentTarget is not null && _currentTarget.Handle != IntPtr.Zero)
-        {
-            try
-            {
-                using var session = UiaSession.Create();
-                var rootEl = session.GetRootFromHandle(_currentTarget.Handle);
-                if (rootEl is not null)
-                {
-                    // 如果知道目标名称，尝试在子树中查找同名元素
-                    if (!string.IsNullOrEmpty(targetName))
-                    {
-                        var freshEl = FindChildByName(session, rootEl, targetName);
-                        if (freshEl is not null)
-                        {
-                            Log($"ResolveElement: found FRESH element '{targetName}' in window tree");
-                            _detailsA11yElement = freshEl; // 更新缓存
-                            return freshEl;
-                        }
-                    }
-
-                    // 兜底：返回窗口根元素（用户录制的是窗口级操作）
-                    Log($"ResolveElement: using window root (targetName='{targetName ?? "(unknown)"}' not found in children)");
-                    return rootEl;
-                }
-            }
-            catch (Exception ex)
-            {
-                Log($"ResolveElement: refresh failed: {ex.GetType().Name}: {ex.Message}");
-            }
-        }
-
-        // 策略3：最后兜底 — 返回缓存元素（可能过期但总比没有好）
-        if (_detailsA11yElement is not null)
-        {
-            Log($"ResolveElement: using cached element (may have stale Patterns!)");
-            return _detailsA11yElement;
-        }
-
-        Log($"ResolveElement: no element available");
+        // ★ 非 spec 定位串（v1 旧脚本 / 空串 / 其他格式）：契约外一律失败（fail-closed）。
+        Log($"ResolveElement: 非 spec 定位串（旧脚本已停用，仅支持 spec:v2 / coord:v1）→ 失败: '{Trunc(elementPath, 60)}'");
+        Core.Uia.PlaybackResolve.SetDetail("定位串不是 spec:v2（v1 旧脚本已停用），请重新录制");
         return null;
     }
 
-    /// <summary>在 UIA 子树中按名称查找元素（广度优先）。</summary>
-    private static Axe.Windows.Core.Bases.A11yElement? FindChildByName(
-        UiTreeMonitor.Core.Uia.UiaSession session,
-        Axe.Windows.Core.Bases.A11yElement parent,
-        string name)
-    {
-        try
-        {
-            // 先检查自身
-            if (string.Equals(parent.Name, name, StringComparison.OrdinalIgnoreCase))
-                return parent;
-
-            // BFS 遍历子树（限制深度避免性能问题）
-            var queue = new Queue<Axe.Windows.Core.Bases.A11yElement>();
-            var child = session.GetFirstChild(parent);
-            while (child is not null)
-            {
-                if (string.Equals(child.Name, name, StringComparison.OrdinalIgnoreCase))
-                    return child;
-                queue.Enqueue(child);
-                child = session.GetNextSibling(child);
-            }
-
-            int depth = 1;
-            const int maxDepth = 5; // 限制搜索深度
-            while (queue.Count > 0 && depth < maxDepth)
-            {
-                int count = queue.Count;
-                for (int i = 0; i < count; i++)
-                {
-                    var current = queue.Dequeue();
-                    var c = session.GetFirstChild(current);
-                    while (c is not null)
-                    {
-                        if (string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase))
-                            return c;
-                        queue.Enqueue(c);
-                        c = session.GetNextSibling(c);
-                    }
-                }
-                depth++;
-            }
-        }
-        catch { /* 搜索过程中元素可能销毁 */ }
-        return null;
-    }
-
-    /// <summary>解析录制 spec（EventListenerCore.BuildSpec 产出）并在目标窗口树中评分重定位元素。
-    /// 评分：AutomationId 精确(50) > ControlType(20) + Name(20)；矩形相近仅近似加分(15)；
-    /// 阈值 40 = 至少 AutoId+Type 或 Type+Name 组合命中。遍历上限 3000 节点防大窗口卡顿。
-    /// ★ 主窗口树未命中 → 扩展到目标进程的其他可见顶层窗口（QDialog/Toplevel 弹窗是独立
-    ///   顶层窗口，不在主窗口子树内；录制弹窗内元素的 spec 只能在弹窗树里找到）。</summary>
+    /// <summary>解析录制 spec 并在候选窗口中精确定位元素（零模糊兜底，回放契约重构方案 §6.2）：
+    /// · spec:v2 带 path/sig → 逐层身份校验（verified/weak/drifted 三态，drifted 一个动作都不发）；
+    /// · 无 path/sig 但带 rid（截图/触发器捕获 spec）→ RuntimeId 精确匹配；
+    /// · spec:v1 / 无身份信息 → 显式失败（旧契约已停用，提示重录）。</summary>
     private Axe.Windows.Core.Bases.A11yElement? ResolveBySpec(string spec)
     {
         try
         {
             var f = Core.Uia.SpecV2.Parse(spec);
-            var autoId = f.AutomationId;
-            var name = f.Name;
-            var type = f.ControlType;
-            var cls = f.ClassName;
-            var rid = f.RuntimeId;
-            // 期望矩形（未移动窗口时的强佐证；移动后失效不惩罚）
+            // 期望矩形（未移动窗口时的窗口枚举线索；移动后失效不惩罚）
             var hasRect = f.HasRect;
             int rl = f.RectLeft, rt = f.RectTop, rr = f.RectRight, rb = f.RectBottom;
 
-            // ★ 目标窗口不是回放的硬前提：录制用"随鼠标捕获"（静默捕获）时并不设置目标窗口，
-            //   原来这里直接 return null → 每一步都报「元素未找到」，看着像 spec 坏了，其实是没目标。
+            // ★ 目标窗口不是回放的硬前提：录制用"随鼠标捕获"（静默捕获）时并不设置目标窗口。
             var hasTarget = _currentTarget is not null && _currentTarget.Handle != IntPtr.Zero;
-            if (!hasTarget)
-                Log("ResolveBySpec: 无目标窗口（录制时用随鼠标捕获，目标未设置）→ 走 spec 兜底定位");
-            var query = new Core.Uia.SpecQuery
-            {
-                AutomationId = autoId,
-                Name = name,
-                ControlType = type,
-                ClassName = cls,
-                RuntimeId = rid,
-                HasRect = hasRect,
-                RectLeft = rl,
-                RectTop = rt,
-            };
 
-            // ★ v2 优先：逐层 path/sig 身份校验（身份判定优先于一切模糊兜底）。
-            //   verified/weak → 命中（weak 原因经 PlaybackResolve 记账，步骤结果会带 [弱定位] 标注）；
-            //   drifted → 一个动作都不发，逐层差异 + 同窗候选随失败消息带出（fail-closed——绝不让
-            //   模糊评分在身份判定"漂移"之后接着猜，那正是"点错也报✓"的来源）。
+            // ★ 通道一：逐层 path+sig 身份校验（verified/weak → 命中，weak 经 PlaybackResolve 记账；
+            //   drifted → 一个动作都不发，逐层差异 + 同窗候选随失败消息带出——fail-closed）。
             if (f.HasPathSig)
             {
+                var query = new Core.Uia.SpecQuery
+                {
+                    AutomationId = f.AutomationId,
+                    Name = f.Name,
+                    ControlType = f.ControlType,
+                };
                 var lastDetail = "";
                 foreach (var h in CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb))
                 {
@@ -1826,111 +1717,36 @@ public partial class MainWindow : Window
                 return null;
             }
 
-            // ★ 快速定位：raw UIA walker 遍历（只读几个属性），不再走 UiaSession 的
-            //   "每节点 new DesktopElement(setMembers:true)≈10ms" —— 229 节点从 2.3s 降到 ~0.2s。
-            //   回放每步前都要定位一次，这就是之前"播放慢"的主因。
-            var note = "";
-            if (hasTarget)
+            // ★ 通道二：无 path/sig 但有 rid（截图/触发器捕获 spec）→ RuntimeId 精确匹配（无评分）。
+            if (f.RuntimeId.Length > 0)
             {
-                var hit = Core.Uia.SpecResolver.Find(_currentTarget!.Handle, query, out note);
-                if (hit is not null)
-                {
-                    Log($"ResolveBySpec: {note} (main hwnd {_currentTarget.Handle}) → 回放目标");
-                    return hit;
-                }
-
-                // ★ 扩展：目标进程的其他可见顶层窗口（弹窗/工具窗；QDialog 是独立顶层窗口）
-                var targetPid = (uint)_currentTarget.ProcessId;
-                if (targetPid > 0)
-                {
-                    var popups = new List<IntPtr>();
-                    EnumWindows((h, _) =>
-                    {
-                        GetWindowThreadProcessId(h, out var pp);
-                        if (pp == targetPid && h != _currentTarget.Handle && IsWindowVisible(h)) popups.Add(h);
-                        return true;
-                    }, IntPtr.Zero);
-                    foreach (var h in popups)
-                    {
-                        try
-                        {
-                            var popupHit = Core.Uia.SpecResolver.Find(h, query, out var pnote);
-                            if (popupHit is not null)
-                            {
-                                Log($"ResolveBySpec: {pnote} (popup hwnd {h}) → 回放目标");
-                                return popupHit;
-                            }
-                        }
-                        catch { /* 弹窗可能已关闭 */ }
-                    }
-                    if (popups.Count > 0)
-                        Log($"ResolveBySpec: no match in main tree ({note}); tried {popups.Count} sibling top-level window(s) of pid {targetPid}");
-                }
-            }
-
-            // ★ 兜底一：用 spec 的矩形中心点反查窗口。按钮在屏幕上的位置通常不变，
-            //   WindowFromPoint 一次 P/Invoke 就能给出它当前所在的窗口句柄（UWP 会先给子窗口，
-            //   再拿 GA_ROOT 顶层窗口各试一次），不必依赖"目标窗口"是否被设置。
-            if (hasRect && rr > rl && rb > rt)
-            {
-                var cx = (rl + rr) / 2;
-                var cy = (rt + rb) / 2;
-                var seed = WindowFromPoint(cx, cy);
-                foreach (var h in new[] { seed, RootOf(seed) })
-                {
-                    if (h == IntPtr.Zero) continue;
-                    try
-                    {
-                        var pointHit = Core.Uia.SpecResolver.Find(h, query, out var hnote);
-                        if (pointHit is not null)
-                        {
-                            Log($"ResolveBySpec: 兜底命中（rect 中心 ({cx},{cy}) → hwnd {h}）{hnote} → 回放目标");
-                            return pointHit;
-                        }
-                    }
-                    catch { /* 窗口已关闭 */ }
-                }
-                Log($"ResolveBySpec: 兜底（rect 中心 ({cx},{cy}) → hwnd {seed}/{RootOf(seed)}）未命中");
-            }
-
-            // ★ 兜底二（仅 v1 / 无进程名时）：autoId 是跨进程重启也稳定的锚（num5Button 这类），全桌面找一次。
-            //   UWP 应用重开后 hwnd/pid/runtimeId 全变、窗口也可能被移动，只有 autoId 还能认。
-            //   ★ v2 带进程名时不走全桌面裸搜：改为按进程名枚举可见顶层窗口逐个 Find——
-            //     其他应用若有相同 autoId（通用框架命名很常见），全桌面裸搜会无校验地误命中。
-            if (autoId.Length > 0 && !(f.Version == "v2" && f.Proc.Length > 0))
-            {
-                var globalHit = Core.Uia.SpecResolver.FindGlobalByAutomationId(autoId, out var gnote);
-                if (globalHit is not null)
-                {
-                    Log($"ResolveBySpec: 兜底命中（{gnote}）→ 回放目标");
-                    return globalHit;
-                }
-                Log($"ResolveBySpec: 兜底全桌面搜索失败（{gnote}）");
-            }
-            else if (autoId.Length > 0 && f.Proc.Length > 0)
-            {
-                foreach (var h in EnumTopLevelVisible(h =>
-                {
-                    GetWindowThreadProcessId(h, out var pp);
-                    try { return string.Equals(System.Diagnostics.Process.GetProcessById((int)pp).ProcessName, f.Proc, StringComparison.OrdinalIgnoreCase); }
-                    catch { return false; }
-                }))
+                var lastDetail = "";
+                foreach (var h in CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb))
                 {
                     try
                     {
-                        var procHit = Core.Uia.SpecResolver.Find(h, query, out var pnote);
-                        if (procHit is not null)
+                        var hit = Core.Uia.SpecResolver.FindByRuntimeId(h, f.RuntimeId, out var rdetail);
+                        if (hit is not null)
                         {
-                            Log($"ResolveBySpec: 兜底命中（同进程窗口 {h}）{pnote} → 回放目标");
-                            return procHit;
+                            Log($"ResolveBySpec: {rdetail} (hwnd {h}) → 回放目标");
+                            Core.Uia.PlaybackResolve.SetDetail("");
+                            return hit;
                         }
+                        lastDetail = rdetail;
                     }
                     catch { /* 窗口可能已关闭 */ }
                 }
-                Log($"ResolveBySpec: 兜底（进程 '{f.Proc}' 的全部可见窗口）未命中");
+                Log($"ResolveBySpec: rid 精确匹配未命中（元素已重建/结构已变）→ 拒绝执行该步：{lastDetail}");
+                Core.Uia.PlaybackResolve.SetDetail(lastDetail.Length > 0 ? lastDetail : "rid 未命中");
+                return null;
             }
 
-            Log($"ResolveBySpec: no match (spec autoId='{autoId}' name='{name}' type='{type}', {note})");
+            // ★ 无身份信息：v1 旧脚本已停用（契约内没有"按属性评分猜"这条通道）。
+            var msg = f.Version == "v1"
+                ? "spec:v1 旧脚本已停用（v2 契约无模糊兜底），请重新录制该任务"
+                : "spec 无逐层身份（path/sig）且无 rid，无法精确定位，请重新录制";
+            Log($"ResolveBySpec: {msg}（spec: {Trunc(spec, 60)}）");
+            Core.Uia.PlaybackResolve.SetDetail(msg);
             return null;
         }
         catch (Exception ex)
@@ -1940,18 +1756,24 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>v2 path+sig 的候选窗口序列（去重保序）：目标窗口 → 录制 pid 的可见顶层窗（弹窗/主窗都可），
-    /// → 同进程名可见顶层窗（应用重启后 pid 已变时靠它认亲）→ rect 中心反查窗口（含 GA_ROOT）。</summary>
+    /// <summary>v2 的候选窗口序列（去重保序）：目标窗口 → 录制 pid 的可见顶层窗（弹窗/主窗都可），
+    /// → 同进程名可见顶层窗（应用重启后 pid 已变时靠它认亲）→ rect 中心反查窗口（含 GA_ROOT）。
+    /// ★ 排除本工具自己的窗口：录制工具自身界面元素与被测应用无关，rect 中心反查落在监控工具
+    ///   上时（录制时它就在被测窗口旁边），不排除会把诊断信息污染成自己控件的差异。</summary>
     private List<IntPtr> CandidateWindows(Core.Uia.SpecFields f, bool hasTarget, bool hasRect,
         int rl, int rt, int rr, int rb)
     {
+        var selfPid = (uint)Environment.ProcessId;
+        bool IsSelf(uint pid) => pid == selfPid;
+
         var hwnds = new List<IntPtr>();
         if (hasTarget && _currentTarget is not null) hwnds.Add(_currentTarget.Handle);
-        if (f.Pid > 0) hwnds.AddRange(EnumTopLevelVisible(h => { GetWindowThreadProcessId(h, out var pp); return pp == f.Pid; }));
+        if (f.Pid > 0) hwnds.AddRange(EnumTopLevelVisible(h => { GetWindowThreadProcessId(h, out var pp); return pp == f.Pid && !IsSelf(pp); }));
         if (f.Proc.Length > 0)
             hwnds.AddRange(EnumTopLevelVisible(h =>
             {
                 GetWindowThreadProcessId(h, out var pp);
+                if (IsSelf(pp)) return false;
                 try { return string.Equals(System.Diagnostics.Process.GetProcessById((int)pp).ProcessName, f.Proc, StringComparison.OrdinalIgnoreCase); }
                 catch { return false; }
             }));
@@ -1966,7 +1788,12 @@ public partial class MainWindow : Window
         var result = new List<IntPtr>();
         foreach (var h in hwnds)
         {
-            if (h != IntPtr.Zero && seen.Add(h)) result.Add(h);
+            if (h == IntPtr.Zero || seen.Contains(h)) continue;
+            // rect 中心反查的种子可能命中自身进程窗口（录制工具紧贴被测窗口时）——过滤掉
+            GetWindowThreadProcessId(h, out var seedPid);
+            if (IsSelf(seedPid)) continue;
+            seen.Add(h);
+            result.Add(h);
         }
         return result;
     }
