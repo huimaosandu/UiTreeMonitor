@@ -49,6 +49,21 @@ public sealed class MonitorTaskConfig
     // 要素2：属性
     public IReadOnlyList<string> Properties { get; set; } = new[] { UiProperties.Name, UiProperties.Value };
 
+    // 要素2.5：直读路线（watch 式契约）——LiveRead=true 时首拍全树锚定，此后每拍按缓存结构路径
+    // 下行直读 live 属性，不再全树抓取（真节拍：配置 100ms 即 100ms）。属性限直读支持集。
+    public bool LiveRead { get; set; } = false;
+
+    // 同步截图槽（跑在监控线程、与采样同一拍）：每 N 拍截一张目标元素区域（PrintWindow 离屏，
+    // 遮挡免疫），图与该拍监控值同一时刻——监控/截图数据零相位差。0 或空目录 = 关。
+    // ★ 截图目标与监控目标可以不是同一个元素：定位身份独立配置（同一目标窗内），
+    //   首拍全树锚定时一并定位；全部为空 = 回退截监控元素自身矩形。
+    public int SyncScreenshotEveryN { get; set; } = 0;
+    public string SyncScreenshotDir { get; set; } = "";
+    public string? SyncScreenshotElementPath { get; set; }        // 结构路径 "0/3/1"（可选）
+    public string? SyncScreenshotElementName { get; set; }
+    public string? SyncScreenshotElementAutomationId { get; set; }
+    public string? SyncScreenshotElementControlType { get; set; }
+
     // 要素3：过滤
     public FilterSet Filter { get; set; } = new();
 

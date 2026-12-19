@@ -156,6 +156,19 @@ public sealed class MonitorStepSpec
     public List<string> Extractors { get; set; } = new();
     /// <summary>生成的监控任务名（重名时回放端自动加序号）。</summary>
     public string TaskName { get; set; } = "";
+    /// <summary>直读路线：首拍全树锚定 → 后续拍按缓存结构路径直读 live 属性（真节拍，全树只抓一次）。
+    /// false = 每拍全树快照（旧路线，节拍受全树捕获耗时拖慢）。</summary>
+    public bool LiveRead { get; set; } = false;
+    /// <summary>同步截图：监控线程内每 N 拍同拍截一张目标元素（图与该拍数据零相位差）。0 = 关。</summary>
+    public int SyncScreenshotEveryN { get; set; } = 0;
+    /// <summary>同步截图保存目录（空 = 关）。</summary>
+    public string SyncScreenshotDir { get; set; } = "";
+    /// <summary>同步截图目标定位（独立于监控元素——两者可以不是同一个元素；同一目标窗内定位）。
+    /// 全部为空 = 回退截监控元素自身矩形。</summary>
+    public string? SyncScreenshotElementPath { get; set; }
+    public string? SyncScreenshotElementName { get; set; }
+    public string? SyncScreenshotElementAutomationId { get; set; }
+    public string? SyncScreenshotElementControlType { get; set; }
 
     /// <summary>深拷贝（同 ElementTriggerSpec.Clone 的新增字段纪律：漏字段=保存即静默丢配置）。</summary>
     public MonitorStepSpec Clone() => new()
@@ -163,6 +176,9 @@ public sealed class MonitorStepSpec
         ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
         IntervalMs = IntervalMs, DurationSec = DurationSec,
         Extractors = new List<string>(Extractors), TaskName = TaskName,
+        LiveRead = LiveRead, SyncScreenshotEveryN = SyncScreenshotEveryN, SyncScreenshotDir = SyncScreenshotDir,
+        SyncScreenshotElementPath = SyncScreenshotElementPath, SyncScreenshotElementName = SyncScreenshotElementName,
+        SyncScreenshotElementAutomationId = SyncScreenshotElementAutomationId, SyncScreenshotElementControlType = SyncScreenshotElementControlType,
     };
 }
 

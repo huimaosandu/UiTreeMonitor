@@ -949,6 +949,8 @@ public partial class MainWindow : Window
                         DurationSec = pickDlg.DurationSec,
                         Extractors = pickDlg.Extractors.ToList(),
                         TaskName = pickDlg.TaskName,
+                        // 新捕获的监控步骤默认走直读路线（真节拍）；同步截图默认关（JSON/编辑器可开）
+                        LiveRead = true,
                     }
                     : null;
                 RecordingPanel.OnMonitorElementCaptured(spec, name, monitor);
@@ -1668,6 +1670,14 @@ public partial class MainWindow : Window
             TimeBox = new TimeBoxSpec { Boxes = new ITimeBoxSpec[] { new DurationTimeBoxSpec { Seconds = m.DurationSec } } },
             OutputDirectory = TodayDataDir,
             Extractors = m.Extractors.ToArray(),
+            // 直读路线 + 同步截图槽（watch 式契约：首拍全树锚定 → 每拍直读缓存元素，真节拍；截图与采样同拍零相位差）
+            LiveRead = m.LiveRead,
+            SyncScreenshotEveryN = m.SyncScreenshotEveryN,
+            SyncScreenshotDir = string.IsNullOrWhiteSpace(m.SyncScreenshotDir) ? "" : m.SyncScreenshotDir.Trim(),
+            SyncScreenshotElementPath = m.SyncScreenshotElementPath,
+            SyncScreenshotElementName = m.SyncScreenshotElementName,
+            SyncScreenshotElementAutomationId = m.SyncScreenshotElementAutomationId,
+            SyncScreenshotElementControlType = m.SyncScreenshotElementControlType,
             // 定时触发：立即首采 + 每隔 intervalMs 重复（ImmediateTriggerSpec 只触发一次，任务会停在首次采样后空转）
             Trigger = new ScheduleTriggerSpec { Repeat = true, RepeatIntervalMs = interval },
         };

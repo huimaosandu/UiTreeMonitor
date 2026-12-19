@@ -111,6 +111,13 @@ public sealed class MonitorTask : IDisposable
             int samplesTaken = 0;
             int loopCount = 0;
             var lastFire = DateTime.MinValue;
+            int[]? liveIndexPath = null;   // 直读锚：首拍全树定位产物（根→节点子索引路径，方案三）
+            UIAutomationClient.IUIAutomationElement? liveEl = null; // 缓存的 live 元素（watch 式：每拍直读它，~1-5ms/拍）
+            int anchorNodeId = -1;         // 锚定节点的记录契约字段（NodeId/NodePath 不随直读改变）
+            string anchorPath = "";
+            long liveBeat = 0;
+            int[]? shotIndexPath = null;   // 同步截图目标锚（可与监控元素不同；首拍全树一并锚定）
+            bool shotAnchorLogged = false;
 
             var stopCtx = new StopContext { TaskStartedAt = StartedAt };
             MLog($"Target: Kind={_config.Target.Kind}, Value={_config.Target.Value}, ElemPath={_config.Target.ElementPath ?? "(无)"}, ElemName={_config.Target.ElementName}, ElemAutoId={_config.Target.ElementAutomationId ?? "(无)"}, ElemType={_config.Target.ElementControlType}");
@@ -161,7 +168,80 @@ public sealed class MonitorTask : IDisposable
                 lastFire = now;
                 var nextFireAt = now.AddMilliseconds(_config.Timer.IntervalMs); // 理论下一拍（采集耗时计入周期）
 
-                // 采集树
+                // ==== 直读路线（LiveRead 且已锚定）：优先直读缓存元素（watch 式，~1-5ms/拍）；
+                // 每 10 拍按缓存路径下行重取元素并校验叶身份（吸收方案三：堵"死元素假活"盲区，
+                // 兄弟增删导致路径漂移由身份校验兜住）——失效一律清锚，下一拍全树重定位，不猜 ====
+                if (_config.LiveRead && liveIndexPath is not null)
+                {
+                    if (liveEl is null || liveBeat % 10 == 0)
+                    {
+                        var (fresh, reason) = Uia.LiveElementReader.FindByIndexPath(target.Handle, liveIndexPath);
+                        var ok = fresh is not null && Uia.LiveElementReader.IdentityMatches(
+                            fresh, _config.Target.ElementControlType, _config.Target.ElementAutomationId);
+                        if (!ok)
+                        {
+                            if (loopCount % 10 == 0)
+                                MLog($"直读校验失败: {(fresh is not null ? "叶身份不符" : reason)} → 清锚重锚");
+                            liveEl = null;
+                            liveIndexPath = null;
+                            Thread.Sleep(Math.Min(200, _config.Timer.IntervalMs));
+                            continue;
+                        }
+                        liveEl = fresh;
+                    }
+
+                    var liveValues = new Dictionary<string, string?>();
+                    string? liveError = null;
+                    foreach (var p in _config.Properties)
+                    {
+                        var (v, err) = Uia.LiveElementReader.ReadLive(liveEl, p);
+                        if (err.Length > 0) { liveError = err; break; }
+                        liveValues[p] = v;
+                    }
+                    if (liveError is not null)
+                    {
+                        // 读失败≠结构漂移：只弃缓存元素（可能已销毁/重建），保路径下拍重取；重取再失败才全树重锚
+                        if (loopCount % 10 == 0) MLog($"直读属性失败: {liveError} → 弃缓存元素，下拍按路径重取");
+                        liveEl = null;
+                        Thread.Sleep(Math.Min(200, _config.Timer.IntervalMs));
+                        continue;
+                    }
+
+                    // 记录（时间戳=值读出完成时刻，与截图对齐契约同源）
+                    var liveReadAt = DateTime.Now;
+                    var liveRecords = BuildRecords(liveReadAt, anchorNodeId, anchorPath, liveValues, _config);
+                    var liveSample = new MonitorSample(liveReadAt, anchorNodeId, anchorPath, liveValues, liveRecords);
+                    lock (_lock)
+                    {
+                        _samples.Add(liveSample);
+                        _records.AddRange(liveRecords);
+                        samplesTaken = _samples.Count;
+                    }
+                    SampleTaken?.Invoke(this, new MonitorTaskEventArgs { Sample = liveSample });
+                    if (samplesTaken % 50 == 1) MLog($"直读采样 #{samplesTaken}: 值=[{string.Join(",", liveValues.Values)}]");
+
+                    // 同步截图槽：同拍（值读出后立刻截），图与该拍数据零相位差；
+                    // 目标=独立锚定的截图元素（可与监控元素不同），未配置时回退监控元素自身矩形
+                    liveBeat++;
+                    SyncScreenshot(target, liveBeat, Uia.LiveElementReader.ReadRect(liveEl!), shotIndexPath);
+
+                    stopCtx.Now = now;
+                    stopCtx.SampleCount = samplesTaken;
+                    stopCtx.LastValues = lastValues;
+                    stopCtx.PreviousValue = prevPrimaryValue;
+                    prevPrimaryValue = liveValues.Values.FirstOrDefault();
+                    if (stopCond.ShouldStop(stopCtx))
+                    {
+                        Complete();
+                        return;
+                    }
+
+                    var remainLive = (int)Math.Round((nextFireAt - DateTime.Now).TotalMilliseconds);
+                    InterruptibleSleep(Math.Max(0, remainLive));
+                    continue;
+                }
+
+                // 采集树（全树路线：LiveRead 首拍也走这里做锚定；非 LiveRead 每拍都走）
                 var tree = sampler.CaptureWindow(session, target);
                 if (tree.NodeCount == 0)
                 {
@@ -194,6 +274,44 @@ public sealed class MonitorTask : IDisposable
                 }
                 // 定位诊断（首次成功 + 首次降级各记一次）：打印 AutomationId 与候选重复计数
                 LogMatchDiagnostics(tree, nodeId, matchLevel);
+
+                // 直读路线首拍锚定：全树定位成功 → 推导子索引路径缓存（后续拍不再全树抓取）
+                if (_config.LiveRead && liveIndexPath is null)
+                {
+                    var ip = Uia.LiveElementReader.IndexPathOf(tree, nodeId);
+                    if (ip.Length > 0)
+                    {
+                        liveIndexPath = ip;
+                        anchorNodeId = nodeId;
+                        anchorPath = nodePath;
+                        MLog($"直读锚定完成: 子索引路径 [{string.Join("/", ip)}]，后续拍按路径直读（不全树抓取）");
+                    }
+                    else
+                        MLog("直读锚定失败: 无法推导子索引路径（保留全树路线继续）");
+                }
+
+                // 同步截图目标锚定（首拍全树顺带做；可与监控元素不是同一个，按独立身份定位）
+                var shotEnabled = _config.SyncScreenshotEveryN > 0 && !string.IsNullOrWhiteSpace(_config.SyncScreenshotDir);
+                if (shotEnabled && shotIndexPath is null)
+                {
+                    var (sn, _) = ElementMatcher.FindNode(tree,
+                        _config.SyncScreenshotElementPath, _config.SyncScreenshotElementName,
+                        _config.SyncScreenshotElementAutomationId, _config.SyncScreenshotElementControlType);
+                    if (sn is not null)
+                    {
+                        var sip = Uia.LiveElementReader.IndexPathOf(tree, sn.Id);
+                        if (sip.Length > 0)
+                        {
+                            shotIndexPath = sip;
+                            MLog($"同步截图目标锚定完成: 子索引路径 [{string.Join("/", sip)}]");
+                        }
+                    }
+                    if (shotIndexPath is null && !shotAnchorLogged)
+                    {
+                        shotAnchorLogged = true; // 只记一次：截图目标没定位到，监控继续、同拍截图停用
+                        MLog("同步截图目标未在树中定位到 → 同拍截图停用（监控元素矩形也不可用，直至重锚成功）");
+                    }
+                }
 
                 // 更新触发上下文（值变化/阈值用）
                 foreach (var (k, v) in values)
@@ -260,6 +378,39 @@ public sealed class MonitorTask : IDisposable
 
     /// <summary>任务日志（AppLog：源码运行写工程根\logs，发布版写 exe\logs；失败不影响采集）。</summary>
     private void MLog(string m) => AppLog.Write($"TASK-{Name}", m);
+
+    /// <summary>同步截图槽：监控线程内、该拍值读出后立即截目标元素区域（PrintWindow 离屏，遮挡免疫）。
+    /// 图与该拍监控值同一时刻（零相位差）——监控/截图数据一致性由此保证，不再靠两个线程的时间戳对表。
+    /// 截图目标可与监控元素不同（shotPath=独立锚定的子索引路径），未锚定/未配置回退监控元素矩形。
+    /// 失败只记日志，不判采样失败（两个产物两个结果）。</summary>
+    private void SyncScreenshot(TargetWindowInfo target, long beat, string? monitorRect, int[]? shotPath)
+    {
+        var n = _config.SyncScreenshotEveryN;
+        if (n <= 0 || string.IsNullOrWhiteSpace(_config.SyncScreenshotDir) || beat % n != 0)
+            return;
+        string? rectStr = monitorRect;
+        if (shotPath is not null)
+        {
+            var (el, reason) = Uia.LiveElementReader.FindByIndexPath(target.Handle, shotPath);
+            if (el is null) { MLog($"同步截图目标定位失败: {reason} → 本拍跳过"); return; }
+            rectStr = Uia.LiveElementReader.ReadRect(el);
+        }
+        if (rectStr is null) { MLog($"同步截图跳过（第 {beat} 拍）: live 矩形无效"); return; }
+        try
+        {
+            var p = rectStr.Split(',');
+            var rect = new System.Drawing.Rectangle(
+                int.Parse(p[0]), int.Parse(p[1]), int.Parse(p[2]) - int.Parse(p[0]), int.Parse(p[3]) - int.Parse(p[1]));
+            var iconic = Uia.ScreenCapture.MinimizedReason(target.Handle);
+            if (iconic is not null) { MLog($"同步截图跳过（第 {beat} 拍）: {iconic}"); return; }
+            var (ok, file) = Uia.ScreenCapture.CaptureWindow(target.Handle, rect, _config.SyncScreenshotDir);
+            MLog(ok ? $"同步截图 OK（第 {beat} 拍）→ {file}" : $"同步截图失败: {file}");
+        }
+        catch (Exception ex)
+        {
+            MLog($"同步截图异常: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
 
     /// <summary>定位诊断（首次定位 / 首次路径失效各记一次，不刷屏）：打印期望约束与实际匹配节点完整对照（含 AutomationId）。
     /// 级别语义：0=结构路径（唯一锁定，Name 变化不影响）/ 1=精确属性（Name+AutoId+Type 全条件）。

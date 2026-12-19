@@ -20,6 +20,10 @@ public class MonitorStepTests
         DurationSec = 60,
         Extractors = new List<string> { @"re:(\d+\.?\d*)" },
         TaskName = "回放-深度 Edit-ValuePattern-Value",
+        LiveRead = true,
+        SyncScreenshotEveryN = 5,
+        SyncScreenshotDir = @"E:\shots",
+        SyncScreenshotElementAutomationId = "QApplication.TestPanel.QWidget.QGroupBox.QLineEdit",
     };
 
     private static StepNode MakeNode() => new()
@@ -48,6 +52,11 @@ public class MonitorStepTests
         Assert.Equal("回放-深度 Edit-ValuePattern-Value", m.TaskName);
         Assert.Equal(StepKinds.Monitor, copy.Kind);
         Assert.Equal(Routes.Structure, copy.Route);
+        // 直读路线 + 同步截图槽（方案二：新字段漏 Clone = 配置静默丢失）
+        Assert.True(m.LiveRead);
+        Assert.Equal(5, m.SyncScreenshotEveryN);
+        Assert.Equal(@"E:\shots", m.SyncScreenshotDir);
+        Assert.Equal("QApplication.TestPanel.QWidget.QGroupBox.QLineEdit", m.SyncScreenshotElementAutomationId);
     }
 
     [Fact]
@@ -67,6 +76,10 @@ public class MonitorStepTests
         Assert.Equal(60, m.DurationSec);
         Assert.Single(m.Extractors);
         Assert.Equal(StepKinds.Monitor, node.Kind);
+        // 新字段进 JSON（camelCase 往返）——丢了=保存任务即丢直读/同步截图配置
+        Assert.True(m!.LiveRead);
+        Assert.Equal(5, m.SyncScreenshotEveryN);
+        Assert.Equal(@"E:\shots", m.SyncScreenshotDir);
     }
 
     [Fact]
