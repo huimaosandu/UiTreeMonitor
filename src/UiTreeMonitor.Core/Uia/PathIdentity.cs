@@ -162,10 +162,12 @@ public static class PathIdentity
     }
 }
 
-/// <summary>spec 串的解析结果（v1/v2 通用；非 spec 串 Version 为空串）。</summary>
+/// <summary>spec 串的解析结果（v1/v2/v3 通用；非 spec 串 Version 为空串）。</summary>
 public sealed record SpecFields
 {
-    public string Version { get; init; } = "";          // "v1" / "v2" / ""（非 spec）
+    public string Version { get; init; } = "";          // "v1" / "v2" / "v3" / ""（非 spec）
+    /// <summary>v3：路线声明（Routes.Structure/Pixels）。缺 route 为空串——回放端据此显式拒绝，不猜默认值。</summary>
+    public string Route { get; init; } = "";
     public string AutomationId { get; init; } = "";
     public string Name { get; init; } = "";
     public string ControlType { get; init; } = "";
@@ -181,6 +183,15 @@ public sealed record SpecFields
     public int RectTop { get; init; }
     public int RectRight { get; init; }
     public int RectBottom { get; init; }
+    // v3 pixels 路线三件套（拍板定稿：标题复用 Title 字段；无 proc、无整窗哈希）
+    public bool HasWinRect { get; init; }               // pixels：录制时窗口矩形 l,t,w,h
+    public int WinLeft { get; init; }
+    public int WinTop { get; init; }
+    public int WinWidth { get; init; }
+    public int WinHeight { get; init; }
+    public bool HasAt { get; init; }                    // pixels：动作点（窗口相对像素偏移）
+    public int AtX { get; init; }
+    public int AtY { get; init; }
 
     public bool HasPathSig => Path is { Length: > 0 } && Sig is { Length: > 0 } && Path.Length == Sig.Length;
 }
@@ -196,6 +207,7 @@ public static class SpecV2
         var segs = spec.Split('|');
         if (segs[0] == "spec:v1") f = f with { Version = "v1" };
         else if (segs[0] == "spec:v2") f = f with { Version = "v2" };
+        else if (segs[0] == "spec:v3") f = f with { Version = "v3" };
         else return f; // coord:v1 / 其他 → 非 spec
 
         foreach (var seg in segs.Skip(1))
@@ -227,6 +239,18 @@ public static class SpecV2
                     f = ok ? f with { Path = path } : f;
                     break;
                 case "sig": f = f with { Sig = PathIdentity.DecodeSig(v) }; break;
+                case "route": f = f with { Route = v }; break; // v3：路线声明；回放端对空/未知值显式拒绝
+                case "winrect": // v3 pixels：录制时窗口矩形 l,t,w,h
+                    var w = v.Split(',');
+                    if (w.Length == 4 && int.TryParse(w[0], out var wl) && int.TryParse(w[1], out var wt)
+                        && int.TryParse(w[2], out var ww) && int.TryParse(w[3], out var wh))
+                        f = f with { HasWinRect = true, WinLeft = wl, WinTop = wt, WinWidth = ww, WinHeight = wh };
+                    break;
+                case "at": // v3 pixels：动作点（窗口相对像素偏移）
+                    var a = v.Split(',');
+                    if (a.Length == 2 && int.TryParse(a[0], out var ax) && int.TryParse(a[1], out var ay))
+                        f = f with { HasAt = true, AtX = ax, AtY = ay };
+                    break;
                 case "rect":
                     var r = v.Split(',');
                     if (r.Length == 4 && int.TryParse(r[0], out var rl) && int.TryParse(r[1], out var rt)

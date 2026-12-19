@@ -53,6 +53,35 @@ public static class LoopEndModes
     public const string Deadline = "deadline";     // 按截至时间：到 LoopDeadline 时刻停（已过=跳过循环体）
 }
 
+/// <summary>spec v3 双路线（spec-v3-双路线契约方案.md）：录制时判定并固化，运行时按声明走、校验不过就拒跑，
+/// 永不降级。structure=UIA 逐层身份（path+sig+rid）；pixels=窗口标题+录制时 rect+相对动作点（物理点击）。</summary>
+public static class Routes
+{
+    public const string Structure = "structure";
+    public const string Pixels = "pixels";
+
+    /// <summary>路线名（灰字列/日志/错误提示用；未知值按 structure 记账）。</summary>
+    public static string DisplayName(string route) => route == Pixels ? Pixels : Structure;
+}
+
+/// <summary>定位串前缀 → 路线的判定（录制端把 ActionRecord 入树时填 StepNode.Route 用）。
+/// 仅 spec:v3 带 route 声明；旧格式（v1/v2/coord:v1）按 structure 记账——回放端对旧格式显式拒绝，
+/// 这里不猜 pixels，宁可记账口径单一。</summary>
+public static class StepRoutes
+{
+    public static string FromSpec(string? elementSpec)
+    {
+        if (string.IsNullOrEmpty(elementSpec) || !elementSpec.StartsWith("spec:v3|", StringComparison.Ordinal))
+            return Routes.Structure;
+        foreach (var seg in elementSpec.Split('|'))
+        {
+            if (seg.Length > 6 && seg.StartsWith("route=", StringComparison.Ordinal))
+                return seg[6..] == Routes.Pixels ? Routes.Pixels : Routes.Structure;
+        }
+        return Routes.Structure; // v3 串缺 route（录制端 bug）→ 按 structure 记账，回放端另有缺 route 拒绝
+    }
+}
+
 /// <summary>通用元素监控触发器配置（录制任务触发步骤）。</summary>
 public sealed class ElementTriggerSpec
 {
@@ -103,6 +132,9 @@ public sealed class StepNode
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Kind { get; set; } = StepKinds.Action;
     public bool IsEnabled { get; set; } = true;
+    /// <summary>spec v3 双路线声明（Routes）：录制时判定并固化（structure=UIA 逐层身份 / pixels=窗口锚点物理点击），
+    /// 运行时按声明走、不降级。灰字列/日志/错误提示带路线名。</summary>
+    public string Route { get; set; } = Routes.Structure;
 
     public ActionRecord? Action { get; set; }            // Kind=action
     public int LoopCount { get; set; } = 2;              // Kind=loop（endMode=count）循环轮数
@@ -137,7 +169,7 @@ public sealed class StepNode
     /// ★ 新增属性必须同步加进此处——这是字段清单与模型定义唯一的就近对照点）。</summary>
     public StepNode Clone() => new()
     {
-        Id = Id, Kind = Kind, IsEnabled = IsEnabled,
+        Id = Id, Kind = Kind, IsEnabled = IsEnabled, Route = Route,
         Action = Action,                       // ActionRecord 不可变使用：录制后不再改写，共享引用安全
         LoopCount = LoopCount, LoopIntervalMs = LoopIntervalMs,
         LoopEndMode = LoopEndMode, LoopDurationMs = LoopDurationMs, LoopDeadline = LoopDeadline,
@@ -229,7 +261,9 @@ public sealed class StepNode
     /// 没跑过才显示中性配置提示——运行结果只进日志不回写节点的缺陷已两度出现（截图 520d3b0、本批五类）。</summary>
     [JsonIgnore]
     public string DetailText => Kind == StepKinds.Action
-        ? Action?.Result ?? (Action?.Parameters is { Length: > 0 } ? string.Join(", ", Action.Parameters) : "")
+        // 灰字列带路线名（spec v3 契约：structure/pixels 一眼可辨）
+        ? $"[{Routes.DisplayName(Route)}] " + (Action?.Result
+            ?? (Action?.Parameters is { Length: > 0 } ? string.Join(", ", Action.Parameters) : ""))
         : Kind == StepKinds.Trigger && Trigger is not null
             ? RunOr($"超时 {Trigger.TimeoutSec}s" + (Children.Count > 0 ? $"，子步骤 {Children.Count} 个" : "（纯等待点）"))
             : Kind == StepKinds.Loop ? RunOr($"子步骤 {Children.Count} 个")

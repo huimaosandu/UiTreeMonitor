@@ -144,7 +144,7 @@ public partial class RecordingPanel : UserControl
     {
         if (!_isRecording || _isAutoMode) return; // 自动模式不使用此入口
         _script.Records.Add(record);
-        _steps.Add(new StepNode { Kind = StepKinds.Action, Action = record });
+        _steps.Add(new StepNode { Kind = StepKinds.Action, Action = record, Route = StepRoutes.FromSpec(record.ElementPath) });
         RefreshTree();
         TxtStatus.Text = $"已录制 {_steps.Count} 条操作（手动模式）";
     }
@@ -850,7 +850,8 @@ public partial class RecordingPanel : UserControl
         }
         else
         {
-            var node = new StepNode { Kind = StepKinds.Action, Action = record };
+            // ★ Route 固化点：录制时按 spec 前缀判定并写进节点（spec v3 拍板：路线录制时定，运行时不降级）
+            var node = new StepNode { Kind = StepKinds.Action, Action = record, Route = StepRoutes.FromSpec(record.ElementPath) };
             InsertRecordedNode(node);
             _script.Records.Add(record);
         }
@@ -1251,7 +1252,7 @@ public partial class RecordingPanel : UserControl
         Result = $"按坐标探测语义动作 @({input.X},{input.Y})（{why}）",
     };
 
-    /// <summary>与回放 ResolveBySpec 对齐的 WPF 元素 spec（spec:v2，回放契约重构方案 §6.1）。
+    /// <summary>与回放 ResolveBySpec 对齐的 WPF 元素 spec（spec:v3|route=structure，spec-v3-双路线契约方案 §3.1）。
     /// ★ 必须**逐字段读** `AutomationElementInformation`：Chromium 弹出菜单项只要有一个属性读不到，
     ///   整包 `elem.Current` 就抛异常（原来 catch 后只剩空壳 spec）。
     /// ★ v2 契约：窗口身份（proc/pid/title）+ 从窗口根到目标的逐层 path/sig——位置升级为身份，
@@ -1291,7 +1292,7 @@ public partial class RecordingPanel : UserControl
                 $"（autoId='{autoId}' name='{name}' type={type}）");
             return "";
         }
-        return $"spec:v2|proc={Esc(v2.Value.proc)}|pid={v2.Value.pid}|title={Esc(v2.Value.title)}" +
+        return $"spec:v3|route=structure|proc={Esc(v2.Value.proc)}|pid={v2.Value.pid}|title={Esc(v2.Value.title)}" +
                $"|path={v2.Value.path}|sig={v2.Value.sig}" +
                $"|autoId={Esc(autoId) ?? ""}|name={Esc(name) ?? ""}|type={type}" +
                $"|class={Esc(cls) ?? ""}|rect={rectStr}" +
@@ -2319,7 +2320,7 @@ public partial class RecordingPanel : UserControl
     {
         try
         {
-            var node = new StepNode { Kind = StepKinds.Trigger };
+            var node = new StepNode { Kind = StepKinds.Trigger, Route = StepRoutes.FromSpec(spec) };
             var dlg = new StepEditDialog(node, spec, elementName,
                 prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
                 CurrentVariables(), isNew: true)
@@ -2420,6 +2421,7 @@ public partial class RecordingPanel : UserControl
                 ScreenshotSpec = spec,
                 ScreenshotName = elementName,
                 ScreenshotDir = dir,
+                Route = StepRoutes.FromSpec(spec), // spec v3：路线录制时固化
             };
             var (list, index) = ResolveInsertPosition();
             list.Insert(index, node);

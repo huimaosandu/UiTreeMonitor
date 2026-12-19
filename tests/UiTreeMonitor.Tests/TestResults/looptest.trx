@@ -1,0 +1,406 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="2ad86f31-5894-40c4-abff-140645a2b620" name="DQGX@DESKTOP-O8UBNUQ 2026-11-04 18:18:00" runUser="DESKTOP-O8UBNUQ\DQGX" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-04T18:18:00.2309362+08:00" queuing="2026-11-04T18:18:00.2309364+08:00" start="2026-11-04T18:17:59.8575677+08:00" finish="2026-11-04T18:18:00.2504996+08:00" />
+  <TestSettings name="default" id="00300f7a-0de8-4ad5-af6e-d142bdaae903">
+    <Deployment runDeploymentRoot="DQGX_DESKTOP-O8UBNUQ_2026-11-04_18_18_00" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="b9f39ba5-74c0-4f07-8c41-10c614c4e507" testId="d577605c-f442-b9b9-7760-1f0e5c83ddd5" testName="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_DigitLeadingSuffix_CapturesAtLeastOneChar" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000526" startTime="2026-11-04T18:18:00.1691079+08:00" endTime="2026-11-04T18:18:00.1691079+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b9f39ba5-74c0-4f07-8c41-10c614c4e507" />
+    <UnitTestResult executionId="3d03456c-06b0-4738-8409-b6de8addfb1f" testId="78de1493-8d6a-61ec-3b98-313115119c2a" testName="UiTreeMonitor.Tests.TriggerTests.Threshold_Reached_Fires" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000858" startTime="2026-11-04T18:18:00.1687458+08:00" endTime="2026-11-04T18:18:00.1687458+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="3d03456c-06b0-4738-8409-b6de8addfb1f" />
+    <UnitTestResult executionId="f4e5978f-5612-4ec7-a7be-c7bf1b2887ae" testId="d4f590b7-b28a-6763-708a-c523263ab0a9" testName="UiTreeMonitor.Tests.ElementPathTests.FindNode_Tree_ValueChanged_PathStillLocksSameNode" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0001330" startTime="2026-11-04T18:18:00.1682739+08:00" endTime="2026-11-04T18:18:00.1682739+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f4e5978f-5612-4ec7-a7be-c7bf1b2887ae" />
+    <UnitTestResult executionId="e8c806f6-1dcf-4412-8c07-36d071a75c8a" testId="f69349b6-f111-18a8-3d11-4dc0ba8dd85a" testName="UiTreeMonitor.Tests.ElementMatcherTests.NoMatchAtAll_ReturnsNull" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000486" startTime="2026-11-04T18:18:00.1676288+08:00" endTime="2026-11-04T18:18:00.1676288+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e8c806f6-1dcf-4412-8c07-36d071a75c8a" />
+    <UnitTestResult executionId="95efaee1-5bab-4b35-8aca-9507da0400ee" testId="250b5334-37f7-5f16-b37c-bd0e16a6b911" testName="UiTreeMonitor.Tests.TargetResolverTests.Resolve_InvalidHandle_ReturnsNull" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0075491" startTime="2026-11-04T18:18:00.1687022+08:00" endTime="2026-11-04T18:18:00.1687023+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="95efaee1-5bab-4b35-8aca-9507da0400ee" />
+    <UnitTestResult executionId="6e97ef1b-b635-4ee5-a016-2c03ce43465f" testId="42d0795b-0d70-bb20-72dc-c66bf4a50626" testName="UiTreeMonitor.Tests.FilterTests.FilterTree_SimpleMatch_ReturnsMatched" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0006333" startTime="2026-11-04T18:18:00.1712275+08:00" endTime="2026-11-04T18:18:00.1712275+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6e97ef1b-b635-4ee5-a016-2c03ce43465f" />
+    <UnitTestResult executionId="3fa3c4b2-5c9b-4f60-8e1d-12e662db66be" testId="b5e03b3d-c963-541c-5334-06fe533da2d3" testName="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_TextCapture_StillCollected" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000632" startTime="2026-11-04T18:18:00.1689267+08:00" endTime="2026-11-04T18:18:00.1689267+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="3fa3c4b2-5c9b-4f60-8e1d-12e662db66be" />
+    <UnitTestResult executionId="914ef962-f62e-4268-bf32-60dafba04e68" testId="8fdaeda2-2eb1-9bf3-1da1-e4568c6106d8" testName="UiTreeMonitor.Tests.TimeBoxTests.Duration_Expired_AfterElapsed" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000975" startTime="2026-11-04T18:18:00.1676238+08:00" endTime="2026-11-04T18:18:00.1676238+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="914ef962-f62e-4268-bf32-60dafba04e68" />
+    <UnitTestResult executionId="12ae30ca-93a5-4813-84d5-6041dd549f06" testId="25cd3fe1-d175-a5d2-5850-2bb359423bb5" testName="UiTreeMonitor.Tests.ElementNodeTests.GetProperty_DottedPatternPath_ReturnsValue" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0001732" startTime="2026-11-04T18:18:00.1676563+08:00" endTime="2026-11-04T18:18:00.1676563+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="12ae30ca-93a5-4813-84d5-6041dd549f06" />
+    <UnitTestResult executionId="f39fb57b-5171-4067-838e-8755e351b3d3" testId="5bf644ac-7b86-c4ea-ee8c-4f39f12d4027" testName="UiTreeMonitor.Tests.SyncGroupExternalModeTests.RecordExternalSample_NameChanged_WithElemPath_StillRecords" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0007177" startTime="2026-11-04T18:18:00.1689654+08:00" endTime="2026-11-04T18:18:00.1689654+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f39fb57b-5171-4067-838e-8755e351b3d3" />
+    <UnitTestResult executionId="5803cb12-1933-46f8-8980-2bc132924104" testId="2c015001-ceb1-d419-2f1a-7c8f77dc2b36" testName="UiTreeMonitor.Tests.SyncGroupExternalModeTests.RecordExternalSample_SampleCountStop_CompletesAfterCount" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0066779" startTime="2026-11-04T18:18:00.1683010+08:00" endTime="2026-11-04T18:18:00.1683010+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5803cb12-1933-46f8-8980-2bc132924104" />
+    <UnitTestResult executionId="f69bd478-5f64-4c70-a8e0-4bf376261c37" testId="34dd134a-9ff8-2c75-a62c-d831be5054a3" testName="UiTreeMonitor.Tests.FilterTests.FilterTree_NoMatch_ReturnsEmpty" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0082477" startTime="2026-11-04T18:18:00.1689050+08:00" endTime="2026-11-04T18:18:00.1689051+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f69bd478-5f64-4c70-a8e0-4bf376261c37" />
+    <UnitTestResult executionId="54a8916d-e642-4003-a7c6-99b1cc8a2bcd" testId="bb839793-2a65-6aa2-62b3-f2ee82c49425" testName="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_CustomMarker_Works" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0042345" startTime="2026-11-04T18:18:00.1632461+08:00" endTime="2026-11-04T18:18:00.1632461+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="54a8916d-e642-4003-a7c6-99b1cc8a2bcd" />
+    <UnitTestResult executionId="789cc2f4-d17a-4cd5-8a8f-ac5efe6b365a" testId="1777b891-ab25-652e-efad-420fedbb396b" testName="UiTreeMonitor.Tests.TriggerTests.Threshold_NotReached_DoesNotFire" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0071677" startTime="2026-11-04T18:18:00.1685262+08:00" endTime="2026-11-04T18:18:00.1685263+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="789cc2f4-d17a-4cd5-8a8f-ac5efe6b365a" />
+    <UnitTestResult executionId="7800a854-8c3e-43ab-9c7c-220821353f48" testId="0ab16708-2dc5-7b57-5ab4-5c0bdfebe7fc" testName="UiTreeMonitor.Tests.ElementMatcherTests.ExactMatch_WhenNameStillCurrent_Level1" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0042389" startTime="2026-11-04T18:18:00.1628950+08:00" endTime="2026-11-04T18:18:00.1628951+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="7800a854-8c3e-43ab-9c7c-220821353f48" />
+    <UnitTestResult executionId="6d926544-44c9-4094-aca0-fe34011f1c45" testId="e90704cb-5759-2b42-a8c1-ded5117daec7" testName="UiTreeMonitor.Tests.SyncGroupExternalModeTests.RecordExternalSample_TwoTasks_SameTick_ExactSameTimestamp" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0010223" startTime="2026-11-04T18:18:00.1712365+08:00" endTime="2026-11-04T18:18:00.1712365+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6d926544-44c9-4094-aca0-fe34011f1c45" />
+    <UnitTestResult executionId="72319053-6962-4bc0-8b00-8113b2f54c37" testId="5363390d-4e1a-c14b-e0b3-7eee2cfda0d6" testName="UiTreeMonitor.Tests.ElementPathTests.FindByPath_ResolvesSameNode" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000432" startTime="2026-11-04T18:18:00.1682437+08:00" endTime="2026-11-04T18:18:00.1682438+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="72319053-6962-4bc0-8b00-8113b2f54c37" />
+    <UnitTestResult executionId="21ef2f1e-29fb-4f0f-b04e-fa76b7ef2a35" testId="5bfa17b7-6ec7-eb71-0259-ef3fb0432828" testName="UiTreeMonitor.Tests.AppLogTests.Write_FileLockedByOthers_FallsBackToAlternateFile" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0233393" startTime="2026-11-04T18:18:00.1870877+08:00" endTime="2026-11-04T18:18:00.1870877+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="21ef2f1e-29fb-4f0f-b04e-fa76b7ef2a35" />
+    <UnitTestResult executionId="6c5c3326-2d29-4e07-a2ce-fe6d6bb2e902" testId="8bcc5041-5b81-3e8c-37aa-352cfa833099" testName="UiTreeMonitor.Tests.SyncGroupExternalModeTests.StartExternal_StateTransitions_IdleRunningStopped" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0001250" startTime="2026-11-04T18:18:00.1691239+08:00" endTime="2026-11-04T18:18:00.1691239+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6c5c3326-2d29-4e07-a2ce-fe6d6bb2e902" />
+    <UnitTestResult executionId="5fc046f2-fdea-4d07-b490-e7b827e9595b" testId="4f03f111-f300-b323-7800-cae71b2b6c0b" testName="UiTreeMonitor.Tests.TimeBoxTests.Duration_NotExpired" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0029707" startTime="2026-11-04T18:18:00.1632634+08:00" endTime="2026-11-04T18:18:00.1632634+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5fc046f2-fdea-4d07-b490-e7b827e9595b" />
+    <UnitTestResult executionId="d2ee6623-7177-4d58-b052-a9de05fff202" testId="07133523-9277-317e-f0ee-b8928ba28d0b" testName="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_UnpairedMarker_ReturnsNull" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000505" startTime="2026-11-04T18:18:00.1684859+08:00" endTime="2026-11-04T18:18:00.1684860+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d2ee6623-7177-4d58-b052-a9de05fff202" />
+    <UnitTestResult executionId="e6a61dc6-fcc5-48e4-9840-ca66ce4e9f4f" testId="b854c75c-0f45-2e6b-1423-a7bd509705be" testName="UiTreeMonitor.Tests.ElementPathTests.FindByPath_OutOfRangeOrInvalid_ReturnsNull" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0002776" startTime="2026-11-04T18:18:00.1676611+08:00" endTime="2026-11-04T18:18:00.1676611+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e6a61dc6-fcc5-48e4-9840-ca66ce4e9f4f" />
+    <UnitTestResult executionId="aa549dfd-182f-4c96-9d83-ae8f42bf4429" testId="a688aa05-e5ec-46ff-c23a-781318ee7441" testName="UiTreeMonitor.Tests.ElementPathTests.FindNode_Tree_PathInvalid_FallsBackToAttr" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0002604" startTime="2026-11-04T18:18:00.1682648+08:00" endTime="2026-11-04T18:18:00.1682648+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="aa549dfd-182f-4c96-9d83-ae8f42bf4429" />
+    <UnitTestResult executionId="34818ad1-166c-454c-8303-3f20541f121b" testId="bb3576c5-0b2f-17c4-44d0-06e68533f894" testName="UiTreeMonitor.Tests.ElementPathTests.FindNode_Tree_PathTakesPriorityOverAttr_Level0" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0001261" startTime="2026-11-04T18:18:00.1687074+08:00" endTime="2026-11-04T18:18:00.1687075+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="34818ad1-166c-454c-8303-3f20541f121b" />
+    <UnitTestResult executionId="1a9d10e2-c0ee-4a2d-9343-d756b725d95f" testId="abf4097b-5dc7-4c67-ce46-db301fc18c1a" testName="UiTreeMonitor.Tests.ValueExtractorTests.RegexRule_TakesFirstCaptureGroup" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0007751" startTime="2026-11-04T18:18:00.1687135+08:00" endTime="2026-11-04T18:18:00.1687135+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="1a9d10e2-c0ee-4a2d-9343-d756b725d95f" />
+    <UnitTestResult executionId="ff55a418-321c-43e4-9c01-3c4edf88c4aa" testId="9a881abb-555c-637c-9058-3c4c74224661" testName="UiTreeMonitor.Tests.TriggerTests.ValueChange_NoLastValue_Fires" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0002132" startTime="2026-11-04T18:18:00.1687250+08:00" endTime="2026-11-04T18:18:00.1687250+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ff55a418-321c-43e4-9c01-3c4edf88c4aa" />
+    <UnitTestResult executionId="f03a9ebe-48c2-41a9-b0f2-4f7d14d6435f" testId="1a4c6fe6-c97d-956c-4db2-28cf4fcc244b" testName="UiTreeMonitor.Tests.ScheduleTriggerRhythmTests.Schedule_Repeat_FiresImmediatelyThenByInterval" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0004598" startTime="2026-11-04T18:18:00.1682569+08:00" endTime="2026-11-04T18:18:00.1682570+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f03a9ebe-48c2-41a9-b0f2-4f7d14d6435f" />
+    <UnitTestResult executionId="3873b71e-76fa-4fe0-8537-991c93028903" testId="7d71a71e-6d50-3557-10bb-68b9dd133ddd" testName="UiTreeMonitor.Tests.SyncGroupExternalModeTests.MarkCompleted_FromRunning_SetsCompleted" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0002565" startTime="2026-11-04T18:18:00.1685151+08:00" endTime="2026-11-04T18:18:00.1685151+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="3873b71e-76fa-4fe0-8537-991c93028903" />
+    <UnitTestResult executionId="25af35e9-922f-4d57-a5e9-d6de160ba9ac" testId="08a5952f-3d04-1425-2c98-fc5e49331e5e" testName="UiTreeMonitor.Tests.SyncGroupExternalModeTests.RecordExternalSample_NameChanged_NoPath_SkipsRecord" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0011290" startTime="2026-11-04T18:18:00.1687637+08:00" endTime="2026-11-04T18:18:00.1687637+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="25af35e9-922f-4d57-a5e9-d6de160ba9ac" />
+    <UnitTestResult executionId="8b56580e-ce05-4776-9c3a-c9b84f5f09ad" testId="5be646ea-732c-407f-f6cb-a4e4dc4fc087" testName="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_DigitSuffixFuzzy_ExtractsIntegerPart" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0001893" startTime="2026-11-04T18:18:00.1676430+08:00" endTime="2026-11-04T18:18:00.1676430+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8b56580e-ce05-4776-9c3a-c9b84f5f09ad" />
+    <UnitTestResult executionId="5cb732d0-7406-4de9-ab91-829103b543ed" testId="6207692d-00f5-ab68-2997-84e4298d5c90" testName="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_DigitDigitBoundary_TakesMarkedLength" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0003744" startTime="2026-11-04T18:18:00.1682966+08:00" endTime="2026-11-04T18:18:00.1682966+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5cb732d0-7406-4de9-ab91-829103b543ed" />
+    <UnitTestResult executionId="73d47028-64f7-432f-889c-2906fab20a04" testId="fe5f58e1-3801-0c69-f9db-8cd4024e6451" testName="UiTreeMonitor.Tests.TriggerTests.Schedule_FirstFire_Immediate" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000794" startTime="2026-11-04T18:18:00.1685358+08:00" endTime="2026-11-04T18:18:00.1685358+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="73d47028-64f7-432f-889c-2906fab20a04" />
+    <UnitTestResult executionId="c0feaf04-f530-4261-8817-bbf1df6d3707" testId="75fa89f9-fec5-cf5a-52d4-c9cb97529243" testName="UiTreeMonitor.Tests.AppLogTests.LogFilePath_NamedByStartupTimestamp" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0002405" startTime="2026-11-04T18:18:00.1871072+08:00" endTime="2026-11-04T18:18:00.1871073+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c0feaf04-f530-4261-8817-bbf1df6d3707" />
+    <UnitTestResult executionId="61c0d7de-21af-47d2-b0a6-3ba92d4ce2af" testId="e0a8263e-d2cc-9db6-5f13-2504a1e6cbcc" testName="UiTreeMonitor.Tests.AppLogTests.Write_DeletedLogFile_RecreatesAndKeepsSaving" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0053876" startTime="2026-11-04T18:18:00.1711470+08:00" endTime="2026-11-04T18:18:00.1711472+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="61c0d7de-21af-47d2-b0a6-3ba92d4ce2af">
+      <Output>
+        <ErrorInfo>
+          <Message>System.IO.IOException : The process cannot access the file 'E:\ui-tree-monitor\logs\20261104_181800.log' because it is being used by another process.</Message>
+          <StackTrace>   at Microsoft.Win32.SafeHandles.SafeFileHandle.CreateFile(String fullPath, FileMode mode, FileAccess access, FileShare share, FileOptions options)&#xD;
+   at Microsoft.Win32.SafeHandles.SafeFileHandle.Open(String fullPath, FileMode mode, FileAccess access, FileShare share, FileOptions options, Int64 preallocationSize, Nullable`1 unixCreateMode)&#xD;
+   at System.IO.Strategies.OSFileStreamStrategy..ctor(String path, FileMode mode, FileAccess access, FileShare share, FileOptions options, Int64 preallocationSize, Nullable`1 unixCreateMode)&#xD;
+   at System.IO.Strategies.FileStreamHelpers.ChooseStrategyCore(String path, FileMode mode, FileAccess access, FileShare share, FileOptions options, Int64 preallocationSize, Nullable`1 unixCreateMode)&#xD;
+   at System.IO.StreamReader.ValidateArgsAndOpenPath(String path, Encoding encoding, Int32 bufferSize)&#xD;
+   at System.IO.File.ReadAllText(String path, Encoding encoding)&#xD;
+   at UiTreeMonitor.Tests.AppLogTests.Write_DeletedLogFile_RecreatesAndKeepsSaving() in E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\UnitTest1.cs:line 680&#xD;
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="79a5959c-0394-4aba-a654-b265b2cab880" testId="cdfcc5b1-83d5-3b83-401e-368df4424553" testName="UiTreeMonitor.Tests.RecordingTaskTests.DisplayText_AllKinds_Formatted" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0006491" startTime="2026-11-04T18:18:00.1873129+08:00" endTime="2026-11-04T18:18:00.1873131+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="79a5959c-0394-4aba-a654-b265b2cab880" />
+    <UnitTestResult executionId="992f0772-780e-454c-84f6-65b64deabc13" testId="d10c0fbe-e74c-4c61-eedf-b8fe58a8022f" testName="UiTreeMonitor.Tests.ValueExtractorTests.InvalidRegex_ReturnsEmpty_NotThrow" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0005754" startTime="2026-11-04T18:18:00.1682791+08:00" endTime="2026-11-04T18:18:00.1682791+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="992f0772-780e-454c-84f6-65b64deabc13" />
+    <UnitTestResult executionId="47ff91d1-0e70-445d-bcd9-fd68d30a7169" testId="f7daa53b-848a-e846-30d5-488e1614f425" testName="UiTreeMonitor.Tests.ElementNodeTests.GetProperty_PlainName_StillWorks" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000766" startTime="2026-11-04T18:18:00.1676073+08:00" endTime="2026-11-04T18:18:00.1676074+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="47ff91d1-0e70-445d-bcd9-fd68d30a7169" />
+    <UnitTestResult executionId="683be2f3-2d72-4972-ad36-d5dae540ce3b" testId="0520f647-2536-aa56-5a82-5e93d18c7f9c" testName="UiTreeMonitor.Tests.ElementMatcherTests.TypeOnlyMatch_NoFallback_ReturnsNull" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000549" startTime="2026-11-04T18:18:00.1675660+08:00" endTime="2026-11-04T18:18:00.1675661+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="683be2f3-2d72-4972-ad36-d5dae540ce3b" />
+    <UnitTestResult executionId="4cfd96f7-1d36-462e-b0bc-4c3f61d6af58" testId="0bce51e3-7dfc-4f32-5453-872821b03cec" testName="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_ValueWithQuotes_ExtractsNumber" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000575" startTime="2026-11-04T18:18:00.1689559+08:00" endTime="2026-11-04T18:18:00.1689560+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4cfd96f7-1d36-462e-b0bc-4c3f61d6af58" />
+    <UnitTestResult executionId="b519d5dd-7e98-4485-b1fe-28cb5920d4ad" testId="65adfcb6-228c-8be6-089c-33fbbcc38f9a" testName="UiTreeMonitor.Tests.ValueExtractorTests.RegexRule_NoMatch_ReturnsEmpty" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0001631" startTime="2026-11-04T18:18:00.1689404+08:00" endTime="2026-11-04T18:18:00.1689404+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b519d5dd-7e98-4485-b1fe-28cb5920d4ad" />
+    <UnitTestResult executionId="9e3481a7-a8ed-4dcd-a742-066ba44d176d" testId="7255c309-ecbc-715e-4888-b71d75f8c196" testName="UiTreeMonitor.Tests.ValueExtractorTests.NoRules_ReturnsRawValue" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0005645" startTime="2026-11-04T18:18:00.1689151+08:00" endTime="2026-11-04T18:18:00.1689151+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9e3481a7-a8ed-4dcd-a742-066ba44d176d" />
+    <UnitTestResult executionId="1e7390d2-114a-44cf-a483-1dfdbc717b52" testId="d98e60d4-c605-fb19-d7e9-e0d3140b77d5" testName="UiTreeMonitor.Tests.RecordingTaskTests.FromJson_Invalid_ReturnsNull" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0011699" startTime="2026-11-04T18:18:00.1866532+08:00" endTime="2026-11-04T18:18:00.1866534+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="1e7390d2-114a-44cf-a483-1dfdbc717b52" />
+    <UnitTestResult executionId="9f09d0de-3cbb-46bf-bd98-8d88f3f44358" testId="09337b09-bf73-1fe9-a342-6371c9875515" testName="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_SpecialCharsInPrefix_Escaped" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000733" startTime="2026-11-04T18:18:00.1687362+08:00" endTime="2026-11-04T18:18:00.1687363+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9f09d0de-3cbb-46bf-bd98-8d88f3f44358" />
+    <UnitTestResult executionId="c25aa440-89a9-476a-83c8-4194bfd3a427" testId="13abbc5f-09b0-d514-2a15-1d3049a0c3b6" testName="UiTreeMonitor.Tests.ElementMatcherTests.NameChanged_NoPathNoFallback_ReturnsNull" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000354" startTime="2026-11-04T18:18:00.1676381+08:00" endTime="2026-11-04T18:18:00.1676381+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c25aa440-89a9-476a-83c8-4194bfd3a427" />
+    <UnitTestResult executionId="5ac4cc1d-4188-49f0-a0a5-c75b35818ad2" testId="05da5c98-c1b2-8dcc-bf40-c2b7cb0ccb7e" testName="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_NoSuffix_AnchorsByPrefixOnly" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000367" startTime="2026-11-04T18:18:00.1691175+08:00" endTime="2026-11-04T18:18:00.1691175+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5ac4cc1d-4188-49f0-a0a5-c75b35818ad2" />
+    <UnitTestResult executionId="817c9216-bb19-4975-b663-3f1ef23d460d" testId="c1bed50b-0ca5-8af2-8db5-e30b5069bacb" testName="UiTreeMonitor.Tests.ElementPathTests.BuildPath_ComputesChildIndexes" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0010895" startTime="2026-11-04T18:18:00.1685663+08:00" endTime="2026-11-04T18:18:00.1685663+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="817c9216-bb19-4975-b663-3f1ef23d460d" />
+    <UnitTestResult executionId="16eb76d0-476d-4549-a8f4-fa51bae476be" testId="2252779c-6a7a-7c7c-c53d-2ad127d4944a" testName="UiTreeMonitor.Tests.ValueExtractorTests.MultipleRules_ProduceOrderedValues" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0002159" startTime="2026-11-04T18:18:00.1687547+08:00" endTime="2026-11-04T18:18:00.1687548+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="16eb76d0-476d-4549-a8f4-fa51bae476be" />
+    <UnitTestResult executionId="52d6b8fa-2581-4b36-b1d1-37aa20d06e16" testId="1626738f-1b7b-f0ae-7cc8-b08008bcb2f0" testName="UiTreeMonitor.Tests.ElementNodeTests.GetProperty_DottedPath_Unknown_ReturnsNull" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0053486" startTime="2026-11-04T18:18:00.1636631+08:00" endTime="2026-11-04T18:18:00.1636631+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="52d6b8fa-2581-4b36-b1d1-37aa20d06e16" />
+    <UnitTestResult executionId="963646c0-6dd7-42c8-9362-504c10ecaab5" testId="23744cc4-3796-15cc-0f29-7ddeb75cea2e" testName="UiTreeMonitor.Tests.ScheduleTriggerRhythmTests.Immediate_FiresOnlyOnce" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0029078" startTime="2026-11-04T18:18:00.1613796+08:00" endTime="2026-11-04T18:18:00.1613931+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="963646c0-6dd7-42c8-9362-504c10ecaab5" />
+    <UnitTestResult executionId="d95fc73d-e424-4e63-90e9-ef7b6586e7a1" testId="d2601f27-2930-59a5-f543-5a77a55b5b5c" testName="UiTreeMonitor.Tests.FilterTests.FilterTree_RegexWithGroup_ExtractsValue" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0004809" startTime="2026-11-04T18:18:00.1689357+08:00" endTime="2026-11-04T18:18:00.1689357+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d95fc73d-e424-4e63-90e9-ef7b6586e7a1" />
+    <UnitTestResult executionId="c79e11fa-d298-4ff4-b644-1b3ea5747c91" testId="fb869a49-a433-8d52-3167-0251b0d160cb" testName="UiTreeMonitor.Tests.RecordingTaskTests.ToFromJson_NestedTree_PreservesAllFields" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0312601" startTime="2026-11-04T18:18:00.1854153+08:00" endTime="2026-11-04T18:18:00.1854154+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c79e11fa-d298-4ff4-b644-1b3ea5747c91" />
+    <UnitTestResult executionId="bfd5032c-2da4-4139-910a-fd22cd6a37c2" testId="d98a3789-abd6-0d60-e4a2-7f20801a102f" testName="UiTreeMonitor.Tests.RecordingTaskTests.LoopEndModes_RoundTrip_And_Predicates" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0012365" startTime="2026-11-04T18:18:00.1901973+08:00" endTime="2026-11-04T18:18:00.1901974+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="bfd5032c-2da4-4139-910a-fd22cd6a37c2">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Strings differ&#xD;
+Expected: "\ud83d\udd01 循环 ×3"&#xD;
+Actual:   "\ud83d\udd01 循环 ×3（每轮间隔 500ms）"&#xD;
+                   ↑ (pos 8)</Message>
+          <StackTrace>   at UiTreeMonitor.Tests.RecordingTaskTests.LoopEndModes_RoundTrip_And_Predicates() in E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\UnitTest1.cs:line 908&#xD;
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="4f3d1a23-d639-40c2-aa02-29106b0f5608" testId="7be37813-6dd6-62ca-7730-7a0d1d628e62" testName="UiTreeMonitor.Tests.TriggerTests.Immediate_AlwaysFires" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0000610" startTime="2026-11-04T18:18:00.1685564+08:00" endTime="2026-11-04T18:18:00.1685565+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4f3d1a23-d639-40c2-aa02-29106b0f5608" />
+    <UnitTestResult executionId="e62e6761-9389-4c37-b94e-389eae52e735" testId="63b9d007-9f06-8883-6c68-033ef74d4770" testName="UiTreeMonitor.Tests.ElementPathTests.FindByRect_MatchesNodeWithSameRectAndType" computerName="DESKTOP-O8UBNUQ" duration="00:00:00.0043461" startTime="2026-11-04T18:18:00.1632679+08:00" endTime="2026-11-04T18:18:00.1632679+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e62e6761-9389-4c37-b94e-389eae52e735" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="UiTreeMonitor.Tests.TriggerTests.Immediate_AlwaysFires" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="7be37813-6dd6-62ca-7730-7a0d1d628e62">
+      <Execution id="4f3d1a23-d639-40c2-aa02-29106b0f5608" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.TriggerTests" name="Immediate_AlwaysFires" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ScheduleTriggerRhythmTests.Immediate_FiresOnlyOnce" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="23744cc4-3796-15cc-0f29-7ddeb75cea2e">
+      <Execution id="963646c0-6dd7-42c8-9362-504c10ecaab5" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ScheduleTriggerRhythmTests" name="Immediate_FiresOnlyOnce" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementMatcherTests.ExactMatch_WhenNameStillCurrent_Level1" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="0ab16708-2dc5-7b57-5ab4-5c0bdfebe7fc">
+      <Execution id="7800a854-8c3e-43ab-9c7c-220821353f48" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementMatcherTests" name="ExactMatch_WhenNameStillCurrent_Level1" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementMatcherTests.NameChanged_NoPathNoFallback_ReturnsNull" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="13abbc5f-09b0-d514-2a15-1d3049a0c3b6">
+      <Execution id="c25aa440-89a9-476a-83c8-4194bfd3a427" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementMatcherTests" name="NameChanged_NoPathNoFallback_ReturnsNull" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementNodeTests.GetProperty_DottedPatternPath_ReturnsValue" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="25cd3fe1-d175-a5d2-5850-2bb359423bb5">
+      <Execution id="12ae30ca-93a5-4813-84d5-6041dd549f06" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementNodeTests" name="GetProperty_DottedPatternPath_ReturnsValue" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.SyncGroupExternalModeTests.StartExternal_StateTransitions_IdleRunningStopped" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="8bcc5041-5b81-3e8c-37aa-352cfa833099">
+      <Execution id="6c5c3326-2d29-4e07-a2ce-fe6d6bb2e902" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.SyncGroupExternalModeTests" name="StartExternal_StateTransitions_IdleRunningStopped" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.SyncGroupExternalModeTests.RecordExternalSample_TwoTasks_SameTick_ExactSameTimestamp" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="e90704cb-5759-2b42-a8c1-ded5117daec7">
+      <Execution id="6d926544-44c9-4094-aca0-fe34011f1c45" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.SyncGroupExternalModeTests" name="RecordExternalSample_TwoTasks_SameTick_ExactSameTimestamp" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.AppLogTests.Write_FileLockedByOthers_FallsBackToAlternateFile" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="5bfa17b7-6ec7-eb71-0259-ef3fb0432828">
+      <Execution id="21ef2f1e-29fb-4f0f-b04e-fa76b7ef2a35" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.AppLogTests" name="Write_FileLockedByOthers_FallsBackToAlternateFile" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementNodeTests.GetProperty_PlainName_StillWorks" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="f7daa53b-848a-e846-30d5-488e1614f425">
+      <Execution id="47ff91d1-0e70-445d-bcd9-fd68d30a7169" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementNodeTests" name="GetProperty_PlainName_StillWorks" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.SyncGroupExternalModeTests.MarkCompleted_FromRunning_SetsCompleted" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="7d71a71e-6d50-3557-10bb-68b9dd133ddd">
+      <Execution id="3873b71e-76fa-4fe0-8537-991c93028903" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.SyncGroupExternalModeTests" name="MarkCompleted_FromRunning_SetsCompleted" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementPathTests.FindNode_Tree_ValueChanged_PathStillLocksSameNode" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="d4f590b7-b28a-6763-708a-c523263ab0a9">
+      <Execution id="f4e5978f-5612-4ec7-a7be-c7bf1b2887ae" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementPathTests" name="FindNode_Tree_ValueChanged_PathStillLocksSameNode" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.TimeBoxTests.Duration_NotExpired" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="4f03f111-f300-b323-7800-cae71b2b6c0b">
+      <Execution id="5fc046f2-fdea-4d07-b490-e7b827e9595b" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.TimeBoxTests" name="Duration_NotExpired" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.FilterTests.FilterTree_NoMatch_ReturnsEmpty" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="34dd134a-9ff8-2c75-a62c-d831be5054a3">
+      <Execution id="f69bd478-5f64-4c70-a8e0-4bf376261c37" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.FilterTests" name="FilterTree_NoMatch_ReturnsEmpty" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_DigitLeadingSuffix_CapturesAtLeastOneChar" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="d577605c-f442-b9b9-7760-1f0e5c83ddd5">
+      <Execution id="b9f39ba5-74c0-4f07-8c41-10c614c4e507" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="CompileMarkedSample_DigitLeadingSuffix_CapturesAtLeastOneChar" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.AppLogTests.Write_DeletedLogFile_RecreatesAndKeepsSaving" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="e0a8263e-d2cc-9db6-5f13-2504a1e6cbcc">
+      <Execution id="61c0d7de-21af-47d2-b0a6-3ba92d4ce2af" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.AppLogTests" name="Write_DeletedLogFile_RecreatesAndKeepsSaving" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.RegexRule_NoMatch_ReturnsEmpty" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="65adfcb6-228c-8be6-089c-33fbbcc38f9a">
+      <Execution id="b519d5dd-7e98-4485-b1fe-28cb5920d4ad" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="RegexRule_NoMatch_ReturnsEmpty" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_DigitDigitBoundary_TakesMarkedLength" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="6207692d-00f5-ab68-2997-84e4298d5c90">
+      <Execution id="5cb732d0-7406-4de9-ab91-829103b543ed" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="CompileMarkedSample_DigitDigitBoundary_TakesMarkedLength" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.MultipleRules_ProduceOrderedValues" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="2252779c-6a7a-7c7c-c53d-2ad127d4944a">
+      <Execution id="16eb76d0-476d-4549-a8f4-fa51bae476be" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="MultipleRules_ProduceOrderedValues" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.FilterTests.FilterTree_RegexWithGroup_ExtractsValue" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="d2601f27-2930-59a5-f543-5a77a55b5b5c">
+      <Execution id="d95fc73d-e424-4e63-90e9-ef7b6586e7a1" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.FilterTests" name="FilterTree_RegexWithGroup_ExtractsValue" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_UnpairedMarker_ReturnsNull" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="07133523-9277-317e-f0ee-b8928ba28d0b">
+      <Execution id="d2ee6623-7177-4d58-b052-a9de05fff202" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="CompileMarkedSample_UnpairedMarker_ReturnsNull" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.TargetResolverTests.Resolve_InvalidHandle_ReturnsNull" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="250b5334-37f7-5f16-b37c-bd0e16a6b911">
+      <Execution id="95efaee1-5bab-4b35-8aca-9507da0400ee" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.TargetResolverTests" name="Resolve_InvalidHandle_ReturnsNull" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_TextCapture_StillCollected" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="b5e03b3d-c963-541c-5334-06fe533da2d3">
+      <Execution id="3fa3c4b2-5c9b-4f60-8e1d-12e662db66be" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="CompileMarkedSample_TextCapture_StillCollected" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.TriggerTests.Schedule_FirstFire_Immediate" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="fe5f58e1-3801-0c69-f9db-8cd4024e6451">
+      <Execution id="73d47028-64f7-432f-889c-2906fab20a04" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.TriggerTests" name="Schedule_FirstFire_Immediate" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.TriggerTests.Threshold_Reached_Fires" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="78de1493-8d6a-61ec-3b98-313115119c2a">
+      <Execution id="3d03456c-06b0-4738-8409-b6de8addfb1f" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.TriggerTests" name="Threshold_Reached_Fires" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_DigitSuffixFuzzy_ExtractsIntegerPart" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="5be646ea-732c-407f-f6cb-a4e4dc4fc087">
+      <Execution id="8b56580e-ce05-4776-9c3a-c9b84f5f09ad" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="CompileMarkedSample_DigitSuffixFuzzy_ExtractsIntegerPart" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.NoRules_ReturnsRawValue" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="7255c309-ecbc-715e-4888-b71d75f8c196">
+      <Execution id="9e3481a7-a8ed-4dcd-a742-066ba44d176d" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="NoRules_ReturnsRawValue" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementPathTests.FindNode_Tree_PathTakesPriorityOverAttr_Level0" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="bb3576c5-0b2f-17c4-44d0-06e68533f894">
+      <Execution id="34818ad1-166c-454c-8303-3f20541f121b" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementPathTests" name="FindNode_Tree_PathTakesPriorityOverAttr_Level0" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementPathTests.FindByRect_MatchesNodeWithSameRectAndType" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="63b9d007-9f06-8883-6c68-033ef74d4770">
+      <Execution id="e62e6761-9389-4c37-b94e-389eae52e735" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementPathTests" name="FindByRect_MatchesNodeWithSameRectAndType" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementPathTests.FindByPath_ResolvesSameNode" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="5363390d-4e1a-c14b-e0b3-7eee2cfda0d6">
+      <Execution id="72319053-6962-4bc0-8b00-8113b2f54c37" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementPathTests" name="FindByPath_ResolvesSameNode" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.AppLogTests.LogFilePath_NamedByStartupTimestamp" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="75fa89f9-fec5-cf5a-52d4-c9cb97529243">
+      <Execution id="c0feaf04-f530-4261-8817-bbf1df6d3707" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.AppLogTests" name="LogFilePath_NamedByStartupTimestamp" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementPathTests.FindNode_Tree_PathInvalid_FallsBackToAttr" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="a688aa05-e5ec-46ff-c23a-781318ee7441">
+      <Execution id="aa549dfd-182f-4c96-9d83-ae8f42bf4429" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementPathTests" name="FindNode_Tree_PathInvalid_FallsBackToAttr" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.TriggerTests.ValueChange_NoLastValue_Fires" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="9a881abb-555c-637c-9058-3c4c74224661">
+      <Execution id="ff55a418-321c-43e4-9c01-3c4edf88c4aa" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.TriggerTests" name="ValueChange_NoLastValue_Fires" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementMatcherTests.TypeOnlyMatch_NoFallback_ReturnsNull" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="0520f647-2536-aa56-5a82-5e93d18c7f9c">
+      <Execution id="683be2f3-2d72-4972-ad36-d5dae540ce3b" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementMatcherTests" name="TypeOnlyMatch_NoFallback_ReturnsNull" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.SyncGroupExternalModeTests.RecordExternalSample_NameChanged_NoPath_SkipsRecord" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="08a5952f-3d04-1425-2c98-fc5e49331e5e">
+      <Execution id="25af35e9-922f-4d57-a5e9-d6de160ba9ac" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.SyncGroupExternalModeTests" name="RecordExternalSample_NameChanged_NoPath_SkipsRecord" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.RecordingTaskTests.FromJson_Invalid_ReturnsNull" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="d98e60d4-c605-fb19-d7e9-e0d3140b77d5">
+      <Execution id="1e7390d2-114a-44cf-a483-1dfdbc717b52" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.RecordingTaskTests" name="FromJson_Invalid_ReturnsNull" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_CustomMarker_Works" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="bb839793-2a65-6aa2-62b3-f2ee82c49425">
+      <Execution id="54a8916d-e642-4003-a7c6-99b1cc8a2bcd" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="CompileMarkedSample_CustomMarker_Works" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementPathTests.FindByPath_OutOfRangeOrInvalid_ReturnsNull" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="b854c75c-0f45-2e6b-1423-a7bd509705be">
+      <Execution id="e6a61dc6-fcc5-48e4-9840-ca66ce4e9f4f" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementPathTests" name="FindByPath_OutOfRangeOrInvalid_ReturnsNull" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_NoSuffix_AnchorsByPrefixOnly" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="05da5c98-c1b2-8dcc-bf40-c2b7cb0ccb7e">
+      <Execution id="5ac4cc1d-4188-49f0-a0a5-c75b35818ad2" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="CompileMarkedSample_NoSuffix_AnchorsByPrefixOnly" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.TimeBoxTests.Duration_Expired_AfterElapsed" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="8fdaeda2-2eb1-9bf3-1da1-e4568c6106d8">
+      <Execution id="914ef962-f62e-4268-bf32-60dafba04e68" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.TimeBoxTests" name="Duration_Expired_AfterElapsed" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.RecordingTaskTests.ToFromJson_NestedTree_PreservesAllFields" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="fb869a49-a433-8d52-3167-0251b0d160cb">
+      <Execution id="c79e11fa-d298-4ff4-b644-1b3ea5747c91" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.RecordingTaskTests" name="ToFromJson_NestedTree_PreservesAllFields" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.FilterTests.FilterTree_SimpleMatch_ReturnsMatched" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="42d0795b-0d70-bb20-72dc-c66bf4a50626">
+      <Execution id="6e97ef1b-b635-4ee5-a016-2c03ce43465f" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.FilterTests" name="FilterTree_SimpleMatch_ReturnsMatched" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementMatcherTests.NoMatchAtAll_ReturnsNull" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="f69349b6-f111-18a8-3d11-4dc0ba8dd85a">
+      <Execution id="e8c806f6-1dcf-4412-8c07-36d071a75c8a" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementMatcherTests" name="NoMatchAtAll_ReturnsNull" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.SyncGroupExternalModeTests.RecordExternalSample_SampleCountStop_CompletesAfterCount" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="2c015001-ceb1-d419-2f1a-7c8f77dc2b36">
+      <Execution id="5803cb12-1933-46f8-8980-2bc132924104" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.SyncGroupExternalModeTests" name="RecordExternalSample_SampleCountStop_CompletesAfterCount" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.RecordingTaskTests.DisplayText_AllKinds_Formatted" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="cdfcc5b1-83d5-3b83-401e-368df4424553">
+      <Execution id="79a5959c-0394-4aba-a654-b265b2cab880" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.RecordingTaskTests" name="DisplayText_AllKinds_Formatted" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.RegexRule_TakesFirstCaptureGroup" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="abf4097b-5dc7-4c67-ce46-db301fc18c1a">
+      <Execution id="1a9d10e2-c0ee-4a2d-9343-d756b725d95f" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="RegexRule_TakesFirstCaptureGroup" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.RecordingTaskTests.LoopEndModes_RoundTrip_And_Predicates" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="d98a3789-abd6-0d60-e4a2-7f20801a102f">
+      <Execution id="bfd5032c-2da4-4139-910a-fd22cd6a37c2" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.RecordingTaskTests" name="LoopEndModes_RoundTrip_And_Predicates" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_ValueWithQuotes_ExtractsNumber" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="0bce51e3-7dfc-4f32-5453-872821b03cec">
+      <Execution id="4cfd96f7-1d36-462e-b0bc-4c3f61d6af58" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="CompileMarkedSample_ValueWithQuotes_ExtractsNumber" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.CompileMarkedSample_SpecialCharsInPrefix_Escaped" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="09337b09-bf73-1fe9-a342-6371c9875515">
+      <Execution id="9f09d0de-3cbb-46bf-bd98-8d88f3f44358" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="CompileMarkedSample_SpecialCharsInPrefix_Escaped" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementPathTests.BuildPath_ComputesChildIndexes" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="c1bed50b-0ca5-8af2-8db5-e30b5069bacb">
+      <Execution id="817c9216-bb19-4975-b663-3f1ef23d460d" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementPathTests" name="BuildPath_ComputesChildIndexes" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ElementNodeTests.GetProperty_DottedPath_Unknown_ReturnsNull" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="1626738f-1b7b-f0ae-7cc8-b08008bcb2f0">
+      <Execution id="52d6b8fa-2581-4b36-b1d1-37aa20d06e16" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ElementNodeTests" name="GetProperty_DottedPath_Unknown_ReturnsNull" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.TriggerTests.Threshold_NotReached_DoesNotFire" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="1777b891-ab25-652e-efad-420fedbb396b">
+      <Execution id="789cc2f4-d17a-4cd5-8a8f-ac5efe6b365a" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.TriggerTests" name="Threshold_NotReached_DoesNotFire" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ScheduleTriggerRhythmTests.Schedule_Repeat_FiresImmediatelyThenByInterval" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="1a4c6fe6-c97d-956c-4db2-28cf4fcc244b">
+      <Execution id="f03a9ebe-48c2-41a9-b0f2-4f7d14d6435f" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ScheduleTriggerRhythmTests" name="Schedule_Repeat_FiresImmediatelyThenByInterval" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.SyncGroupExternalModeTests.RecordExternalSample_NameChanged_WithElemPath_StillRecords" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="5bf644ac-7b86-c4ea-ee8c-4f39f12d4027">
+      <Execution id="f39fb57b-5171-4067-838e-8755e351b3d3" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.SyncGroupExternalModeTests" name="RecordExternalSample_NameChanged_WithElemPath_StillRecords" />
+    </UnitTest>
+    <UnitTest name="UiTreeMonitor.Tests.ValueExtractorTests.InvalidRegex_ReturnsEmpty_NotThrow" storage="e:\ui-tree-monitor\tests\uitreemonitor.tests\bin\debug\net8.0-windows\uitreemonitor.tests.dll" id="d10c0fbe-e74c-4c61-eedf-b8fe58a8022f">
+      <Execution id="992f0772-780e-454c-84f6-65b64deabc13" />
+      <TestMethod codeBase="E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\bin\Debug\net8.0-windows\UiTreeMonitor.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="UiTreeMonitor.Tests.ValueExtractorTests" name="InvalidRegex_ReturnsEmpty_NotThrow" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="d577605c-f442-b9b9-7760-1f0e5c83ddd5" executionId="b9f39ba5-74c0-4f07-8c41-10c614c4e507" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="78de1493-8d6a-61ec-3b98-313115119c2a" executionId="3d03456c-06b0-4738-8409-b6de8addfb1f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d4f590b7-b28a-6763-708a-c523263ab0a9" executionId="f4e5978f-5612-4ec7-a7be-c7bf1b2887ae" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="f69349b6-f111-18a8-3d11-4dc0ba8dd85a" executionId="e8c806f6-1dcf-4412-8c07-36d071a75c8a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="250b5334-37f7-5f16-b37c-bd0e16a6b911" executionId="95efaee1-5bab-4b35-8aca-9507da0400ee" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="42d0795b-0d70-bb20-72dc-c66bf4a50626" executionId="6e97ef1b-b635-4ee5-a016-2c03ce43465f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="b5e03b3d-c963-541c-5334-06fe533da2d3" executionId="3fa3c4b2-5c9b-4f60-8e1d-12e662db66be" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="8fdaeda2-2eb1-9bf3-1da1-e4568c6106d8" executionId="914ef962-f62e-4268-bf32-60dafba04e68" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="25cd3fe1-d175-a5d2-5850-2bb359423bb5" executionId="12ae30ca-93a5-4813-84d5-6041dd549f06" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5bf644ac-7b86-c4ea-ee8c-4f39f12d4027" executionId="f39fb57b-5171-4067-838e-8755e351b3d3" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2c015001-ceb1-d419-2f1a-7c8f77dc2b36" executionId="5803cb12-1933-46f8-8980-2bc132924104" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="34dd134a-9ff8-2c75-a62c-d831be5054a3" executionId="f69bd478-5f64-4c70-a8e0-4bf376261c37" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="bb839793-2a65-6aa2-62b3-f2ee82c49425" executionId="54a8916d-e642-4003-a7c6-99b1cc8a2bcd" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1777b891-ab25-652e-efad-420fedbb396b" executionId="789cc2f4-d17a-4cd5-8a8f-ac5efe6b365a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0ab16708-2dc5-7b57-5ab4-5c0bdfebe7fc" executionId="7800a854-8c3e-43ab-9c7c-220821353f48" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="e90704cb-5759-2b42-a8c1-ded5117daec7" executionId="6d926544-44c9-4094-aca0-fe34011f1c45" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5363390d-4e1a-c14b-e0b3-7eee2cfda0d6" executionId="72319053-6962-4bc0-8b00-8113b2f54c37" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5bfa17b7-6ec7-eb71-0259-ef3fb0432828" executionId="21ef2f1e-29fb-4f0f-b04e-fa76b7ef2a35" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="8bcc5041-5b81-3e8c-37aa-352cfa833099" executionId="6c5c3326-2d29-4e07-a2ce-fe6d6bb2e902" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="4f03f111-f300-b323-7800-cae71b2b6c0b" executionId="5fc046f2-fdea-4d07-b490-e7b827e9595b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="07133523-9277-317e-f0ee-b8928ba28d0b" executionId="d2ee6623-7177-4d58-b052-a9de05fff202" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="b854c75c-0f45-2e6b-1423-a7bd509705be" executionId="e6a61dc6-fcc5-48e4-9840-ca66ce4e9f4f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a688aa05-e5ec-46ff-c23a-781318ee7441" executionId="aa549dfd-182f-4c96-9d83-ae8f42bf4429" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="bb3576c5-0b2f-17c4-44d0-06e68533f894" executionId="34818ad1-166c-454c-8303-3f20541f121b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="abf4097b-5dc7-4c67-ce46-db301fc18c1a" executionId="1a9d10e2-c0ee-4a2d-9343-d756b725d95f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="9a881abb-555c-637c-9058-3c4c74224661" executionId="ff55a418-321c-43e4-9c01-3c4edf88c4aa" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1a4c6fe6-c97d-956c-4db2-28cf4fcc244b" executionId="f03a9ebe-48c2-41a9-b0f2-4f7d14d6435f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7d71a71e-6d50-3557-10bb-68b9dd133ddd" executionId="3873b71e-76fa-4fe0-8537-991c93028903" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="08a5952f-3d04-1425-2c98-fc5e49331e5e" executionId="25af35e9-922f-4d57-a5e9-d6de160ba9ac" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5be646ea-732c-407f-f6cb-a4e4dc4fc087" executionId="8b56580e-ce05-4776-9c3a-c9b84f5f09ad" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6207692d-00f5-ab68-2997-84e4298d5c90" executionId="5cb732d0-7406-4de9-ab91-829103b543ed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="fe5f58e1-3801-0c69-f9db-8cd4024e6451" executionId="73d47028-64f7-432f-889c-2906fab20a04" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="75fa89f9-fec5-cf5a-52d4-c9cb97529243" executionId="c0feaf04-f530-4261-8817-bbf1df6d3707" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="e0a8263e-d2cc-9db6-5f13-2504a1e6cbcc" executionId="61c0d7de-21af-47d2-b0a6-3ba92d4ce2af" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="cdfcc5b1-83d5-3b83-401e-368df4424553" executionId="79a5959c-0394-4aba-a654-b265b2cab880" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d10c0fbe-e74c-4c61-eedf-b8fe58a8022f" executionId="992f0772-780e-454c-84f6-65b64deabc13" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="f7daa53b-848a-e846-30d5-488e1614f425" executionId="47ff91d1-0e70-445d-bcd9-fd68d30a7169" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0520f647-2536-aa56-5a82-5e93d18c7f9c" executionId="683be2f3-2d72-4972-ad36-d5dae540ce3b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0bce51e3-7dfc-4f32-5453-872821b03cec" executionId="4cfd96f7-1d36-462e-b0bc-4c3f61d6af58" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="65adfcb6-228c-8be6-089c-33fbbcc38f9a" executionId="b519d5dd-7e98-4485-b1fe-28cb5920d4ad" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7255c309-ecbc-715e-4888-b71d75f8c196" executionId="9e3481a7-a8ed-4dcd-a742-066ba44d176d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d98e60d4-c605-fb19-d7e9-e0d3140b77d5" executionId="1e7390d2-114a-44cf-a483-1dfdbc717b52" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="09337b09-bf73-1fe9-a342-6371c9875515" executionId="9f09d0de-3cbb-46bf-bd98-8d88f3f44358" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="13abbc5f-09b0-d514-2a15-1d3049a0c3b6" executionId="c25aa440-89a9-476a-83c8-4194bfd3a427" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="05da5c98-c1b2-8dcc-bf40-c2b7cb0ccb7e" executionId="5ac4cc1d-4188-49f0-a0a5-c75b35818ad2" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="c1bed50b-0ca5-8af2-8db5-e30b5069bacb" executionId="817c9216-bb19-4975-b663-3f1ef23d460d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2252779c-6a7a-7c7c-c53d-2ad127d4944a" executionId="16eb76d0-476d-4549-a8f4-fa51bae476be" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1626738f-1b7b-f0ae-7cc8-b08008bcb2f0" executionId="52d6b8fa-2581-4b36-b1d1-37aa20d06e16" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="23744cc4-3796-15cc-0f29-7ddeb75cea2e" executionId="963646c0-6dd7-42c8-9362-504c10ecaab5" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d2601f27-2930-59a5-f543-5a77a55b5b5c" executionId="d95fc73d-e424-4e63-90e9-ef7b6586e7a1" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="fb869a49-a433-8d52-3167-0251b0d160cb" executionId="c79e11fa-d298-4ff4-b644-1b3ea5747c91" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d98a3789-abd6-0d60-e4a2-7f20801a102f" executionId="bfd5032c-2da4-4139-910a-fd22cd6a37c2" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7be37813-6dd6-62ca-7730-7a0d1d628e62" executionId="4f3d1a23-d639-40c2-aa02-29106b0f5608" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="63b9d007-9f06-8883-6c68-033ef74d4770" executionId="e62e6761-9389-4c37-b94e-389eae52e735" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="列表中未列出的结果" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="所有已加载的结果" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="54" executed="54" passed="52" failed="2" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.5.3.1+6b60a9e56a (64-bit .NET 8.0.33)&#xD;
+[xUnit.net 00:00:00.04]   Discovering: UiTreeMonitor.Tests&#xD;
+[xUnit.net 00:00:00.05]   Discovered:  UiTreeMonitor.Tests&#xD;
+[xUnit.net 00:00:00.05]   Starting:    UiTreeMonitor.Tests&#xD;
+[xUnit.net 00:00:00.09]       System.IO.IOException : The process cannot access the file 'E:\ui-tree-monitor\logs\20261104_181800.log' because it is being used by another process.&#xD;
+[xUnit.net 00:00:00.09]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.10]            at Microsoft.Win32.SafeHandles.SafeFileHandle.CreateFile(String fullPath, FileMode mode, FileAccess access, FileShare share, FileOptions options)&#xD;
+[xUnit.net 00:00:00.10]            at Microsoft.Win32.SafeHandles.SafeFileHandle.Open(String fullPath, FileMode mode, FileAccess access, FileShare share, FileOptions options, Int64 preallocationSize, Nullable`1 unixCreateMode)&#xD;
+[xUnit.net 00:00:00.10]            at System.IO.Strategies.OSFileStreamStrategy..ctor(String path, FileMode mode, FileAccess access, FileShare share, FileOptions options, Int64 preallocationSize, Nullable`1 unixCreateMode)&#xD;
+[xUnit.net 00:00:00.10]            at System.IO.Strategies.FileStreamHelpers.ChooseStrategyCore(String path, FileMode mode, FileAccess access, FileShare share, FileOptions options, Int64 preallocationSize, Nullable`1 unixCreateMode)&#xD;
+[xUnit.net 00:00:00.10]            at System.IO.StreamReader.ValidateArgsAndOpenPath(String path, Encoding encoding, Int32 bufferSize)&#xD;
+[xUnit.net 00:00:00.10]            at System.IO.File.ReadAllText(String path, Encoding encoding)&#xD;
+[xUnit.net 00:00:00.10]         E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\UnitTest1.cs(680,0): at UiTreeMonitor.Tests.AppLogTests.Write_DeletedLogFile_RecreatesAndKeepsSaving()&#xD;
+[xUnit.net 00:00:00.10]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)&#xD;
+[xUnit.net 00:00:00.10]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)&#xD;
+[xUnit.net 00:00:00.11]       Assert.Equal() Failure: Strings differ&#xD;
+[xUnit.net 00:00:00.11]       Expected: "\ud83d\udd01 循环 ×3"&#xD;
+[xUnit.net 00:00:00.11]       Actual:   "\ud83d\udd01 循环 ×3（每轮间隔 500ms）"&#xD;
+[xUnit.net 00:00:00.11]                          ↑ (pos 8)&#xD;
+[xUnit.net 00:00:00.11]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.11]         E:\ui-tree-monitor\tests\UiTreeMonitor.Tests\UnitTest1.cs(908,0): at UiTreeMonitor.Tests.RecordingTaskTests.LoopEndModes_RoundTrip_And_Predicates()&#xD;
+[xUnit.net 00:00:00.11]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)&#xD;
+[xUnit.net 00:00:00.11]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)&#xD;
+[xUnit.net 00:00:00.12]   Finished:    UiTreeMonitor.Tests&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="DESKTOP-O8UBNUQ" outcome="Error" timestamp="2026-11-04T18:18:00.2489422+08:00">
+        <Text>[xUnit.net 00:00:00.09]     UiTreeMonitor.Tests.AppLogTests.Write_DeletedLogFile_RecreatesAndKeepsSaving [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="DESKTOP-O8UBNUQ" outcome="Error" timestamp="2026-11-04T18:18:00.2499142+08:00">
+        <Text>[xUnit.net 00:00:00.11]     UiTreeMonitor.Tests.RecordingTaskTests.LoopEndModes_RoundTrip_And_Predicates [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

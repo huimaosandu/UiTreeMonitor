@@ -6,6 +6,7 @@ using UiTreeMonitor.Core;
 using UiTreeMonitor.Core.Filters;
 using UiTreeMonitor.Core.Models;
 using UiTreeMonitor.Core.Tasks;
+using UiTreeMonitor.Core.Uia;
 using Xunit;
 
 namespace UiTreeMonitor.Tests;
@@ -1687,5 +1688,113 @@ public class RecordingTaskTests
         Assert.Equal("关键字", node.Trigger!.ExpectedValue);
         Assert.Equal("Value", node.ReadValueTarget!.Property);
         Assert.Equal(66, node.Children[0].DelayMs);
+    }
+}
+
+/// <summary>spec v3 双路线契约（spec-v3-双路线契约方案.md 阶段①）：
+/// route 字段解析、StepNode.Route JSON 往返、"录制产物字符串 → 解析 → 路线"契约 fixture。
+/// ★ 三处契约点回归面的缓解单测：spec 格式任何一处改动破坏此 fixture 立即红灯。</summary>
+public class SpecV3RouteTests
+{
+    [Fact]
+    public void SpecV3_Parse_RouteField_StructureKeepsV2Semantics()
+    {
+        // structure 路线 = v2 全部字段 + route 声明（字段语义必须原样保留——录制端写、解析端读同构）
+        var spec = "spec:v3|route=structure|proc=notepad|pid=123|title=%E6%97%A0%E6%A0%87%E9%A2%98" +
+                   "|path=0/2/1|sig=a.b.c,d.e.f,g.h.i|autoId=okBtn|name=%E7%A1%AE%E5%AE%9A|type=Button" +
+                   "|class=Button|rect=10,20,110,70|rid=42.5.1";
+        var f = SpecV2.Parse(spec);
+        Assert.Equal("v3", f.Version);
+        Assert.Equal(Routes.Structure, f.Route);
+        Assert.True(f.HasPathSig);
+        Assert.Equal("42.5.1", f.RuntimeId);
+        Assert.Equal("notepad", f.Proc);
+        Assert.Equal(123u, f.Pid);
+        Assert.Equal("无标题", f.Title);
+        Assert.Equal("okBtn", f.AutomationId);
+        Assert.Equal("确定", f.Name);
+        Assert.Equal("Button", f.ControlType);
+        Assert.True(f.HasRect);
+        Assert.Equal(10, f.RectLeft);
+    }
+
+    [Fact]
+    public void SpecV3_Parse_RouteField_PixelsWindowAnchor()
+    {
+        // pixels 路线三件套（拍板定稿：标题 + 录制时 rect + 窗口相对动作点；无 proc、无整窗哈希）
+        var title = Uri.EscapeDataString("WDM 扩束镜光斑检测");
+        var f = SpecV2.Parse($"spec:v3|route=pixels|title={title}|winrect=1920,0,800,600|at=123,45");
+        Assert.Equal("v3", f.Version);
+        Assert.Equal(Routes.Pixels, f.Route);
+        Assert.Equal("WDM 扩束镜光斑检测", f.Title);
+        Assert.True(f.HasWinRect);
+        Assert.Equal(1920, f.WinLeft);
+        Assert.Equal(0, f.WinTop);
+        Assert.Equal(800, f.WinWidth);
+        Assert.Equal(600, f.WinHeight);
+        Assert.True(f.HasAt);
+        Assert.Equal(123, f.AtX);
+        Assert.Equal(45, f.AtY);
+    }
+
+    [Fact]
+    public void SpecV3_Parse_MissingRoute_YieldsEmptyRoute()
+    {
+        // v3 串缺 route（录制端 bug）→ Route 为空串：回放端据此显式拒绝，解析端不猜默认值
+        var f = SpecV2.Parse("spec:v3|title=x");
+        Assert.Equal("v3", f.Version);
+        Assert.Equal("", f.Route);
+    }
+
+    [Fact]
+    public void SpecV2_OldSpec_StillParsesButHasNoRoute()
+    {
+        // 旧格式解析层仍可解（版本标记 v2）——回放端按"格式过期"显式拒绝（不做静默兼容）
+        var f = SpecV2.Parse("spec:v2|proc=a|path=0/1|sig=x.y");
+        Assert.Equal("v2", f.Version);
+        Assert.Equal("", f.Route);
+    }
+
+    [Fact]
+    public void StepNode_Route_JsonRoundTrip_DefaultsToStructure()
+    {
+        var node = new StepNode { Kind = StepKinds.Action };
+        Assert.Equal(Routes.Structure, node.Route);
+
+        node.Route = Routes.Pixels;
+        var json = System.Text.Json.JsonSerializer.Serialize(node,
+            new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+        Assert.Contains("\"route\":\"pixels\"", json);
+
+        var back = System.Text.Json.JsonSerializer.Deserialize<StepNode>(json,
+            new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+        Assert.NotNull(back);
+        Assert.Equal(Routes.Pixels, back!.Route);
+    }
+
+    [Fact]
+    public void StepNode_Clone_CarriesRoute()
+    {
+        var node = new StepNode { Kind = StepKinds.Action, Route = Routes.Pixels };
+        var clone = node.Clone();
+        Assert.Equal(Routes.Pixels, clone.Route);
+    }
+
+    [Fact]
+    public void StepRoutes_FromSpec_MapsPrefixToRoute()
+    {
+        Assert.Equal(Routes.Structure, StepRoutes.FromSpec("spec:v3|route=structure|path=0"));
+        Assert.Equal(Routes.Pixels, StepRoutes.FromSpec("spec:v3|route=pixels|title=x"));
+        Assert.Equal(Routes.Structure, StepRoutes.FromSpec("spec:v2|proc=a")); // 旧格式按 structure 记账（回放端拒绝）
+        Assert.Equal(Routes.Structure, StepRoutes.FromSpec(null));
+        Assert.Equal(Routes.Structure, StepRoutes.FromSpec("coord:v1|10,20"));
+    }
+
+    [Fact]
+    public void StepRoutes_DisplayName_ForGrayColumn()
+    {
+        Assert.Equal("structure", Routes.DisplayName(Routes.Structure));
+        Assert.Equal("pixels", Routes.DisplayName(Routes.Pixels));
+        Assert.Equal("structure", Routes.DisplayName("未知值"));
     }
 }

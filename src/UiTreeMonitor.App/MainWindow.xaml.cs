@@ -913,7 +913,7 @@ public partial class MainWindow : Window
             extractors: dlg.Extractors);
     }
 
-    /// <summary>从鼠标捕获结果构建捕获 spec（回放经 ResolveBySpec 的 rid 精确通道重定位，
+    /// <summary>从鼠标捕获结果构建捕获 spec（spec:v3|route=structure；回放经 ResolveBySpec 的 rid 精确通道重定位，
     /// 零模糊评分）。捕获时刻存下元素身份证 RuntimeId——位置升级为身份（回放契约重构方案 §6.2）；
     /// 无 rid 的捕获结果无身份可依，返回空串（调用方不生成定位步骤）。</summary>
     private static string BuildSpecFromCapture(MouseCaptureResult r)
@@ -922,7 +922,7 @@ public partial class MainWindow : Window
         var b = r.BoundingRectangle;
         var rect = b is { } rect2 && rect2.Width > 0 && rect2.Height > 0
             ? $"{rect2.Left},{rect2.Top},{rect2.Right},{rect2.Bottom}" : "";
-        return $"spec:v2|proc={Uri.EscapeDataString(r.ProcessName ?? "")}|pid={r.ProcessId}" +
+        return $"spec:v3|route=structure|proc={Uri.EscapeDataString(r.ProcessName ?? "")}|pid={r.ProcessId}" +
                $"|rid={r.RuntimeId}" +
                $"|autoId={Uri.EscapeDataString(r.AutomationId ?? "")}" +
                $"|name={Uri.EscapeDataString(r.Name ?? "")}|type={r.ControlType}" +
@@ -1777,6 +1777,27 @@ public partial class MainWindow : Window
         try
         {
             var f = Core.Uia.SpecV2.Parse(spec);
+
+            // ★ 旧格式显式拒绝（spec v3 拍板：不做旧格式兼容）——v1/v2 一律失败提示重录，不静默按旧语义执行。
+            if (f.Version != "v3")
+            {
+                var legacyMsg = $"spec 格式过期（{f.Version}；v3 起要求 route 路线声明），请重新录制该任务";
+                Log($"ResolveBySpec: {legacyMsg}（spec: {Trunc(spec, 60)}）");
+                Core.Uia.PlaybackResolve.SetDetail(legacyMsg);
+                return null;
+            }
+            // ★ v3 缺 route 声明（录制端产物不完整）→ 拒绝；pixels 路线不经 UIA 元素定位（走动作回放的
+            //   pixels 通道），进了这个解析器即路线错置 → 拒绝。
+            if (f.Route != Core.Models.Routes.Structure)
+            {
+                var routeMsg = f.Route.Length == 0
+                    ? "spec:v3 缺 route 路线声明（录制产物不完整），请重新录制该步"
+                    : $"route={f.Route} 不经 UIA 元素定位（pixels 路线由动作回放通道执行），请重新录制该步";
+                Log($"ResolveBySpec: {routeMsg}（spec: {Trunc(spec, 60)}）");
+                Core.Uia.PlaybackResolve.SetDetail(routeMsg);
+                return null;
+            }
+
             // 期望矩形（未移动窗口时的窗口枚举线索；移动后失效不惩罚）
             var hasRect = f.HasRect;
             int rl = f.RectLeft, rt = f.RectTop, rr = f.RectRight, rb = f.RectBottom;
