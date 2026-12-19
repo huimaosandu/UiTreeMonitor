@@ -201,8 +201,11 @@ public sealed class MonitorTask : IDisposable
 
                 // 记录：应用值提取规则（@@标记对 / re:正则），有规则时展开为 值1..值N；
                 // lastValues（触发器上下文）保持原始值不受提取影响
-                var records = BuildRecords(now, nodeId, nodePath, values, _config);
-                var sample = new MonitorSample(now, nodeId, nodePath, values, records);
+                // ★ 采样时间戳取"值读出完成"时刻（而非循环起点）：全树捕获耗时数百 ms，
+                //   用起点盖戳会把时间戳前倾整个捕获耗时（实测 ~0.6s），与截图等旁证产物比对错位
+                var readAt = DateTime.Now;
+                var records = BuildRecords(readAt, nodeId, nodePath, values, _config);
+                var sample = new MonitorSample(readAt, nodeId, nodePath, values, records);
                 lock (_lock)
                 {
                     _samples.Add(sample);
