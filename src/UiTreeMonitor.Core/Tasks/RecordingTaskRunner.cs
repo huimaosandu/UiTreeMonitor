@@ -657,11 +657,13 @@ public sealed class RecordingTaskRunner : IDisposable
                 : ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
             if (!shotOk)
                 throw new InvalidOperationException($"截图失败: {shotFile}");
+            node.RunResult = $"已保存 {shotFile}"; // 步骤树灰字列显示真实运行结果（与通知/弹窗同一 RunResult 契约）
             SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last
             AppLog.Write("TASK", $"Screenshot step OK: '{node.ScreenshotName}' → {shotFile}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            node.RunResult = $"失败: {ex.Message}"; // 灰字列同步真实结果——失败时不能还挂着"保存目录"配置文案冒充成功
             throw new InvalidOperationException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
         }
     }

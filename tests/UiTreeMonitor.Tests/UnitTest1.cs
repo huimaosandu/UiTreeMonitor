@@ -869,7 +869,9 @@ public class RecordingTaskTests
             ScreenshotDir = @"D:\uitreemonitor\shots",
         };
         Assert.Equal("📷 截图 保存按钮", shot.DisplayText);
-        Assert.Equal(@"保存于 D:\uitreemonitor\shots", shot.DetailText);
+        Assert.Equal(@"保存目录 D:\uitreemonitor\shots", shot.DetailText); // 未运行=中性配置提示（"保存于"完成时读起来像成功）
+        Assert.Equal("已保存 D:\\uitreemonitor\\shots\\img-1.png",
+            new StepNode { Kind = StepKinds.Screenshot, ScreenshotDir = @"D:\uitreemonitor\shots", RunResult = "已保存 D:\\uitreemonitor\\shots\\img-1.png" }.DetailText); // 跑过=真实运行结果
         Assert.Equal("📷 截图（未配置）", new StepNode { Kind = StepKinds.Screenshot }.DisplayText);
     }
 

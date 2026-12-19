@@ -231,7 +231,7 @@ public sealed class StepNode
         : Kind == StepKinds.Trigger && Trigger is not null
             ? $"超时 {Trigger.TimeoutSec}s" + (Children.Count > 0 ? $"，子步骤 {Children.Count} 个" : "（纯等待点）")
             : Kind == StepKinds.Loop ? $"子步骤 {Children.Count} 个"
-            : Kind == StepKinds.Screenshot ? $"保存于 {ScreenshotDir}"
+            : Kind == StepKinds.Screenshot ? (RunResult.Length > 0 ? RunResult : $"保存目录 {ScreenshotDir}")
             : Kind is StepKinds.Notification or StepKinds.Prompt ? RunResult
             : Kind == StepKinds.Condition ? $"子步骤 {Children.Count} 个（不满足=整段跳过）"
             : Kind == StepKinds.SetVar ? $"存入变量 {{{VarName}}}"
