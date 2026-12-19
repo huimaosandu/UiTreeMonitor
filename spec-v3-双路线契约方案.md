@@ -23,6 +23,7 @@
 | 2 | coord:v1 步骤存的是屏幕绝对坐标，窗口挪动/分辨率变化后照点，点空静默 | `MainWindow.ResolveBySpec:1766` 起的 coord 通道；方案文档 6.5 已列"coord 相对化"但未带路线语义 |
 | 3 | 路线混用无声明：spec:v2 元素步骤与 coord 步骤在 StepNode 里只靠定位串前缀隐式区分，runner 不知道自己"应该"走哪条路线、何时该拒跑 | `RecordingTask.cs:59`（ElementSpec/coord 同字段混存） |
 | 4 | 像素路线在本仓库已有半套能力：`ScreenCapture.CaptureRegion/CaptureWindow`（含黑图判定、最小化预检），但只服务于截图步骤，未进入定位契约 | `src/UiTreeMonitor.Core/Uia/ScreenCapture.cs` |
+| 5 | **实测（2026-12-19，uamcp）**："WDM 扩束镜光斑检测软件"（`TkTopLevel`，tkinter）action_count=0（全树 104 节点、可操作控件 0）判 pixels，**整窗抓图直接成功**（1920×1032 全内容可辨）——找窗（EnumWindows+标题）、锚点 rect、PrintWindow 离屏抓图全程不经 UIA，pixels 路线对 UIA 贫瘠窗口全链路可行 | uamcp probe_view hwnd 58014290，route=pixels + 内联整窗图 |
 
 **推断**：缺的不是又一轮定位修复，是"路线"这个维度在契约里不存在——录制端没法声明"这步只有像素能做"，运行端没法声明"像素锚点不对就拒跑"。
 
@@ -50,7 +51,8 @@ spec:v3|route=pixels|title=<窗口标题>|winrect=<l,t,w,h>|at=<rx,ry>|proc=<进
 - v3 增量：**rid（RuntimeId）入 spec 作第三身份**。rid 的价值边界（2026-12-19 与 uamcp 对照后厘清）：
   - path+sig 是结构哈希，跨重启持久（结构没变就命中）——**持久化不靠 rid**；
   - rid 补的是 path+sig 的原理性盲区：**同实例内 identical 兄弟换位**（列表重排后 path+sig 原样命中另一条同款第 5 行，校验通过但元素已不是捕的那个；rid 认实例本身，能识破）。仅同进程实例内有效；
-  - 附带 O(1) 直锚（FindByRuntimeId 免逐层验签），无人值守高频重跑同一存活实例时受益。
+  - 附带加速（口径修正，2026-12-19）：仅 **hwnd 编码的 rid**（Win32 控件 `[0x2, hwnd, objectId,…]`）能 `ElementFromHandle` 直锚，省逐层验签（约 2-10ms → 0.3-1ms，绝对值小，**不构成采用理由**）；框架元素（WPF/Qt 的 `[42,…]` 不透明 rid）反而要按 rid 做后代搜索，可能比逐层走树更慢。
+  - **rid 命中 ≠ 放行（防 hwnd 回收误指）**：旧进程退出后 OS 可能给新进程回收同一 hwnd 值，旧 rid 会命中新窗口里的**另一个控件**。铁律：rid 直锚只产生候选，命中后**仍须过叶子层 sig 校验**，不过 → 退回逐层 path+sig 按三态判定。唯一漏网（hwnd 恰好被复用 + 结构相同 + 目标为同款兄弟）概率趋零且后果不劣于不用 rid 的现状。
   - **定位：建议性加速锚**——先按 rid 直锚，命中升 verified；不命中（含跨重启 rid 变化）退回逐层 path+sig 校验链，三态语义不变，**绝不单独依赖 rid**（RuntimeId 跨进程重启不保证稳定）。捕获端 `spec:v2|…|rid=…` 已在存 rid，边际成本小；若判定 identical 换位盲区不值得养，砍掉 rid 亦成立（代价=列表类目标重排场景的静默换位残余风险）。
 
 ### 3.3 pixels 路线：窗口锚点 + 动作点 + 双层像素指纹
