@@ -1972,6 +1972,18 @@ public partial class RecordingPanel : UserControl
     private void RecPanel_Unloaded(object sender, RoutedEventArgs e) =>
         AppLog.EntryWritten -= OnRunLogEntry; // 面板卸载必须退订，否则泄漏+重复追加
 
+    private void RecPanel_Loaded(object sender, RoutedEventArgs e)
+    {
+        // TabControl 每次切页都会卸载/重挂 TabItem 内容：切走时 Unloaded 已退订，
+        // 切回来必须按当前开合状态重新订阅，否则日志栏可见却不再收新行（"日志不显示了"的真因）。
+        if (LogPanel.Visibility == Visibility.Visible)
+        {
+            AppLog.EntryWritten -= OnRunLogEntry; // 先退再订，防极端时序下重复追加
+            AppLog.EntryWritten += OnRunLogEntry;
+            OnRunLogEntry($"—— 日志栏恢复订阅（{DateTime.Now:HH:mm:ss}）——{Environment.NewLine}");
+        }
+    }
+
     // ==== 步骤树（TreeView 绑定 + 右键编辑） ====
 
     /// <summary>步骤行的执行状态（颜色标注用）。</summary>

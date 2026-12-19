@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Unloaded="RecPanel_Unloaded"
+             Loaded="RecPanel_Loaded"
              Margin="8">
     <UserControl.Resources>
         <!-- 必须先于 TreeView 的 StaticResource 引用定义（定义在 TreeView.Resources 内会因解析顺序找不到） -->
@@ -38,7 +39,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition x:Name="LogRow" Height="180"/>
+            <RowDefinition x:Name="LogRow" Height="0"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
