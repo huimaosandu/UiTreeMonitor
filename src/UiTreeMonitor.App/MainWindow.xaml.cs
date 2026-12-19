@@ -13,6 +13,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using WinForms = System.Windows.Forms; // 托盘 NotifyIcon/ContextMenuStrip（别名避免与 WPF 类型冲突）
 using AccessibilityInsights.SharedUx.Enums;
 using AccessibilityInsights.SharedUx.Highlighting;
 using Axe.Windows.Actions;
@@ -216,6 +217,98 @@ public partial class MainWindow : Window
         {
             entry.Hotkey = hk;
             RegisterTaskHotkey(entry);
+        }
+    }
+
+    // ==== 系统托盘（❌ 不退出只隐藏；左键打开，右键菜单：打开/退出 + 任务列表点击启动） ====
+
+    private WinForms.NotifyIcon? _trayIcon;
+    private bool _trayHintShown; // 首次最小化只气泡提示一次
+    private bool _trayExit;      // 托盘"退出软件"置位：OnClosing 放行真关闭（否则 ❌ 与 Close 都被拦）
+
+    /// <summary>初始化托盘图标（ctor 调用一次；图标取打包资源 app.ico）。</summary>
+    private void InitTrayIcon()
+    {
+        try
+        {
+            var icon = System.Drawing.SystemIcons.Application;
+            try
+            {
+                var s = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/app.ico")).Stream;
+                icon = new System.Drawing.Icon(s);
+            }
+            catch { /* 资源缺失回落系统图标 */ }
+            _trayIcon = new WinForms.NotifyIcon
+            {
+                Icon = icon,
+                Text = "UiTreeMonitor",
+                Visible = true,
+                ContextMenuStrip = new WinForms.ContextMenuStrip(),
+            };
+            _trayIcon.MouseClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) RestoreFromTray(); };
+            _trayIcon.MouseDoubleClick += (_, _) => RestoreFromTray();
+            _trayIcon.ContextMenuStrip.Opening += (_, _) => RebuildTrayMenu(); // 每次打开重建：任务/状态/热键取实时值
+            RebuildTrayMenu();
+        }
+        catch (Exception ex) { Log($"Tray init failed: {ex.Message}"); }
+    }
+
+    /// <summary>重建托盘右键菜单：打开软件 / 退出软件 / 分隔线 / 录制任务（名称+热键+状态，点击启动）。</summary>
+    private void RebuildTrayMenu()
+    {
+        if (_trayIcon?.ContextMenuStrip is not { } menu) return;
+        menu.Items.Clear();
+        menu.Items.Add("打开软件", null, (_, _) => RestoreFromTray());
+        menu.Items.Add("退出软件", null, (_, _) => ExitFromTray());
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        foreach (var entry in _recTaskEntries)
+        {
+            var running = entry.Runner is not null
+                && entry.Runner.Snapshot.State is Core.Tasks.RecTaskRunState.Running
+                    or Core.Tasks.RecTaskRunState.WaitingTimer
+                    or Core.Tasks.RecTaskRunState.WaitingTrigger;
+            var hotkey = entry.Hotkey.Length > 0 ? entry.Hotkey : "无热键";
+            var item = new WinForms.ToolStripMenuItem($"　{entry.Name}　[{hotkey}]　{(running ? "● 运行中" : "○ 空闲")}")
+            {
+                Enabled = !running, // 运行中禁止再启动（热键路径由 StartRecTask 自行拦截）
+            };
+            var captured = entry;
+            item.Click += (_, _) => Dispatcher.BeginInvoke(() => StartRecTask(captured));
+            menu.Items.Add(item);
+        }
+    }
+
+    /// <summary>托盘恢复窗口（左键单击 / 双击 / 菜单"打开软件"）。</summary>
+    private void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    /// <summary>托盘"退出软件"：摘托盘图标 → 放行 Close → Closed 统一清理退出。</summary>
+    private void ExitFromTray()
+    {
+        try { if (_trayIcon is not null) _trayIcon.Visible = false; } catch { }
+        _trayExit = true;
+        Close();
+    }
+
+    /// <summary>❌ 不退出：隐藏到托盘（真退出只走托盘"退出软件"）；首次隐藏气泡提示一次。</summary>
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_trayExit) { base.OnClosing(e); return; }
+        e.Cancel = true;
+        Hide(); // 热键（窗口句柄仍存活）与回放任务不受影响
+        if (!_trayHintShown && _trayIcon is not null)
+        {
+            _trayHintShown = true;
+            try
+            {
+                _trayIcon.ShowBalloonTip(2000, "UiTreeMonitor",
+                    "已最小化到系统托盘：左键点图标打开；右键菜单可启动任务或退出软件。", WinForms.ToolTipIcon.Info);
+            }
+            catch { /* 气泡失败不影响隐藏 */ }
         }
     }
 
@@ -567,6 +660,7 @@ public partial class MainWindow : Window
 
         RefreshWindows();
         InitRecordingTaskList(); // 任务管理 tab：录制任务列表 + 500ms 状态刷新
+        InitTrayIcon();          // 系统托盘：❌ 隐藏不退出，右键菜单启动任务
 
         _drainTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _drainTimer.Tick += (_, _) => DrainCaptureQueue();
@@ -574,6 +668,7 @@ public partial class MainWindow : Window
 
         Closed += (_, _) =>
         {
+            try { if (_trayIcon is not null) { _trayIcon.Visible = false; _trayIcon.Dispose(); } } catch { }
             _mouseCapture.Stop();
             HollowHighlightDriver.ClearAllHighlighters(); // 原版退出时清理全部高亮器
             _scheduler.Dispose();
