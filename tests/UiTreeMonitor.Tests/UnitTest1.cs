@@ -1875,3 +1875,146 @@ public class PixelRouteChecksTests
         Assert.Null(ok);
     }
 }
+
+/// <summary>pixels 触发器纯逻辑（spec-v3-双路线契约方案 §3.5 阶段④）：
+/// 帧差基线比较（BGRA 逐像素、通道容差、光标噪音地板）、去抖状态机、邻域矩形换算。
+/// 采集（PrintWindow）与轮询循环是屏幕/COM 边界，不在单测范围（真机验证）。</summary>
+public class PixelTriggerTests
+{
+    private static byte[] Frame(params byte[] bgra) => bgra;
+
+    [Fact]
+    public void ChangedRatio_IdenticalFrames_IsZero()
+    {
+        var f = Frame(10, 20, 30, 255, 40, 50, 60, 255);
+        var (ok, ratio, _) = PixelTriggerChecks.ChangedRatio(f, f);
+        Assert.True(ok);
+        Assert.Equal(0.0, ratio);
+    }
+
+    [Fact]
+    public void ChangedRatio_AllPixelsChanged_IsOne()
+    {
+        // 60 像素全变（> 48 噪音地板，不会被地板抹零）
+        var a = new byte[4 * 60];
+        var b = new byte[4 * 60];
+        for (var i = 0; i < 60; i++)
+        {
+            a[4 * i] = 0; a[4 * i + 1] = 0; a[4 * i + 2] = 0; a[4 * i + 3] = 255;
+            b[4 * i] = 255; b[4 * i + 1] = 255; b[4 * i + 2] = 255; b[4 * i + 3] = 255;
+        }
+        var (ok, ratio, _) = PixelTriggerChecks.ChangedRatio(a, b);
+        Assert.True(ok);
+        Assert.Equal(1.0, ratio);
+    }
+
+    [Fact]
+    public void ChangedRatio_NoiseWithinChannelTolerance_NotCounted()
+    {
+        // 通道容差（默认 8）：压缩噪点/轻微抖动不算变化——半帧小噪声 → 占比 0
+        var a = new byte[4 * 200];
+        var b = new byte[4 * 200];
+        for (var i = 0; i < 200; i++)
+        {
+            a[4 * i] = 100; a[4 * i + 1] = 100; a[4 * i + 2] = 100; a[4 * i + 3] = 255;
+            b[4 * i] = 105; b[4 * i + 1] = 104; b[4 * i + 2] = 106; b[4 * i + 3] = 255; // 每通道 ≤5
+        }
+        var (ok, ratio, _) = PixelTriggerChecks.ChangedRatio(a, b);
+        Assert.True(ok);
+        Assert.Equal(0.0, ratio);
+    }
+
+    [Fact]
+    public void ChangedRatio_BelowNoiseFloor_CountsAsUnchanged()
+    {
+        // 光标噪音地板（拍板风险#6 三件兜之一）：变化像素 < 地板（默认 48）= 光标划过级噪声 → 按 0 记
+        var a = new byte[4 * 100];
+        var b = new byte[4 * 100];
+        Array.Copy(a, b, a.Length);
+        for (var i = 0; i < 10; i++) b[4 * i + 1] = 250; // 仅 10 个像素变化（< 48 地板）
+        var (ok, ratio, reason) = PixelTriggerChecks.ChangedRatio(a, b);
+        Assert.True(ok);
+        Assert.Equal(0.0, ratio);
+        Assert.Contains("噪音地板", reason);
+    }
+
+    [Fact]
+    public void ChangedRatio_UnreadableFrames_NotOk()
+    {
+        // 不可判（基线缺失/长度不一致）：Ok=false——调用方按拍板只降 warning 记账，不判 fail
+        var (ok1, _, reason1) = PixelTriggerChecks.ChangedRatio(null, Frame(1, 2, 3, 255));
+        Assert.False(ok1);
+        Assert.NotNull(reason1);
+        var (ok2, _, _) = PixelTriggerChecks.ChangedRatio(Frame(1, 2, 3, 255), Frame(1, 2, 3, 255, 4, 5, 6, 255));
+        Assert.False(ok2);
+    }
+
+    [Fact]
+    public void NeighborhoodRect_CenteredAndClippedToWindow()
+    {
+        // 窗内正常点：at±32 邻域（64x64）
+        var (x, y, w, h) = PixelTriggerChecks.NeighborhoodRect(800, 600, 400, 300);
+        Assert.Equal(400 - 32, x);
+        Assert.Equal(300 - 32, y);
+        Assert.Equal(64, w);
+        Assert.Equal(64, h);
+
+        // 靠边点：邻域裁到窗内，不出窗、面积 ≥1
+        (x, y, w, h) = PixelTriggerChecks.NeighborhoodRect(800, 600, 2, 599);
+        Assert.Equal(0, x);
+        Assert.Equal(600, y + h); // 底边贴齐窗底（ exclusive 上界）
+        Assert.True(w > 0 && h > 0);
+
+        // 邻域比窗口还小（微型窗）：整个窗口
+        (x, y, w, h) = PixelTriggerChecks.NeighborhoodRect(20, 10, 10, 5);
+        Assert.Equal(0, x);
+        Assert.Equal(0, y);
+        Assert.Equal(20, w);
+        Assert.Equal(10, h);
+    }
+
+    [Fact]
+    public void DebounceCounter_FiresOnlyAfterConsecutiveOverThreshold()
+    {
+        // 默认去抖=连续 2 次超阈才触发（拍板 §3.5）
+        var d = new PixelTriggerChecks.DebounceCounter(required: 2);
+        Assert.False(d.Feed(true));  // 第 1 次超阈：还不够
+        Assert.False(d.Feed(false)); // 掉回阈下：计数清零
+        Assert.False(d.Feed(true));
+        Assert.True(d.Feed(true));   // 连续第 2 次：触发
+
+        // 触发后计数清零（同一基线上再次连续超阈需重新去抖）
+        Assert.False(d.Feed(true));
+        Assert.True(d.Feed(true));
+    }
+
+    [Fact]
+    public void DebounceCounter_RequiredOne_FiresImmediately()
+    {
+        var d = new PixelTriggerChecks.DebounceCounter(required: 1);
+        Assert.True(d.Feed(true));
+        Assert.False(d.Feed(false));
+        Assert.True(d.Feed(true));
+    }
+
+    [Fact]
+    public void ElementTriggerSpec_PixelsFields_CloneAndIsPixels()
+    {
+        // pixels 帧差通道配置（Clone 漏字段=保存即静默丢配置——模型纪律）
+        var t = new ElementTriggerSpec
+        {
+            ElementSpec = "spec:v3|route=pixels|title=abc|winrect=0,0,800,600|at=100,50",
+            PixelsThresholdPct = 2.5,
+            PixelsDebounce = 3,
+        };
+        Assert.True(t.IsPixels);
+        var c = t.Clone();
+        Assert.Equal(2.5, c.PixelsThresholdPct);
+        Assert.Equal(3, c.PixelsDebounce);
+        Assert.True(c.IsPixels);
+
+        // 元素属性通道：structure spec → IsPixels=false，pixels 参数不参与判定
+        var el = new ElementTriggerSpec { ElementSpec = "spec:v3|route=structure|path=0" };
+        Assert.False(el.IsPixels);
+    }
+}

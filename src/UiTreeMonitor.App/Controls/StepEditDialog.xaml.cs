@@ -1,8 +1,11 @@
 // 步骤编辑弹窗：按 Kind 显示循环/延时/定时/触发器配置区，写回 StepNode
 // 触发器目标元素由蓝框烧杯捕获（随鼠标捕获/录制中悬停点烧杯），弹窗只读展示 + 实时读值验证
+// pixels 帧差通道（spec v3 阶段④）：监控点由"取鼠标落点"现取（窗口标题+winrect+相对点），阈值/去抖可调
 using System;
+using System.Threading.Tasks;
 using System.Windows;
 using UiTreeMonitor.Core.Models;
+using UiTreeMonitor.Core.Uia;
 
 namespace UiTreeMonitor.App.Controls;
 
@@ -60,7 +63,7 @@ public partial class StepEditDialog : Window
             StepKinds.Loop => "运行到此步重复执行子步骤，直到结束条件满足；每轮间隔可调",
             StepKinds.Delay => "运行到此步暂停指定时长后继续",
             StepKinds.Timer => "运行到此步等待到指定时刻再继续；时刻已过=立即继续",
-            StepKinds.Trigger => "轮询监控目标元素属性，条件满足后执行其子步骤；超时=该步失败并中止任务",
+            StepKinds.Trigger => "轮询监控目标（元素属性 / pixels 帧差），条件满足后执行其子步骤；超时=该步失败并中止任务",
             StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {last}",
             StepKinds.Notification => "运行到此步右下角弹 Windows 式通知，任务继续不等待",
             StepKinds.Prompt => "运行到此步暂停任务、弹窗等待用户应答；用户点取消=该步失败、任务中止",
@@ -125,6 +128,18 @@ public partial class StepEditDialog : Window
                 LblElementName.Text = string.IsNullOrEmpty(name) ? "(未指定)" : name;
                 LblElementSpec.Text = spec;
                 _elementSpecUsed = spec;
+                // pixels 帧差通道反填（spec v3 阶段④）：route=pixels → 通道切 pixels、阈值/去抖/监控点回显
+                var isPixels = StepRoutes.FromSpec(spec) == Routes.Pixels;
+                CboTriggerChannel.SelectedIndex = isPixels ? 1 : 0;
+                if (isPixels && t is not null)
+                {
+                    _pixelsSpecUsed = spec;
+                    TxtPixelsThreshold.Text = t.PixelsThresholdPct.ToString("0.###");
+                    TxtPixelsDebounce.Text = t.PixelsDebounce.ToString();
+                    var pf = SpecV2.Parse(spec);
+                    _pixelsTitle = pf.Title;
+                    LblPixelsTarget.Text = $"监控点：「{pf.Title}」 @({pf.AtX},{pf.AtY})（录制时窗 {pf.WinWidth}x{pf.WinHeight}）";
+                }
                 CboProperty.SelectedIndex = (t?.Property ?? "Value") switch
                 {
                     "Name" => 1, "RangeValue" => 2, "ToggleState" => 3, "ExpandCollapseState" => 4, "IsEnabled" => 5, _ => 0,
@@ -211,6 +226,60 @@ public partial class StepEditDialog : Window
 
     /// <summary>实际使用的元素 spec（编辑已有触发器时优先其保存值）。</summary>
     private string _elementSpecUsed = "";
+
+    // ==== pixels 帧差通道（spec v3 阶段④）====
+    /// <summary>pixels 监控点 spec（spec:v3|route=pixels|title=|winrect=|at=，"取鼠标落点"现取或编辑回显）。</summary>
+    private string _pixelsSpecUsed = "";
+    /// <summary>pixels 监控窗口标题（快照展示）。</summary>
+    private string _pixelsTitle = "";
+
+    /// <summary>监控通道切换：元素属性区 / pixels 帧差区二选一。
+    /// ★ XAML 里 CboTriggerChannel 无默认 SelectedIndex 之外的构造期触发问题，但 InitializeComponent
+    ///   解析 IsSelected="True" 时仍会触发本事件——后续控件尚未创建 → 构造期放行。</summary>
+    private void CboTriggerChannel_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (PnlTriggerElement is null || PnlTriggerPixels is null) return;
+        var pixels = CboTriggerChannel.SelectedIndex == 1;
+        PnlTriggerElement.Visibility = pixels ? Visibility.Collapsed : Visibility.Visible;
+        PnlTriggerPixels.Visibility = pixels ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>"取鼠标落点"：3 秒倒计时（弹窗仍挡着自己界面，用户把鼠标移到目标位置）→
+    /// 取光标所在顶层窗口（标题+rect）与相对坐标，构建 pixels spec。</summary>
+    private async void BtnPickPixelsPoint_Click(object sender, RoutedEventArgs e)
+    {
+        BtnPickPixelsPoint.IsEnabled = false;
+        TxtError.Foreground = System.Windows.Media.Brushes.DarkOrange;
+        try
+        {
+            for (var i = 3; i >= 1; i--)
+            {
+                TxtError.Text = $"{i} 秒内把鼠标移到要监控的位置…";
+                await Task.Delay(1000);
+            }
+            var (x, y) = PixelRouteWin32.CursorPosition();
+            var (hwnd, title, l, t, w, h) = PixelRouteWin32.WindowAtPoint(x, y);
+            if (hwnd == IntPtr.Zero)
+            {
+                TxtError.Text = "该位置没有窗口（桌面空白），未取监控点";
+                return;
+            }
+            _pixelsSpecUsed = $"spec:v3|route=pixels|title={Uri.EscapeDataString(title)}|winrect={l},{t},{w},{h}|at={x - l},{y - t}";
+            _pixelsTitle = title;
+            LblPixelsTarget.Text = $"监控点：「{title}」 @({x - l},{y - t})（当前窗 {w}x{h}）";
+            TxtError.Foreground = System.Windows.Media.Brushes.Green;
+            TxtError.Text = "已取监控点";
+        }
+        catch (Exception ex)
+        {
+            TxtError.Foreground = System.Windows.Media.Brushes.Red;
+            TxtError.Text = $"取监控点失败: {ex.Message}";
+        }
+        finally
+        {
+            BtnPickPixelsPoint.IsEnabled = true;
+        }
+    }
 
     /// <summary>读取当前值：按烧杯捕获的元素定位实时读取，验证定位与条件配置。</summary>
     private void BtnReadCurrent_Click(object sender, RoutedEventArgs e)
@@ -408,8 +477,29 @@ public partial class StepEditDialog : Window
                 break;
 
             case StepKinds.Trigger:
-                if (string.IsNullOrEmpty(_elementSpecUsed)) { TxtError.Text = "目标元素未捕获（录制/捕获中点蓝框烧杯按钮）"; return; }
                 if (!int.TryParse(TxtTimeout.Text, out var to) || to < 0) { TxtError.Text = "超时须为 ≥0 的整数（秒）"; return; }
+                if (CboTriggerChannel.SelectedIndex == 1)
+                {
+                    // pixels 帧差通道（spec v3 阶段④）：监控点 spec + 阈值/去抖
+                    if (string.IsNullOrEmpty(_pixelsSpecUsed))
+                    { TxtError.Text = "请先点「取鼠标落点」选定监控点（3 秒内移到目标位置）"; return; }
+                    if (!double.TryParse(TxtPixelsThreshold.Text.Trim(), out var th) || th <= 0 || th > 100)
+                    { TxtError.Text = "变化阈值须为 (0,100] 的百分比数值"; return; }
+                    if (!int.TryParse(TxtPixelsDebounce.Text, out var db) || db < 1)
+                    { TxtError.Text = "去抖须为 ≥1 的整数（连续超阈采样次数）"; return; }
+                    _node.Trigger = new ElementTriggerSpec
+                    {
+                        ElementSpec = _pixelsSpecUsed,
+                        ElementName = $"「{_pixelsTitle}」",
+                        Property = "FrameDiff",   // pixels 通道无 UIA 属性：占位值，运行端按 IsPixels 分流
+                        Condition = "Changed",
+                        TimeoutSec = to,
+                        PixelsThresholdPct = th,
+                        PixelsDebounce = db,
+                    };
+                    break;
+                }
+                if (string.IsNullOrEmpty(_elementSpecUsed)) { TxtError.Text = "目标元素未捕获（录制/捕获中点蓝框烧杯按钮）"; return; }
                 var cond = CboCondition.SelectedIndex switch
                 {
                     1 => "NotEquals", 2 => "Contains", 3 => "Changed", 4 => "Greater", 5 => "Less", _ => "Equals",

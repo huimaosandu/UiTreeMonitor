@@ -121,6 +121,66 @@ public static class ScreenCapture
 
     private const uint PwRenderFullContent = 0x2; // PW_RENDERFULLCONTENT：含 DX/GPU 直出内容（Win8.1+）
 
+    /// <summary>窗口指定区域离屏取帧（pixels 触发器采样用，不出文件）：PrintWindow 离屏渲染整窗后
+    /// 裁剪区域，返回 BGRA 字节（Format32bppArgb LockBits 直出，供帧差基线比较）。
+    /// 黑帧（亮度均值/黑占比双阈）按失败返回原因——GPU 窗口离屏黑帧是采样环境问题，不是画面没变。
+    /// 遮挡/非前台均可拍到目标本身（离屏渲染不经过屏幕合成），帧差触发器天然免疫遮挡误刺激（验收负例6）。</summary>
+    public static (bool Ok, byte[]? Bgra, string Reason) CaptureWindowPixels(IntPtr hwnd, Rectangle rect)
+    {
+        try
+        {
+            if (rect.Width <= 0 || rect.Height <= 0)
+                return (false, null, $"采样区域无效（{rect.Width}x{rect.Height}）");
+            if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var win))
+                return (false, null, "目标窗口句柄无效（GetWindowRect 失败）");
+            var iconicMsg = MinimizedReason(hwnd);
+            if (iconicMsg != null)
+                return (false, null, iconicMsg);
+
+            var winRect = Rectangle.FromLTRB(win.Left, win.Top, win.Right, win.Bottom);
+            var crop = new Rectangle(rect.X - winRect.X, rect.Y - winRect.Y, rect.Width, rect.Height);
+            if (!winRect.Contains(crop))
+                return (false, null, $"采样区域超出窗口范围（区域 {crop.X},{crop.Y} {crop.Width}x{crop.Height} / 窗口 {winRect.Width}x{winRect.Height}）");
+
+            using var full = new Bitmap(winRect.Width, winRect.Height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(full))
+            {
+                var hdc = g.GetHdc();
+                try
+                {
+                    if (!PrintWindow(hwnd, hdc, PwRenderFullContent))
+                        return (false, null, "PrintWindow 调用失败（目标窗口拒绝离屏渲染）");
+                }
+                finally
+                {
+                    g.ReleaseHdc(hdc);
+                }
+            }
+
+            using var shot = full.Clone(crop, PixelFormat.Format32bppArgb);
+            var (mean, darkRatio) = SampleBrightness(shot);
+            if (mean < BlackMeanThreshold && darkRatio >= BlackRatioThreshold)
+                return (false, null, $"窗口内容渲染为全黑（亮度均值 {mean:F1}、黑占比 {darkRatio:P0}）");
+
+            var bounds = new Rectangle(0, 0, shot.Width, shot.Height);
+            var data = shot.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                var bytes = new byte[data.Stride * shot.Height];
+                System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+                return (true, bytes, "");
+            }
+            finally
+            {
+                shot.UnlockBits(data);
+            }
+        }
+        catch (Exception ex)
+        {
+            return (false, null, $"离屏取帧失败: {ex.Message}");
+        }
+    }
+
     /// <summary>目标元素所在顶层窗已最小化时返回原因文案（null=未最小化）。
     /// 传入句柄常是子窗口句柄（UIA NativeWindowHandle 多为元素自身/子窗）：子窗的 IsIconic 恒为 false
     /// （只有顶层窗会"iconic"），必须上溯 GA_ROOT 检查——漏检时 PrintWindow 对最小化窗口必然失败

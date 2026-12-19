@@ -57,6 +57,82 @@ public static class PixelRouteChecks
     public static int PhysicalY(SpecFields f, int curTop) => curTop + f.AtY;
 }
 
+/// <summary>pixels 触发器纯逻辑（spec-v3-双路线契约方案 §3.5 阶段④）：
+/// 帧差基线比较 + 去抖状态机 + 邻域矩形换算。无 Win32/COM 依赖，可单测。
+/// 拍板（2026-12-19）：帧差指纹判断不通过/不可判一律只降 warning 记账，不判 fail——
+/// 漏报=少触发一次采集、误报=多触发一次，都只是触发时机问题，绝不产生失败状态。</summary>
+public static class PixelTriggerChecks
+{
+    /// <summary>单通道容差：每通道差 ≤ 此值视为未变（压缩噪点/轻微渲染抖动）。</summary>
+    public const int ChannelTolerance = 8;
+
+    /// <summary>光标噪音地板（像素数）：变化像素数低于它按"未变化"记——
+    /// 鼠标光标划过邻域约 20-40 像素，低于地板的变化视为光标噪音（uamcp 同款思路）。</summary>
+    public const int NoiseFloorPixels = 48;
+
+    /// <summary>动作点邻域半径（像素）：默认监控 64x64 区域（动作点 ±32）。</summary>
+    public const int NeighborhoodRadius = 32;
+
+    /// <summary>两帧 BGRA 像素比较（同尺寸）：返回 (可判, 变化像素占比, 不可判原因/噪音地板说明)。
+    /// 不可判（基线缺失/长度不一致）→ Ok=false，调用方按拍板只记 warning 不判 fail。</summary>
+    public static (bool Ok, double Ratio, string? Note) ChangedRatio(byte[]? baseline, byte[]? current)
+    {
+        if (baseline is null || current is null || baseline.Length == 0)
+            return (false, 0, "基线帧缺失（尚未采到可用的基线画面）");
+        if (baseline.Length != current.Length)
+            return (false, 0, $"两帧长度不一致（基线 {baseline.Length}B，当前 {current.Length}B），窗口尺寸在等待期间变了？");
+        var total = baseline.Length / 4;
+        if (total == 0) return (false, 0, "空帧");
+        int changed = 0;
+        for (var i = 0; i < baseline.Length; i += 4)
+        {
+            if (Math.Abs(baseline[i] - current[i]) > ChannelTolerance
+                || Math.Abs(baseline[i + 1] - current[i + 1]) > ChannelTolerance
+                || Math.Abs(baseline[i + 2] - current[i + 2]) > ChannelTolerance)
+                changed++;
+        }
+        if (changed < NoiseFloorPixels)
+            return (true, 0, $"变化 {changed} 像素 < 噪音地板 {NoiseFloorPixels}（光标划过级噪声，按未变化记）");
+        return (true, changed / (double)total, null);
+    }
+
+    /// <summary>动作点邻域矩形（窗内坐标，动作点 ± 半径裁到窗内；微型窗=整个窗口）。</summary>
+    public static (int X, int Y, int Width, int Height) NeighborhoodRect(
+        int winWidth, int winHeight, int atX, int atY, int radius = NeighborhoodRadius)
+    {
+        var x = Math.Max(0, atX - radius);
+        var y = Math.Max(0, atY - radius);
+        var w = Math.Min(winWidth, atX + radius) - x;
+        var h = Math.Min(winHeight, atY + radius) - y;
+        return (x, y, Math.Max(1, w), Math.Max(1, h));
+    }
+
+    /// <summary>去抖状态机（§3.5：连续 N 次采样均超阈才算触发；默认 N=2）。
+    /// 阈下采样清零计数；触发后清零（同一基线上再次触发需重新连续超阈）。</summary>
+    public sealed class DebounceCounter
+    {
+        private readonly int _required;
+        private int _streak;
+
+        public DebounceCounter(int required) => _required = Math.Max(1, required);
+
+        /// <summary>当前连续超阈计数（日志展示"去抖 N/M"用；触发后清零）。</summary>
+        public int Streak => _streak;
+
+        /// <summary>喂入一次采样结果（是否超阈）；返回 true=去抖命中（该触发了）。</summary>
+        public bool Feed(bool overThreshold)
+        {
+            _streak = overThreshold ? _streak + 1 : 0;
+            if (_streak >= _required)
+            {
+                _streak = 0;
+                return true;
+            }
+            return false;
+        }
+    }
+}
+
 /// <summary>Win32 窗口查询（pixels 锚点专用：标题找窗 / 点所在窗 / 矩形 / 前台化 / 落点遮挡）。</summary>
 public static class PixelRouteWin32
 {
@@ -96,6 +172,8 @@ public static class PixelRouteWin32
     private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")]
     private static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
 
     private const uint GaRoot = 2;
     private const int SwRestore = 9;
@@ -143,6 +221,13 @@ public static class PixelRouteWin32
         if (root == IntPtr.Zero) return default;
         var (ok, l, t, w, h) = GetRect(root);
         return ok ? (root, GetTitle(root), l, t, w, h) : default;
+    }
+
+    /// <summary>当前鼠标屏幕坐标（pixels 触发器"取鼠标落点"用）。</summary>
+    public static (int X, int Y) CursorPosition()
+    {
+        if (GetCursorPos(out var p)) return (p.X, p.Y);
+        return (0, 0);
     }
 
     /// <summary>把目标窗提到前台（拍板采纳的动作前置步骤）：最小化先恢复 → SetForegroundWindow →

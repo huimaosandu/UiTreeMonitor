@@ -185,39 +185,69 @@
                            ToolTipService.ShowDuration="30000"/>
             </StackPanel>
 
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="监控属性：" Style="{StaticResource FieldLabel}" Margin="0,0,6,8"/>
-            <ComboBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="CboProperty" Margin="0,0,0,8">
-                <ComboBoxItem Content="Value（ValuePattern 值）" IsSelected="True"/>
-                <ComboBoxItem Content="Name（元素名称）"/>
-                <ComboBoxItem Content="RangeValue（数值）"/>
-                <ComboBoxItem Content="ToggleState（开关状态）"/>
-                <ComboBoxItem Content="ExpandCollapseState（展开状态）"/>
-                <ComboBoxItem Content="IsEnabled（是否启用）"/>
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="监控通道：" Style="{StaticResource FieldLabel}" Margin="0,0,6,8"/>
+            <ComboBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="CboTriggerChannel" Margin="0,0,0,8"
+                      SelectionChanged="CboTriggerChannel_SelectionChanged">
+                <ComboBoxItem Content="元素属性（UIA）" IsSelected="True"/>
+                <ComboBoxItem Content="pixels 帧差（离屏采样，UIA 贫瘠窗口用）"/>
             </ComboBox>
 
-            <TextBlock Grid.Row="2" Grid.Column="0" Text="触发条件：" Style="{StaticResource FieldLabel}" Margin="0,0,6,8"/>
-            <ComboBox Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" x:Name="CboCondition" Margin="0,0,0,8">
-                <ComboBoxItem Content="等于" IsSelected="True"/>
-                <ComboBoxItem Content="不等于"/>
-                <ComboBoxItem Content="包含"/>
-                <ComboBoxItem Content="发生变化"/>
-                <ComboBoxItem Content="大于（数值比较）"/>
-                <ComboBoxItem Content="小于（数值比较）"/>
-            </ComboBox>
+            <!-- 元素属性通道：监控属性 / 触发条件 / 期望值 -->
+            <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" x:Name="PnlTriggerElement">
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock Text="监控属性：" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="CboProperty" DockPanel.Dock="Right" Width="230" Margin="6,0,0,0">
+                        <ComboBoxItem Content="Value（ValuePattern 值）" IsSelected="True"/>
+                        <ComboBoxItem Content="Name（元素名称）"/>
+                        <ComboBoxItem Content="RangeValue（数值）"/>
+                        <ComboBoxItem Content="ToggleState（开关状态）"/>
+                        <ComboBoxItem Content="ExpandCollapseState（展开状态）"/>
+                        <ComboBoxItem Content="IsEnabled（是否启用）"/>
+                    </ComboBox>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock Text="触发条件：" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="CboCondition" DockPanel.Dock="Right" Width="230" Margin="6,0,0,0">
+                        <ComboBoxItem Content="等于" IsSelected="True"/>
+                        <ComboBoxItem Content="不等于"/>
+                        <ComboBoxItem Content="包含"/>
+                        <ComboBoxItem Content="发生变化"/>
+                        <ComboBoxItem Content="大于（数值比较）"/>
+                        <ComboBoxItem Content="小于（数值比较）"/>
+                    </ComboBox>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock Text="期望值：" Style="{StaticResource FieldLabel}"/>
+                    <Button x:Name="BtnReadCurrent" Content="读取当前值" Padding="8,3" DockPanel.Dock="Right"
+                            Margin="6,0,0,0" Click="BtnReadCurrent_Click" ToolTip="按目标元素定位实时读取一次监控属性值，填入期望值"/>
+                    <TextBox x:Name="TxtExpected" Style="{StaticResource Input}" ToolTip="条件为'发生变化'时可留空"/>
+                </DockPanel>
+            </StackPanel>
 
-            <TextBlock Grid.Row="3" Grid.Column="0" Text="期望值：" Style="{StaticResource FieldLabel}" Margin="0,0,6,8"/>
-            <DockPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,0,0,8">
-                <Button x:Name="BtnReadCurrent" Content="读取当前值" Padding="8,3" DockPanel.Dock="Right"
-                        Margin="6,0,0,0" Click="BtnReadCurrent_Click" ToolTip="按目标元素定位实时读取一次监控属性值，填入期望值"/>
-                <TextBox x:Name="TxtExpected" Style="{StaticResource Input}" ToolTip="条件为'发生变化'时可留空"/>
-            </DockPanel>
+            <!-- pixels 帧差通道：变化阈值 / 去抖 / 鼠标落点取监控点 -->
+            <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" x:Name="PnlTriggerPixels" Visibility="Collapsed">
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock Text="变化阈值（%）：" Style="{StaticResource FieldLabel}"/>
+                    <TextBox x:Name="TxtPixelsThreshold" Text="1" Style="{StaticResource Input}" Width="70" Margin="6,0,0,0"
+                             ToolTip="动作点邻域变化像素占比 ≥ 此值（百分比）算一次超阈采样"/>
+                    <TextBlock Text="去抖（连续次数）：" Style="{StaticResource FieldLabel}" Margin="14,0,0,0"/>
+                    <TextBox x:Name="TxtPixelsDebounce" Text="2" Style="{StaticResource Input}" Width="70" Margin="6,0,0,0"
+                             ToolTip="连续 N 次采样均超阈才触发（默认 2）"/>
+                    <Button x:Name="BtnPickPixelsPoint" Content="取鼠标落点" Padding="8,3" DockPanel.Dock="Right"
+                            Margin="6,0,0,0" Click="BtnPickPixelsPoint_Click"
+                            ToolTip="点击后 3 秒内把鼠标移到要监控的位置，自动取落点所在窗口与相对坐标"/>
+                </DockPanel>
+                <TextBlock x:Name="LblPixelsTarget" Text="(未取监控点)" FontWeight="Bold" Margin="0,0,0,4" TextWrapping="Wrap"/>
+                <TextBlock Style="{StaticResource Hint}"
+                           Text="监控目标窗口动作点 ±32 像素邻域的离屏帧差（PrintWindow，遮挡不误刺激）：变化占比 ≥ 阈值且连续去抖次数均超阈才触发。指纹不可判（最小化/黑帧）只记 warning 不判失败；锚点失败（找不到窗/多开/尺寸漂移）该步失败。"/>
+            </StackPanel>
 
-            <TextBlock Grid.Row="4" Grid.Column="0" Text="超时（秒）：" Style="{StaticResource FieldLabel}"/>
-            <StackPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2">
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="超时（秒）：" Style="{StaticResource FieldLabel}"/>
+            <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2">
                 <TextBox x:Name="TxtTimeout" Text="60" Style="{StaticResource Input}" Width="120" HorizontalAlignment="Left"
                          Margin="0,0,0,4" ToolTip="0=无限等待；超时该步骤失败并中止任务"/>
                 <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,0"
-                           Text="运行到此步轮询监控属性，条件满足后执行其子步骤（无子步骤=纯等待点）；可嵌套循环"/>
+                           Text="运行到此步轮询监控（元素属性 / pixels 帧差），条件满足后执行其子步骤（无子步骤=纯等待点）；可嵌套循环"/>
             </StackPanel>
         </Grid>
 

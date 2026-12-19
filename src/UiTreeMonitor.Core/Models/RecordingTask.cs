@@ -100,12 +100,22 @@ public sealed class ElementTriggerSpec
     /// <summary>轮询间隔毫秒。</summary>
     public int PollIntervalMs { get; set; } = 300;
 
+    // ==== pixels 帧差通道（spec v3 阶段④；仅 ElementSpec 为 spec:v3|route=pixels 时生效）====
+    /// <summary>触发阈值：动作点邻域变化像素占比 ≥ 此值（百分比，1=1%）算一次"超阈"采样。</summary>
+    public double PixelsThresholdPct { get; set; } = 1.0;
+    /// <summary>去抖：连续 N 次采样均超阈才触发（默认 2，拍板 §3.5）。</summary>
+    public int PixelsDebounce { get; set; } = 2;
+
+    /// <summary>触发目标是否 pixels 帧差通道（ElementSpec 声明的 route=pixels）。</summary>
+    public bool IsPixels => StepRoutes.FromSpec(ElementSpec) == Routes.Pixels;
+
     /// <summary>深拷贝（保存任务的步骤克隆用；新增字段必须同步加进 Clone——漏字段=保存即静默丢配置）。</summary>
     public ElementTriggerSpec Clone() => new()
     {
         ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
         Condition = Condition, ExpectedValue = ExpectedValue,
         TimeoutSec = TimeoutSec, PollIntervalMs = PollIntervalMs,
+        PixelsThresholdPct = PixelsThresholdPct, PixelsDebounce = PixelsDebounce,
     };
 }
 
@@ -198,7 +208,9 @@ public sealed class StepNode
         StepKinds.Timer => $"⏰ 定时 {TriggerAt:yyyy-MM-dd HH:mm:ss}",
         StepKinds.Trigger => Trigger is null
             ? "⚗ 触发器（未配置）"
-            : $"⚗ 触发器：{Brief(Trigger.ElementName)} 的 {Trigger.Property} {CondText(Trigger.Condition)} {(Trigger.Condition == "Changed" ? "" : Trigger.ExpectedValue ?? "")}",
+            : Trigger.IsPixels
+                ? $"⚗ 触发器（pixels）：{Brief(Trigger.ElementName)} 动作点邻域变化 ≥{Trigger.PixelsThresholdPct:0.#}%（连续 {Trigger.PixelsDebounce} 次）"
+                : $"⚗ 触发器：{Brief(Trigger.ElementName)} 的 {Trigger.Property} {CondText(Trigger.Condition)} {(Trigger.Condition == "Changed" ? "" : Trigger.ExpectedValue ?? "")}",
         StepKinds.Screenshot => string.IsNullOrEmpty(ScreenshotSpec)
             ? "📷 截图（未配置）"
             : $"📷 截图 {ScreenshotName}",

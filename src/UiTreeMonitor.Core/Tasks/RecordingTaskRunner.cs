@@ -703,6 +703,10 @@ public sealed class RecordingTaskRunner : IDisposable
         if (t is null || string.IsNullOrEmpty(t.ElementSpec))
             throw new InvalidOperationException("触发器未配置目标元素");
 
+        // pixels 帧差通道（spec v3 阶段④）：离屏采样动作点邻域帧差，不解析 UIA 元素
+        if (t.IsPixels)
+            return ExecutePixelsTrigger(node, t, flat, ref index, round);
+
         Set(RecTaskRunState.WaitingTrigger, node.DisplayText, index: index, round: round, nodeId: node.Id);
         AppLog.Write("TASK", $"Trigger step: waiting '{t.ElementName}' {t.Property} {t.Condition} {t.ExpectedValue} (timeout {t.TimeoutSec}s)");
         var deadline = t.TimeoutSec > 0 ? DateTime.Now.AddSeconds(t.TimeoutSec) : (DateTime?)null;
@@ -768,6 +772,103 @@ public sealed class RecordingTaskRunner : IDisposable
             return true;
         }
         catch { return false; }
+    }
+
+    /// <summary>pixels 帧差触发器（spec-v3-双路线契约方案 §3.5 阶段④）：窗口标题锚点+尺寸校验
+    /// （身份层，与 pixels 动作同一套 PixelRouteChecks，fail-closed 一致）→ PrintWindow 离屏采样
+    /// 动作点邻域 → 与基线帧差比较，变化占比 ≥ 阈值且连续 N 次采样均超阈（去抖）→ 触发子步骤。
+    /// 拍板（2026-12-19）：帧差指纹不通过/不可判（最小化/黑帧/取帧失败/两帧长度不一致）一律只降
+    /// warning 记账继续轮询，不判 fail——漏报=少采集一次、误报=多采集一次，只影响触发时机；
+    /// 锚点失败（找不到窗/多开/尺寸漂移）是身份问题，仍 fail-closed 立即失败。
+    /// 离屏采样（PrintWindow）不经过屏幕合成：遮挡窗口盖住目标不会误刺激（验收负例6）。</summary>
+    private string ExecutePixelsTrigger(StepNode node, ElementTriggerSpec t, List<StepNode> flat, ref int index, int round)
+    {
+        var f = Uia.SpecV2.Parse(t.ElementSpec);
+        var invalid = Uia.PixelRouteChecks.ValidateSpec(f);
+        if (invalid is not null)
+            throw new InvalidOperationException($"pixels 触发器配置无效：{invalid}");
+
+        Set(RecTaskRunState.WaitingTrigger, node.DisplayText, index: index, round: round, nodeId: node.Id);
+        AppLog.Write("TASK", $"Pixels trigger: 「{f.Title}」 动作点邻域 {Uia.PixelTriggerChecks.NeighborhoodRadius * 2}x" +
+            $"{Uia.PixelTriggerChecks.NeighborhoodRadius * 2} 变化 ≥{t.PixelsThresholdPct:0.#}% 连续 {t.PixelsDebounce} 次（timeout {t.TimeoutSec}s）");
+        var deadline = t.TimeoutSec > 0 ? DateTime.Now.AddSeconds(t.TimeoutSec) : (DateTime?)null;
+        var threshold = t.PixelsThresholdPct / 100.0;
+        var debounce = new Uia.PixelTriggerChecks.DebounceCounter(t.PixelsDebounce);
+        byte[]? baseline = null;
+        var warnings = new List<string>();
+
+        while (true)
+        {
+            _cts.Token.ThrowIfCancellationRequested();
+
+            // 锚点校验（身份层）：标题唯一窗 + 尺寸偏差——失败即抛（与 pixels 动作同口径）
+            var candidates = Uia.PixelRouteWin32.FindTopWindowsByTitle(f.Title);
+            var (errCode, candMsg) = Uia.PixelRouteChecks.CheckCandidates(candidates.Count, f.Title);
+            if (errCode is not null)
+                throw new InvalidOperationException($"pixels 触发器锚点失败：{candMsg}");
+            var hwnd = candidates[0];
+            var (rectOk, l, top, w, h) = Uia.PixelRouteWin32.GetRect(hwnd);
+            if (!rectOk)
+                throw new InvalidOperationException("[anchor_drifted] GetWindowRect 失败（窗口句柄无效）");
+            var (sizeOk, sizeMsg) = Uia.PixelRouteChecks.CheckWindowSize(f.WinWidth, f.WinHeight, w, h);
+            if (!sizeOk)
+                throw new InvalidOperationException($"[anchor_drifted] {sizeMsg}");
+
+            // 采样动作点邻域（离屏）：取不到帧/帧不可比=指纹不可判 → warning 记账、去抖清零、继续轮询
+            byte[]? frame = null;
+            {
+                var (nx, ny, nw, nh) = Uia.PixelTriggerChecks.NeighborhoodRect(w, h, f.AtX, f.AtY);
+                var (ok, bgra, reason) = ScreenCapture.CaptureWindowPixels(
+                    hwnd, new System.Drawing.Rectangle(l + nx, top + ny, nw, nh));
+                if (ok && bgra is not null) frame = bgra;
+                else RecordWarning(warnings, $"采样不可判：{reason}");
+            }
+
+            if (frame is not null && baseline is null)
+            {
+                baseline = frame; // 首个可判帧作基线，不触发
+                AppLog.Write("TASK", $"Pixels trigger: 基线已采样（{frame.Length / 4} 像素邻域）");
+            }
+            else if (frame is not null && baseline is not null)
+            {
+                var (ok, ratio, note) = Uia.PixelTriggerChecks.ChangedRatio(baseline, frame);
+                if (!ok)
+                {
+                    RecordWarning(warnings, $"帧差不可判：{note}");
+                    debounce.Feed(false);
+                }
+                else
+                {
+                    if (note is not null && ratio == 0) { /* 噪音地板抹零：note 已说明，不记 warning（正常噪声） */ }
+                    var over = ratio >= threshold;
+                    if (over)
+                        AppLog.Write("TASK", $"Pixels trigger: 变化 {ratio:P2} ≥ 阈值 {threshold:P2}（去抖 {debounce.Streak + 1}/{t.PixelsDebounce}）");
+                    if (debounce.Feed(over))
+                    {
+                        var signal = $"邻域变化 {ratio:P2}（阈值 {threshold:P2}，连续 {t.PixelsDebounce} 次去抖命中）";
+                        SetLastVars(true, signal); // 内置变量：触发时的变化信号进 last
+                        AppLog.Write("TASK", $"Pixels trigger MET: {signal} → 执行子步骤 {node.Children.Count} 个" +
+                            (warnings.Count > 0 ? $"（等待期间 warning {warnings.Count} 条）" : ""));
+                        foreach (var child in node.Children)
+                            ExecuteNode(child, flat, ref index, round: round);
+                        return $"已触发：{signal}" + (warnings.Count > 0 ? $"；等待期间 warning {warnings.Count} 条（见日志）" : "");
+                    }
+                }
+            }
+
+            if (deadline is not null && DateTime.Now > deadline)
+                throw new InvalidOperationException(
+                    $"pixels 触发器等待超时（{t.TimeoutSec}s）：「{f.Title}」邻域变化未达 ≥{t.PixelsThresholdPct:0.#}%（连续 {t.PixelsDebounce} 次）" +
+                    (warnings.Count > 0 ? $"；期间 warning {warnings.Count} 条（最后一条：{warnings[^1]}）" : ""));
+            Sleep(Math.Max(100, t.PollIntervalMs));
+        }
+
+        void RecordWarning(List<string> list, string msg)
+        {
+            // 同因不重复刷屏：只记第一条与最近一次（计数在超时/触发文案里体现）
+            if (list.Count == 0 || list[^1] != msg) list.Add(msg);
+            AppLog.Write("TASK", $"Pixels trigger warning: {msg}");
+        }
     }
 
     private void Sleep(int ms)
