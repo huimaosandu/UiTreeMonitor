@@ -1819,14 +1819,23 @@ public partial class MainWindow : Window
                 };
                 var lastDetail = "";
                 var candidateDetails = new List<string>();
-                foreach (var h in CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb))
+                var candidates = CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb);
+                var ridFallbackApplicable = Core.Uia.SpecResolver.RidFastPathApplicable(f.HasPathSig, f.RuntimeId, f.Sig!);
+
+                // ★ 标题优先排序（2026-12-19 二轮拍板）：标题与 spec 一致的窗口排最前（只排序不
+                //   剔除——标题漂移不误杀，仍走完整校验链）。弹窗/新窗场景它是第一顺位 ms 级
+                //   verified；无关窗口（德擎/参考臂等）不再挡在前面。GetWindowText 微秒级。
+                if (f.Title.Length > 0)
+                    candidates = candidates
+                        .OrderBy(h => Core.Uia.PixelRouteWin32.GetTitle(h) == f.Title ? 0 : 1)
+                        .ToList();
+
+                foreach (var h in candidates)
                 {
                     try
                     {
                         // ★ v3 排序契约（2026-12-19 根因分析拍板）：path+sig 先行——它沿 path 下行，
-                        //   第 0 层 sig 不符即 ms 级否定一个窗口；rid 直锚降为 miss 后的兜底加速锚
-                        //   （命中仍须叶子层 sig 校验，防 hwnd 回收误指）——rid 先行时 miss=每窗一次
-                        //   全子树遍历惩罚（跨进程 COM ~5-12ms/节点），与"加速锚"定位相悖。
+                        //   第 0 层 sig 不符即 ms 级否定一个窗口，与"rid 仅建议性加速锚"定位一致。
                         var hit = Core.Uia.SpecResolver.FindByPathSig(h, f.Path!, f.Sig!, query, out var verdict, out var vdetail);
                         if (hit is not null)
                         {
@@ -1835,9 +1844,20 @@ public partial class MainWindow : Window
                                 verdict.Kind == Core.Uia.PathVerifyKind.Weak ? vdetail : "");
                             return hit;
                         }
+                        candidateDetails.Add($"hwnd {h}: {vdetail}");
+                        lastDetail = vdetail;
+                    }
+                    catch { /* 窗口可能已关闭 */ }
+                }
 
-                        // path+sig 未命中 → rid 直锚兜底：层序整体漂移时可由 rid 救回（命中≠放行）
-                        if (Core.Uia.SpecResolver.RidFastPathApplicable(f.HasPathSig, f.RuntimeId, f.Sig!))
+                // ★ rid 二扫兜底：整轮 path+sig 全部失败后统一做一轮（此前按窗即时兜底，miss 场景
+                //   每窗各付一次全子树遍历 = 结构性白扫描，真机实测收益趋零；收敛为二扫后每轮最多
+                //   付一次）。层序整体漂移时由它救回；命中仍须叶子层 sig 校验（命中≠放行，防 hwnd 回收误指）。
+                if (ridFallbackApplicable)
+                {
+                    foreach (var h in candidates)
+                    {
+                        try
                         {
                             var fast = Core.Uia.SpecResolver.FindByRuntimeId(h, f.RuntimeId, out var fastDetail, f.Sig!);
                             if (fast is not null)
@@ -1846,16 +1866,15 @@ public partial class MainWindow : Window
                                 Core.Uia.PlaybackResolve.SetDetail("");
                                 return fast;
                             }
-                            vdetail = $"{vdetail}；rid 直锚未采纳（{fastDetail}）";
                         }
-                        candidateDetails.Add($"hwnd {h}: {vdetail}");
-                        lastDetail = vdetail;
+                        catch { /* 窗口可能已关闭 */ }
                     }
-                    catch { /* 窗口可能已关闭 */ }
                 }
+
                 // ★ 逐候选全量记录（只留最后一个会掩盖正确窗口上的真实失败原因）
                 var allDetails = string.Join(" ┃ ", candidateDetails);
-                Log($"ResolveBySpec: path+sig 判定 drifted → 拒绝执行该步（不做模糊兜底）。逐候选: {allDetails}");
+                var ridNote = ridFallbackApplicable ? "；rid 二扫亦未命中" : "";
+                Log($"ResolveBySpec: path+sig 判定 drifted → 拒绝执行该步（不做模糊兜底）。逐候选: {allDetails}{ridNote}");
                 Core.Uia.PlaybackResolve.SetDetail(lastDetail.Length > 0 ? lastDetail : "path+sig drifted");
                 return null;
             }
