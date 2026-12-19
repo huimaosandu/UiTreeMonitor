@@ -261,6 +261,33 @@ public sealed class TaskVariable
     public string DefaultValue { get; set; } = "";
     /// <summary>用途说明（仅展示用）。</summary>
     public string Note { get; set; } = "";
+    /// <summary>变量类型（VarTypes）：赋值侧按类型 fail-closed 校验——数值变量被写入文本时
+    /// 在写入那一步立即失败，而不是静默存错传到条件判断才炸出难懂的错。</summary>
+    public string Type { get; set; } = VarTypes.Text;
+}
+
+/// <summary>变量类型常量与校验（值仍以字符串存储，类型约束写入格式）。</summary>
+public static class VarTypes
+{
+    public const string Text = "string";
+    public const string Number = "number";
+    public const string Bool = "bool";
+
+    /// <summary>类型中文名（UI 显示/报错文案）。</summary>
+    public static string DisplayName(string type) => type switch
+    {
+        Number => "数值", Bool => "布尔", _ => "字符串",
+    };
+
+    /// <summary>校验 value 是否符合声明类型：null=合法；否则错误说明（如"须为数值（如 42、-1.5）"）。</summary>
+    public static string? Validate(string type, string value) => type switch
+    {
+        Number => double.TryParse(value, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out _)
+                ? null : "须为数值（如 42、-1.5）",
+        Bool => bool.TryParse(value, out _) ? null : "须为 True/False",
+        _ => null, // 字符串=任意文本
+    };
 }
 
 /// <summary>录制任务（树形步骤脚本，JSON 落盘于 exe 目录 RecordingTasks\）。</summary>

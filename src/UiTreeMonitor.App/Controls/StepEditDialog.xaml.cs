@@ -19,9 +19,11 @@ public partial class StepEditDialog : Window
     public bool Saved { get; private set; }
 
     /// <summary>触发器节点须传入烧杯捕获的元素定位；循环/延时/定时元素参数可传空；
-    /// taskVariables=任务变量声明（编辑弹窗的"选变量"下拉数据源）。</summary>
+    /// taskVariables=任务变量声明（编辑弹窗的"选变量"下拉数据源）；
+    /// position=步骤序号文案（如 "3" 或 "1.2"，标题里标识编辑的是哪一步）；isNew=插入流程（标题用"新增"）。</summary>
     public StepEditDialog(StepNode node, string elementSpec = "", string elementName = "",
-        Func<string, string?>? readProperty = null, IReadOnlyList<TaskVariable>? taskVariables = null)
+        Func<string, string?>? readProperty = null, IReadOnlyList<TaskVariable>? taskVariables = null,
+        string position = "", bool isNew = false)
     {
         InitializeComponent();
         _node = node;
@@ -32,20 +34,41 @@ public partial class StepEditDialog : Window
 
         WireVarCombos();
 
-        TxtTitle.Text = node.Kind switch
+        // ★ 标题必须标识"编辑的是哪一步"：种类 + 序号 + 显示名（含 emoji），窗口标题与头部一致
+        var kindText = node.Kind switch
         {
-            StepKinds.Loop => "编辑循环体",
-            StepKinds.Delay => "编辑延时",
-            StepKinds.Timer => "编辑定时器",
-            StepKinds.Trigger => "编辑元素触发器",
-            StepKinds.Screenshot => "编辑截图步骤",
-            StepKinds.Notification => "编辑通知步骤",
-            StepKinds.Prompt => "编辑弹窗步骤",
-            StepKinds.ReadValue => "编辑读值步骤",
-            StepKinds.Calc => "编辑计算步骤",
-            StepKinds.Condition => "编辑条件判断",
-            StepKinds.SetVar => "编辑变量步骤",
-            _ => "编辑步骤",
+            StepKinds.Loop => "循环体",
+            StepKinds.Delay => "延时",
+            StepKinds.Timer => "定时器",
+            StepKinds.Trigger => "元素触发器",
+            StepKinds.Screenshot => "截图步骤",
+            StepKinds.Notification => "通知步骤",
+            StepKinds.Prompt => "弹窗步骤",
+            StepKinds.ReadValue => "读值步骤",
+            StepKinds.Calc => "计算步骤",
+            StepKinds.Condition => "条件判断",
+            StepKinds.SetVar => "变量步骤",
+            _ => "步骤",
+        };
+        var verb = isNew ? "新增" : "编辑";
+        var at = position.Length > 0 ? $"（第 {position} 步）" : "";
+        TxtTitle.Text = $"{verb}{kindText}{at} · {node.DisplayText}";
+        Title = TxtTitle.Text;
+        // 副标题=该类步骤的执行语义（第一眼就知道这步是干什么的）
+        TxtSubtitle.Text = node.Kind switch
+        {
+            StepKinds.Loop => "运行到此步重复执行子步骤，直到结束条件满足；每轮间隔可调",
+            StepKinds.Delay => "运行到此步暂停指定时长后继续",
+            StepKinds.Timer => "运行到此步等待到指定时刻再继续；时刻已过=立即继续",
+            StepKinds.Trigger => "轮询监控目标元素属性，条件满足后执行其子步骤；超时=该步失败并中止任务",
+            StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {last}",
+            StepKinds.Notification => "运行到此步右下角弹 Windows 式通知，任务继续不等待",
+            StepKinds.Prompt => "运行到此步暂停任务、弹窗等待用户应答；用户点取消=该步失败、任务中止",
+            StepKinds.ReadValue => "按目标元素定位读取属性值存入变量，供后续步骤以 {变量名} 引用",
+            StepKinds.Calc => "算术表达式（可引用 {变量}）求值后存入变量，供条件判断与动作参数使用",
+            StepKinds.Condition => "求值两侧并比较：满足=执行子步骤，不满足=整段跳过继续",
+            StepKinds.SetVar => "把值按字面文本存入任务变量（先替换 {变量}），供后续步骤引用",
+            _ => "",
         };
 
         switch (node.Kind)
@@ -68,10 +91,11 @@ public partial class StepEditDialog : Window
                 { CboLoopDurUnit.SelectedIndex = 1; TxtLoopDurValue.Text = (node.LoopDurationMs / 1_000.0).ToString("0.###"); }
                 else
                 { CboLoopDurUnit.SelectedIndex = 0; TxtLoopDurValue.Text = node.LoopDurationMs.ToString(); }
-                TxtLoopDeadline.Text = node.LoopDeadline == default
-                    ? DateTime.Now.AddHours(1).ToString("HH:mm:ss")
-                    : node.LoopDeadline.ToString("HH:mm:ss");
+                var dl = node.LoopDeadline == default ? DateTime.Now.AddHours(1) : node.LoopDeadline;
+                DpLoopDeadlineDate.SelectedDate = dl.Date;
+                TxtLoopDeadlineTime.Text = dl.ToString("HH:mm:ss");
                 break;
+
             case StepKinds.Delay:
                 PnlDelay.Visibility = Visibility.Visible;
                 // 反填：从大到小选第一个"整除不丢精度"的人类单位（h→min→s→ms），小数最多 3 位去尾零
@@ -88,9 +112,9 @@ public partial class StepEditDialog : Window
                 break;
             case StepKinds.Timer:
                 PnlTimer.Visibility = Visibility.Visible;
-                TxtTriggerAt.Text = node.TriggerAt == default
-                    ? DateTime.Now.AddHours(1).ToString("yyyy-MM-dd HH:mm:ss")
-                    : node.TriggerAt.ToString("yyyy-MM-dd HH:mm:ss");
+                var at0 = node.TriggerAt == default ? DateTime.Now.AddHours(1) : node.TriggerAt;
+                DpTriggerDate.SelectedDate = at0.Date;
+                TxtTriggerTime.Text = at0.ToString("HH:mm:ss");
                 break;
             case StepKinds.Trigger:
                 PnlTrigger.Visibility = Visibility.Visible;
@@ -142,6 +166,7 @@ public partial class StepEditDialog : Window
                 TxtPromptText.Text = node.PromptText;
                 TxtPromptDefault.Text = node.PromptDefault;
                 TxtPromptVarName.Text = node.VarName;
+                UpdatePromptRows(); // 模式反填后同步默认值/存入变量两行的可见性（仅输入模式可见）
                 break;
 
             case StepKinds.ReadValue:
@@ -276,7 +301,7 @@ public partial class StepEditDialog : Window
                 combo.Items.Add(new System.Windows.Controls.ComboBoxItem
                 {
                     Content = v.Name,
-                    ToolTip = $"任务变量{(v.Note.Length > 0 ? $"：{v.Note}" : "")}{(v.DefaultValue.Length > 0 ? $"（初值 {v.DefaultValue}）" : "")}",
+                    ToolTip = $"任务变量（{VarTypes.DisplayName(v.Type)}）{(v.Note.Length > 0 ? $"：{v.Note}" : "")}{(v.DefaultValue.Length > 0 ? $"（初值 {v.DefaultValue}）" : "")}",
                 });
         combo.SelectionChanged += (_, _) =>
         {
@@ -306,6 +331,25 @@ public partial class StepEditDialog : Window
         PnlLoopDeadline.Visibility = CboLoopEnd.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>弹窗模式联动：默认值/存入变量两行仅输入模式（文本/数值）可见——
+    /// 确认/是否模式用不到这两个字段，常驻可见会让人以为要填。</summary>
+    private void CboPromptMode_SelectionChanged(object sender, RoutedEventArgs e)
+    {
+        // XAML 里 SelectedIndex="0" 在 InitializeComponent 解析时即触发本事件，后续控件尚未创建 → 构造期放行
+        if (PnlPromptDefault is null || PnlPromptVar is null) return;
+        UpdatePromptRows();
+    }
+
+    private void UpdatePromptRows()
+    {
+        var vis = CboPromptMode.SelectedIndex is 2 or 3 ? Visibility.Visible : Visibility.Collapsed;
+        PnlPromptDefault.Visibility = vis;
+        PnlPromptVar.Visibility = vis;
+    }
+
+    /// <summary>时:分:秒 解析（兼容 时:分 与 9:5 这样少位写法）。</summary>
+    private static readonly string[] TimeFormats = { @"hh\:mm\:ss", @"h\:mm\:ss", @"hh\:mm", @"h\:mm" };
+
     private void BtnOk_Click(object sender, RoutedEventArgs e)
     {
         TxtError.Foreground = System.Windows.Media.Brushes.Red;
@@ -326,11 +370,15 @@ public partial class StepEditDialog : Window
                         _node.LoopEndMode = LoopEndModes.Duration;
                         _node.LoopDurationMs = durTotal;
                         break;
-                    case 2: // 截至时间：HH:mm:ss（今天已过按次日）或完整 yyyy-MM-dd HH:mm:ss
-                        if (!TryParseDeadline(TxtLoopDeadline.Text.Trim(), out var deadline))
-                        { TxtError.Text = "截至时间格式无效：应为 时:分:秒（如 18:00:00）或 年-月-日 时:分:秒"; return; }
+                    case 2: // 截至时间：日历日期 + 时:分:秒（未选日期=今天；时刻已过按次日）
+                        var inv0 = System.Globalization.CultureInfo.InvariantCulture;
+                        if (!TimeSpan.TryParseExact(TxtLoopDeadlineTime.Text.Trim(), TimeFormats, inv0, out var dlTod))
+                        { TxtError.Text = "截至时间格式无效：应为 时:分:秒（如 18:00:00）"; return; }
+                        var dlDate = DpLoopDeadlineDate.SelectedDate ?? DateTime.Now.Date;
+                        var dlAt = dlDate.Date + dlTod;
+                        if (dlAt <= DateTime.Now) dlAt = dlAt.AddDays(1); // 今天已过 → 次日同时刻
                         _node.LoopEndMode = LoopEndModes.Deadline;
-                        _node.LoopDeadline = deadline;
+                        _node.LoopDeadline = dlAt;
                         break;
                     default: // 次数（默认）
                         if (!int.TryParse(TxtLoopCount.Text, out var lc) || lc < 1) { TxtError.Text = "循环次数须为 ≥1 的整数"; return; }
@@ -351,8 +399,12 @@ public partial class StepEditDialog : Window
                 break;
 
             case StepKinds.Timer:
-                if (!DateTime.TryParse(TxtTriggerAt.Text, out var at)) { TxtError.Text = "时刻格式无效，应为 yyyy-MM-dd HH:mm:ss"; return; }
-                _node.TriggerAt = at;
+                if (DpTriggerDate.SelectedDate is null) { TxtError.Text = "请选择触发日期（日历）"; return; }
+                if (!TimeSpan.TryParseExact(TxtTriggerTime.Text.Trim(), TimeFormats,
+                        System.Globalization.CultureInfo.InvariantCulture, out var tod))
+                { TxtError.Text = "触发时间格式无效：应为 时:分:秒（如 09:30:00）"; return; }
+                if (tod >= TimeSpan.FromDays(1)) { TxtError.Text = "触发时间须在 24 小时内"; return; }
+                _node.TriggerAt = DpTriggerDate.SelectedDate.Value.Date + tod;
                 break;
 
             case StepKinds.Trigger:
@@ -468,26 +520,5 @@ public partial class StepEditDialog : Window
         Saved = true;
         DialogResult = true;
         Close();
-    }
-
-    /// <summary>截至时间解析：含"-"按完整 yyyy-MM-dd HH:mm:ss 原样解析；
-    /// 否则按时:分:秒 解析为今天的该时刻，已过则按次日（"明天 8 点跑完"场景）。</summary>
-    private static bool TryParseDeadline(string text, out DateTime deadline)
-    {
-        deadline = default;
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        text = text.Trim();
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
-        if (text.Contains('-'))
-            return DateTime.TryParseExact(text, new[] { "yyyy-MM-dd HH:mm:ss", "yyyy/M/d H:mm:ss" }, inv,
-                System.Globalization.DateTimeStyles.None, out deadline);
-        if (TimeSpan.TryParseExact(text, new[] { @"hh\:mm\:ss", @"h\:mm\:ss" }, inv, out var tod))
-        {
-            var now = DateTime.Now;
-            deadline = now.Date + tod;
-            if (deadline <= now) deadline = deadline.AddDays(1); // 今天已过 → 次日同时刻
-            return true;
-        }
-        return false;
     }
 }

@@ -1309,6 +1309,110 @@ public class RecordingTaskTests
     }
 
     [Fact]
+    public void VarTypes_Validate_ByType()
+    {
+        // 字符串=任意文本恒合法
+        Assert.Null(VarTypes.Validate(VarTypes.Text, ""));
+        Assert.Null(VarTypes.Validate(VarTypes.Text, "任意文本 2026"));
+        // 数值=不变文化浮点解析（含负数/小数），非数值报"须为数值"
+        Assert.Null(VarTypes.Validate(VarTypes.Number, "42"));
+        Assert.Null(VarTypes.Validate(VarTypes.Number, "-1.5"));
+        Assert.Null(VarTypes.Validate(VarTypes.Number, ".5"));
+        Assert.NotNull(VarTypes.Validate(VarTypes.Number, "abc"));
+        Assert.NotNull(VarTypes.Validate(VarTypes.Number, "12px"));
+        Assert.NotNull(VarTypes.Validate(VarTypes.Number, ""));
+        // 布尔=仅 True/False（任意大小写），其余报错
+        Assert.Null(VarTypes.Validate(VarTypes.Bool, "True"));
+        Assert.Null(VarTypes.Validate(VarTypes.Bool, "false"));
+        Assert.NotNull(VarTypes.Validate(VarTypes.Bool, "1"));
+        Assert.NotNull(VarTypes.Validate(VarTypes.Bool, "yes"));
+        // 中文名
+        Assert.Equal("数值", VarTypes.DisplayName(VarTypes.Number));
+        Assert.Equal("布尔", VarTypes.DisplayName(VarTypes.Bool));
+        Assert.Equal("字符串", VarTypes.DisplayName(VarTypes.Text));
+    }
+
+    [Fact]
+    public void TaskVariable_Type_JsonRoundTrip_DefaultsToText()
+    {
+        var task = new RecordingTask
+        {
+            Name = "类型往返",
+            Variables =
+            {
+                new TaskVariable { Name = "n", DefaultValue = "6", Type = VarTypes.Number },
+                new TaskVariable { Name = "flag", DefaultValue = "True", Type = VarTypes.Bool },
+                new TaskVariable { Name = "who", DefaultValue = "自动化" }, // 未写 Type=字符串
+            },
+        };
+        var back = RecordingTask.FromJson(task.ToJson());
+        Assert.NotNull(back);
+        Assert.Equal(VarTypes.Number, back.Variables[0].Type);
+        Assert.Equal(VarTypes.Bool, back.Variables[1].Type);
+        Assert.Equal(VarTypes.Text, back.Variables[2].Type); // 缺省=字符串
+    }
+
+    [Fact]
+    public void Runner_VariableType_EnforcedFailClosed_WithBoolCanonicalization()
+    {
+        // ① 种子 fail-closed：数值变量初值非数值 → 启动即失败且错误可读
+        var badSeed = new RecordingTask
+        {
+            Name = "初值类型错误",
+            Variables = { new TaskVariable { Name = "n", DefaultValue = "abc", Type = VarTypes.Number } },
+            Steps = { new StepNode { Kind = StepKinds.Delay, DelayMs = 1 } },
+        };
+        using (var runner = new RecordingTaskRunner(badSeed, _ => null))
+        {
+            var done = new ManualResetEventSlim();
+            runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };
+            runner.Start();
+            Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+            Assert.Equal(RecTaskRunState.Failed, runner.Snapshot.State);
+            Assert.Contains("不符合声明类型数值", runner.Snapshot.LastError);
+        }
+
+        // ② 写入 fail-closed：数值变量被 SetVar 写文本 → 该步失败，节点灰字=失败原因；写数值则通过
+        var setVarTask = new RecordingTask
+        {
+            Name = "写入类型校验",
+            Variables = { new TaskVariable { Name = "n", DefaultValue = "6", Type = VarTypes.Number } },
+            Steps =
+            {
+                new StepNode { Kind = StepKinds.SetVar, VarName = "n", VarValue = "不是数字" },
+            },
+        };
+        using (var runner = new RecordingTaskRunner(setVarTask, _ => null))
+        {
+            var done = new ManualResetEventSlim();
+            runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };
+            runner.Start();
+            Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+            Assert.Equal(RecTaskRunState.Failed, runner.Snapshot.State);
+            Assert.Contains("声明为数值", runner.Snapshot.LastError);
+            Assert.Contains("声明为数值", setVarTask.Steps[0].RunResult); // 统一记账：灰字=失败原因
+            Assert.Equal("6", runner.Variables["n"]); // 坏值未落总线
+        }
+
+        // ③ 布尔规范化：写 "true" 存成 "True"（条件判断比较口径稳定）；写非法值失败
+        var boolTask = new RecordingTask
+        {
+            Name = "布尔规范化",
+            Variables = { new TaskVariable { Name = "flag", DefaultValue = "False", Type = VarTypes.Bool } },
+            Steps = { new StepNode { Kind = StepKinds.SetVar, VarName = "flag", VarValue = "true" } },
+        };
+        using (var runner = new RecordingTaskRunner(boolTask, _ => null))
+        {
+            var done = new ManualResetEventSlim();
+            runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };
+            runner.Start();
+            Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+            Assert.Equal(RecTaskRunState.Completed, runner.Snapshot.State);
+            Assert.Equal("True", runner.Variables["flag"]);
+        }
+    }
+
+    [Fact]
     public void Runner_Notify_PassesAutoCloseDuration()
     {
         // 通知通道契约：标题/正文/自动关闭秒数三参（0=常驻）；未配置=默认 3 秒

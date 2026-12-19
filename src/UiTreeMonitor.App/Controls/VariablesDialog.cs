@@ -33,6 +33,24 @@ public static class VariablesDialog
         var txtName = new TextBox { Padding = new Thickness(2) };
         var txtDefault = new TextBox { Padding = new Thickness(2) };
         var txtNote = new TextBox { Padding = new Thickness(2) };
+        // 类型下拉（字符串/数值/布尔）：赋值侧按类型 fail-closed 校验（数值变量被写文本=写入那步失败）
+        var cboType = new ComboBox { Width = 120, HorizontalAlignment = HorizontalAlignment.Left, SelectedIndex = 0 };
+        foreach (var t in new[] { VarTypes.Text, VarTypes.Number, VarTypes.Bool })
+            cboType.Items.Add(new ComboBoxItem
+            {
+                Content = VarTypes.DisplayName(t),
+                ToolTip = t switch
+                {
+                    VarTypes.Number => "初值与运行期写入值都须为数值（如 42、-1.5）",
+                    VarTypes.Bool => "初值与运行期写入值都须为 True/False（写入时自动规范化大小写）",
+                    _ => "任意文本（默认）",
+                },
+            });
+        string SelectedType() => cboType.SelectedIndex switch { 1 => VarTypes.Number, 2 => VarTypes.Bool, _ => VarTypes.Text };
+        void SelectType(string type) => cboType.SelectedIndex = type switch
+        {
+            VarTypes.Number => 1, VarTypes.Bool => 2, _ => 0,
+        };
         var lblMsg = new TextBlock { Foreground = System.Windows.Media.Brushes.Red, FontSize = 11, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
 
         var list = new ListBox { Height = 180, Margin = new Thickness(0, 8, 0, 0) };
@@ -45,7 +63,7 @@ public static class VariablesDialog
             foreach (var v in variables)
             {
                 var head = v.DefaultValue.Length > 0 ? $" = {v.DefaultValue}" : "（无初值）";
-                list.Items.Add($"{v.Name}{head}{(v.Note.Length > 0 ? $"   — {v.Note}" : "")}");
+                list.Items.Add($"{v.Name}（{VarTypes.DisplayName(v.Type)}）{head}{(v.Note.Length > 0 ? $"   — {v.Note}" : "")}");
                 rows.Add(v);
                 if (selectName is not null && v.Name == selectName)
                     list.SelectedIndex = list.Items.Count - 1;
@@ -55,6 +73,7 @@ public static class VariablesDialog
         void ClearInputs()
         {
             txtName.Text = txtDefault.Text = txtNote.Text = "";
+            cboType.SelectedIndex = 0;
             list.SelectedIndex = -1;
         }
 
@@ -69,7 +88,11 @@ public static class VariablesDialog
             { lblMsg.Text = "变量名不合法：须字母/下划线开头，仅字母数字下划线"; return; }
             if (variables.Any(v => v.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
             { lblMsg.Text = $"变量重名：'{name}'（任务内须唯一）"; return; }
-            variables.Add(new TaskVariable { Name = name, DefaultValue = txtDefault.Text, Note = txtNote.Text.Trim() });
+            var addType = SelectedType();
+            var addErr = VarTypes.Validate(addType, txtDefault.Text);
+            if (addErr is not null)
+            { lblMsg.Text = $"初值不符合{VarTypes.DisplayName(addType)}类型（{addErr}）"; return; }
+            variables.Add(new TaskVariable { Name = name, DefaultValue = txtDefault.Text, Note = txtNote.Text.Trim(), Type = addType });
             ReloadList(selectName: name);
             ClearInputs();
             lblMsg.Foreground = System.Windows.Media.Brushes.Green;
@@ -89,7 +112,12 @@ public static class VariablesDialog
             if (variables.Any(v => !ReferenceEquals(v, rows[list.SelectedIndex]) && v.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
             { lblMsg.Text = $"变量重名：'{name}'（任务内须唯一）"; return; }
             var v = rows[list.SelectedIndex];
+            var saveType = SelectedType();
+            var saveErr = VarTypes.Validate(saveType, txtDefault.Text);
+            if (saveErr is not null)
+            { lblMsg.Text = $"初值不符合{VarTypes.DisplayName(saveType)}类型（{saveErr}）"; return; }
             v.Name = name;
+            v.Type = saveType;
             v.DefaultValue = txtDefault.Text;
             v.Note = txtNote.Text.Trim();
             ReloadList(selectName: name);
@@ -118,22 +146,26 @@ public static class VariablesDialog
             if (list.SelectedIndex < 0) return;
             var v = rows[list.SelectedIndex];
             txtName.Text = v.Name;
+            SelectType(v.Type);
             txtDefault.Text = v.DefaultValue;
             txtNote.Text = v.Note;
         };
 
-        // 编辑行：变量名 / 初值 / 说明 三列（标签列固定宽，输入框占满）
+        // 编辑行：变量名 / 类型 / 初值 / 说明（标签列固定宽，输入框占满）
         var form = new Grid { Margin = new Thickness(0, 0, 0, 4) };
         form.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (var i = 0; i < 3; i++) form.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var i = 0; i < 4; i++) form.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         form.Children.Add(MakeLabel("变量名：", 0));
-        form.Children.Add(MakeLabel("初值：", 1));
-        form.Children.Add(MakeLabel("说明：", 2));
+        form.Children.Add(MakeLabel("类型：", 1));
+        form.Children.Add(MakeLabel("初值：", 2));
+        form.Children.Add(MakeLabel("说明：", 3));
         Grid.SetColumn(txtName, 1); Grid.SetRow(txtName, 0);
-        Grid.SetColumn(txtDefault, 1); Grid.SetRow(txtDefault, 1);
-        Grid.SetColumn(txtNote, 1); Grid.SetRow(txtNote, 2);
+        Grid.SetColumn(cboType, 1); Grid.SetRow(cboType, 1);
+        Grid.SetColumn(txtDefault, 1); Grid.SetRow(txtDefault, 2);
+        Grid.SetColumn(txtNote, 1); Grid.SetRow(txtNote, 3);
         form.Children.Add(txtName);
+        form.Children.Add(cboType);
         form.Children.Add(txtDefault);
         form.Children.Add(txtNote);
 
@@ -148,7 +180,8 @@ public static class VariablesDialog
             Margin = new Thickness(0, 8, 0, 0),
             Text = "变量是步骤间的通用数据总线：输出侧（读值/计算/弹窗输入/截图路径存进 {last}）写进变量；" +
                    "输入侧（动作参数、通知文案、计算表达式、条件两侧、截图目录/文件名）以 {变量名} 引用。" +
-                   "内置变量 last / lastOk / index / round / total 无需声明，直接可用。",
+                   "声明了类型的变量按类型校验：数值变量被步骤写入文本、布尔变量被写入非 True/False 时，写入那一步立即失败" +
+                   "（错误会显示在该步骤灰字与日志里），避免静默存错值一路传到后面才炸。内置变量 last / lastOk / index / round / total 无需声明，直接可用。",
         };
 
         dlg.Content = new StackPanel { Margin = new Thickness(14) };

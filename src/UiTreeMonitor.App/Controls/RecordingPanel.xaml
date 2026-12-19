@@ -128,6 +128,8 @@
                 <ContextMenu x:Name="MenuSteps">
                     <MenuItem Header="▶ 运行此步骤（含子步骤）" Click="MenuRunStep_Click"
                               ToolTip="只运行选中步骤（循环/触发器按展开语义执行子树；运行中再点=停止）"/>
+                    <MenuItem Header="✏ 编辑…" Click="MenuEditStep_Click"
+                              ToolTip="编辑选中步骤的配置（动作步骤由录制产生，无编辑项）"/>
                     <MenuItem Header="📄 变量列表…" Click="MenuVariables_Click"
                               ToolTip="查看/新增/编辑任务变量（变量=步骤间的通用数据总线：步骤输出存进变量，步骤参数以 {变量名} 引用）；内置变量 last/lastOk/index/round/total 无需声明"/>
                     <MenuItem Header="📋 复制结果" Click="MenuCopyResult_Click"
@@ -153,7 +155,6 @@
                     <MenuItem Header="⚗ 插入触发器（元素监控）" Click="MenuInsertTrigger_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角烧杯按钮后弹编辑（录制中也可直接点烧杯）"/>
                     <Separator/>
-                    <MenuItem Header="✏ 编辑…" Click="MenuEditStep_Click"/>
                     <MenuItem Header="⬆ 上移" Click="MenuMoveUp_Click"/>
                     <MenuItem Header="⬇ 下移" Click="MenuMoveDown_Click"/>
                     <MenuItem Header="📂 移入上方循环/触发器" Click="MenuMoveIntoContainer_Click"

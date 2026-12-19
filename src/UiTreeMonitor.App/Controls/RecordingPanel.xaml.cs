@@ -2288,7 +2288,7 @@ public partial class RecordingPanel : UserControl
         list.Insert(index, node);
 
         // 新控制节点立即弹编辑（循环/延时/定时可改默认值；取消=放弃插入）
-        if (EditNodeDialog(node))
+        if (EditNodeDialog(node, isNew: true))
         {
             RefreshTree();
             RefreshUI();
@@ -2300,14 +2300,15 @@ public partial class RecordingPanel : UserControl
         }
     }
 
-    private bool EditNodeDialog(StepNode node)
+    /// <summary>步骤编辑弹窗：position=步骤树序号（标题标识编辑哪一步）；isNew=插入流程（标题用"新增"）。</summary>
+    private bool EditNodeDialog(StepNode node, string position = "", bool isNew = false)
     {
         // 触发器/截图：目标元素来自已保存配置（重配置元素=删除后重新插入捕获）；读值经 ResolveElement 实时解析
         string spec = node.Kind == StepKinds.Screenshot ? node.ScreenshotSpec : node.Trigger?.ElementSpec ?? "";
         string name = node.Kind == StepKinds.Screenshot ? node.ScreenshotName : node.Trigger?.ElementName ?? "";
         var dlg = new StepEditDialog(node, spec, name,
             prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
-            CurrentVariables())
+            CurrentVariables(), position, isNew)
         { Owner = Window.GetWindow(this) };
         return dlg.ShowDialog() == true;
     }
@@ -2321,7 +2322,7 @@ public partial class RecordingPanel : UserControl
             var node = new StepNode { Kind = StepKinds.Trigger };
             var dlg = new StepEditDialog(node, spec, elementName,
                 prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
-                CurrentVariables())
+                CurrentVariables(), isNew: true)
             { Owner = Window.GetWindow(this) };
 
             if (dlg.ShowDialog() == true)
@@ -2488,7 +2489,7 @@ public partial class RecordingPanel : UserControl
         if (_selectedVm is null) return;
         var node = _selectedVm.Node;
         if (node.Kind == StepKinds.Action) { TxtStatus.Text = "动作步骤由录制产生，无编辑项"; return; }
-        if (EditNodeDialog(node)) { RefreshTree(); TxtStatus.Text = $"已更新 {node.DisplayText}"; }
+        if (EditNodeDialog(node, position: _selectedVm.IndexText)) { RefreshTree(); TxtStatus.Text = $"已更新 {node.DisplayText}"; }
     }
 
     private void MenuDeleteStep_Click(object sender, RoutedEventArgs e)

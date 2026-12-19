@@ -151,7 +151,11 @@ public sealed class RecordingTaskRunner : IDisposable
                 throw new InvalidOperationException($"任务变量名不合法：'{v.Name}'（须字母/下划线开头，仅字母数字下划线）");
             if (_vars.ContainsKey(v.Name))
                 throw new InvalidOperationException($"任务变量重名：'{v.Name}'（变量列表中声明了两次）");
-            _vars[v.Name] = v.DefaultValue;
+            var typeErr = VarTypes.Validate(v.Type, v.DefaultValue);
+            if (typeErr is not null)
+                throw new InvalidOperationException($"任务变量 {v.Name} 的初值 '{v.DefaultValue}' 不符合声明类型{VarTypes.DisplayName(v.Type)}（{typeErr}）");
+            // 布尔初值规范化（true→True），与运行期 SetTaskVar 的布尔写入口径一致
+            _vars[v.Name] = v.Type == VarTypes.Bool && bool.TryParse(v.DefaultValue, out var b0) ? b0.ToString() : v.DefaultValue;
         }
         if (Task.Variables.Count > 0)
             AppLog.Write("TASK", $"Seeded {Task.Variables.Count} declared variables: {string.Join(", ", Task.Variables.Select(v => v.Name))}");
@@ -345,12 +349,28 @@ public sealed class RecordingTaskRunner : IDisposable
         // 输入类弹窗可指定变量名：把用户输入存入任务变量（传参/条件判断引用）
         if (node.PromptMode is PromptModes.Text or PromptModes.Number
             && TaskExpression.IsValidVarName(node.VarName) && answer.Input is not null)
-            _vars[node.VarName] = answer.Input;
+            SetTaskVar(node.VarName, answer.Input);
         AppLog.Write("TASK", $"Prompt step answered: mode={node.PromptMode} confirmed={answer.Confirmed} input={answer.Input}");
         if (node.PromptMode == PromptModes.Number
             && !double.TryParse(answer.Input, out _))
             throw new InvalidOperationException($"弹窗输入不是合法数值：'{answer.Input}'");
         return result;
+    }
+
+    /// <summary>任务变量写入唯一通道：内置变量（last/lastOk/index/round/total）与未声明变量直接放行；
+    /// 声明了类型的变量按类型 fail-closed 校验——不合法即抛（该步失败并进节点灰字），禁止静默存错值传给后续步骤。</summary>
+    private void SetTaskVar(string name, string value)
+    {
+        var decl = Task.Variables.FirstOrDefault(v => v.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (decl is not null)
+        {
+            var err = VarTypes.Validate(decl.Type, value);
+            if (err is not null)
+                throw new InvalidOperationException($"变量 {{{name}}} 声明为{VarTypes.DisplayName(decl.Type)}，但被写入 '{value}'（{err}）");
+            if (decl.Type == VarTypes.Bool && bool.TryParse(value, out var b))
+                value = b.ToString(); // 规范为 True/False，条件判断比较口径稳定
+        }
+        _vars[name] = value;
     }
 
     /// <summary>内置默认变量记账：last=最近一步结果文本、lastOk=是否成功（True/False）。
@@ -375,7 +395,7 @@ public sealed class RecordingTaskRunner : IDisposable
             var note = Uia.PlaybackResolve.Detail;
             throw new InvalidOperationException($"读值目标元素未找到: {t.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
         }
-        _vars[node.VarName] = value ?? "";
+        SetTaskVar(node.VarName, value ?? "");
         SetLastVars(true, value ?? "");
         AppLog.Write("TASK", $"ReadValue step OK: '{t.ElementName}'.{t.Property} → {{{node.VarName}}} = {value}");
         return $"{node.VarName} = {value ?? "(空)"}";
@@ -390,7 +410,7 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException("计算步骤未配置表达式");
         var value = TaskExpression.SubstituteAndEval(node.CalcExpression, _vars);
         var text = value.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
-        _vars[node.VarName] = text;
+        SetTaskVar(node.VarName, text);
         SetLastVars(true, text);
         AppLog.Write("TASK", $"Calc step OK: {node.CalcExpression} → {{{node.VarName}}} = {text}");
         return $"{node.VarName} = {text}";
@@ -403,7 +423,7 @@ public sealed class RecordingTaskRunner : IDisposable
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
         var value = TaskExpression.Substitute(node.VarValue, _vars);
-        _vars[node.VarName] = value;
+        SetTaskVar(node.VarName, value);
         SetLastVars(true, value);
         AppLog.Write("TASK", $"SetVar step OK: {{{node.VarName}}} = {value}");
         return $"{node.VarName} = {value}";
