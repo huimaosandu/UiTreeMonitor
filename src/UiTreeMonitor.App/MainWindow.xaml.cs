@@ -1821,6 +1821,20 @@ public partial class MainWindow : Window
                 {
                     try
                     {
+                        // ★ spec v3 阶段② rid 直锚（建议性加速锚）：先按 rid 精确找，命中仍须叶子层 sig 校验
+                        //   （防 hwnd 回收误指）——通过=verified 直返；不通过/不命中 → 退回逐层 path+sig 三态判定。
+                        if (Core.Uia.SpecResolver.RidFastPathApplicable(f.HasPathSig, f.RuntimeId, f.Sig!))
+                        {
+                            var fast = Core.Uia.SpecResolver.FindByRuntimeId(h, f.RuntimeId, out var fastDetail, f.Sig!);
+                            if (fast is not null)
+                            {
+                                Log($"ResolveBySpec: {fastDetail} (hwnd {h}) → 回放目标");
+                                Core.Uia.PlaybackResolve.SetDetail("");
+                                return fast;
+                            }
+                            Log($"ResolveBySpec: rid 直锚未采纳 → 退回逐层 path+sig（{fastDetail}）");
+                        }
+
                         var hit = Core.Uia.SpecResolver.FindByPathSig(h, f.Path!, f.Sig!, query, out var verdict, out var vdetail);
                         if (hit is not null)
                         {

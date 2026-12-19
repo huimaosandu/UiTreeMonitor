@@ -32,6 +32,12 @@ public static class SpecResolver
 {
     private const int MaxNodes = 3000;
 
+    /// <summary>rid 直锚加速的前置门槛（spec v3 阶段②，纯逻辑可单测）：
+    /// path+sig 与 rid 齐备，且**叶子层 sig 可校验**（最后一层非 "-"）。叶子层不可校验时 rid 命中
+    /// 无法验明正身（hwnd 回收误指铁律：rid 命中≠放行）→ 不走直锚，退回逐层三态判定。</summary>
+    public static bool RidFastPathApplicable(bool hasPathSig, string rid, string[] sigLayers) =>
+        hasPathSig && rid.Length > 0 && sigLayers is { Length: > 0 } && sigLayers[^1] != "-";
+
     /// <summary>spec:v2 定位：从窗口根按 path 层序号下行，逐层比对 sig（PathIdentity.Verify）。
     /// verified/weak → 返回目标元素（weak 时 detail/verdict 带弱相符原因，由调用方如实记账）；
     /// drifted → 一个元素都不返回，detail 带逐层差异 + 同窗候选清单（按叶子 autoId 或 type+name 找，≤5 个）。
@@ -147,8 +153,12 @@ public static class SpecResolver
 
     /// <summary>RuntimeId 精确定位：在窗口子树 raw walk 逐节点比对元素身份证（"a.b.c"）。
     /// 服务截图/触发器捕获 spec（无逐层 path/sig，但捕获时刻存下了 rid）——命中即命中，
-    /// 不命中即不命中，无任何模糊评分。detail 带 visited 供日志排查。</summary>
-    public static A11yElement? FindByRuntimeId(IntPtr hwnd, string rid, out string detail)
+    /// 不命中即不命中，无任何模糊评分。detail 带 visited 供日志排查。
+    /// ★ leafSigLayers 非空 = spec v3 阶段②的 rid 直锚模式（structure 步骤的加速锚）：
+    ///   命中后**仍须过叶子层 sig 校验**（防 hwnd 回收误指——旧进程退出后 OS 可把同一 hwnd 值
+    ///   发给新进程，旧 rid 会命中另一个控件）。叶子 sig 全等才放行（verdict=Verified）；
+    ///   不等 → 返回 null（调用方退回逐层 path+sig 三态判定），绝不凭 rid 单独放行。</summary>
+    public static A11yElement? FindByRuntimeId(IntPtr hwnd, string rid, out string detail, string[]? leafSigLayers = null)
     {
         detail = "";
         if (hwnd == IntPtr.Zero || rid.Length == 0) return null;
@@ -173,7 +183,23 @@ public static class SpecResolver
                 var ids = el.GetRuntimeId();
                 if (ids is { Length: > 0 } && string.Join(".", ids) == rid)
                 {
-                    detail = $"hit by runtimeId (visited={visited})";
+                    // ★ rid 直锚模式（leafSigLayers 非空）：命中≠放行——叶子层 sig 校验拦 hwnd 回收误指
+                    if (leafSigLayers is { Length: > 0 })
+                    {
+                        var actual = ReadLayer(el);
+                        var leafMatch = PathIdentity.CompareLayer(leafSigLayers[^1], actual);
+                        if (leafMatch != LayerMatch.Same)
+                        {
+                            detail = $"rid 命中但叶子 sig 不符（期望 {leafSigLayers[^1]}，实际 type={actual.Type} " +
+                                     $"autoId='{actual.AutoId}' name='{actual.Name}'，match={leafMatch}，visited={visited}）→ 拒绝直锚，退回逐层判定";
+                            return null;
+                        }
+                        detail = $"rid 直锚 + 叶子 sig 校验通过（加速锚 verified，visited={visited}）";
+                    }
+                    else
+                    {
+                        detail = $"hit by runtimeId (visited={visited})";
+                    }
                     return Wrap(el);
                 }
             }

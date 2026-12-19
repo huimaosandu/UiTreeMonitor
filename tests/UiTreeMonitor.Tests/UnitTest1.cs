@@ -1797,4 +1797,17 @@ public class SpecV3RouteTests
         Assert.Equal("pixels", Routes.DisplayName(Routes.Pixels));
         Assert.Equal("structure", Routes.DisplayName("未知值"));
     }
+
+    [Fact]
+    public void SpecResolver_RidFastPath_ApplicabilityGate()
+    {
+        // rid 直锚加速的前置门槛（spec v3 阶段②）：path+sig 与 rid 齐备，且叶子层 sig 可校验。
+        // 叶子层是 "-"（期望全空）时 rid 命中无法校验身份（防 hwnd 回收误指的铁律）→ 不走直锚，
+        // 退回逐层 path+sig 三态判定。
+        var sig = new[] { "a.b.c", "d.e.f", "g.h.i" };
+        Assert.True(SpecResolver.RidFastPathApplicable(true, "42.5.1", sig));
+        Assert.False(SpecResolver.RidFastPathApplicable(false, "42.5.1", sig)); // 无 path+sig（截图/触发器捕获 spec 走原 rid 通道）
+        Assert.False(SpecResolver.RidFastPathApplicable(true, "", sig));        // 无 rid
+        Assert.False(SpecResolver.RidFastPathApplicable(true, "42.5.1", new[] { "a.b.c", "-" })); // 叶子层不可校验
+    }
 }
