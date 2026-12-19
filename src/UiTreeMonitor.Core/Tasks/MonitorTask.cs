@@ -159,6 +159,7 @@ public sealed class MonitorTask : IDisposable
                     continue;
                 }
                 lastFire = now;
+                var nextFireAt = now.AddMilliseconds(_config.Timer.IntervalMs); // 理论下一拍（采集耗时计入周期）
 
                 // 采集树
                 var tree = sampler.CaptureWindow(session, target);
@@ -223,14 +224,18 @@ public sealed class MonitorTask : IDisposable
                     return;
                 }
 
-                // 等待下一个采集周期（分片睡眠：移除/停止请求时立即中断，确保采集线程及时退出）
-                InterruptibleSleep(Math.Max(50, _config.Timer.IntervalMs));
+                // 等待到理论下一拍（而非固定间隔）：实际采样周期 = IntervalMs，不随干活耗时漂移；
+                // 分片睡眠：移除/停止请求时立即中断；超期（干活慢于间隔）则剩 0ms 立即开拍，不爆发补采
+                var remainMs = (int)Math.Round((nextFireAt - DateTime.Now).TotalMilliseconds);
+                InterruptibleSleep(Math.Max(0, remainMs));
             }
+            MLog($"任务停止: 共采样 {SampleCount} 点");
             State = TaskRunState.Stopped;
             RaiseState();
         }
         catch (Exception ex)
         {
+            MLog($"Run 异常退出: {ex.GetType().Name}: {ex.Message}");
             State = TaskRunState.Error;
             RaiseState();
             System.Diagnostics.Debug.WriteLine($"[MonitorTask:{Name}] {ex}");
@@ -239,6 +244,7 @@ public sealed class MonitorTask : IDisposable
 
     private void Complete()
     {
+        MLog($"任务完成: 到期停止, 共采样 {SampleCount} 点");
         State = TaskRunState.Completed;
         RaiseState();
     }

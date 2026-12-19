@@ -20,13 +20,16 @@ public sealed class ReportExporter
     }
 
     /// <summary>导出全部格式，返回已生成的文件路径列表。默认输出到 {dataRoot}\{当日yyyyMMdd}\{任务名}_{时刻}\；
-    /// 指定 targetDir 时输出到该目录（合并导出：多任务共一个总目录，每任务独立子目录内容）。</summary>
+    /// 指定 targetDir 时输出到该目录（合并导出：多任务共一个总目录，每任务独立子目录内容）。
+    /// 时间窗不接收调用方参数：由采样记录首尾时间戳自派生（真实采样窗），空记录时回退当前时刻（仅元数据口径）。</summary>
     /// <param name="chartSourcePath">可选：已渲染好的走势图 PNG，将复制为导出目录下 chart.png 并在报告中引用。</param>
     public IReadOnlyList<string> ExportAll(
         string taskName, Guid taskId, MonitorTaskConfig config,
-        IReadOnlyList<SampleRecord> records, DateTime startedAt, DateTime endedAt,
+        IReadOnlyList<SampleRecord> records,
         string? chartSourcePath = null, string? targetDir = null)
     {
+        var startedAt = records.Count > 0 ? records[0].Timestamp : DateTime.Now;
+        var endedAt = records.Count > 0 ? records[^1].Timestamp : DateTime.Now;
         var dir = targetDir;
         if (dir is null)
         {
