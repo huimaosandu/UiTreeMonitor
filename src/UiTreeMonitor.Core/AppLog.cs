@@ -29,6 +29,11 @@ public static class AppLog
     /// <summary>本次运行的日志文件路径（启动时刻命名，每次启动新建一份）。</summary>
     public static string LogFilePath => LogFileLazy.Value;
 
+    /// <summary>内存订阅点：每条日志（写文件失败也投递）发给进程内订阅者——录制回放页的实时日志栏用。
+    /// 在写日志的线程上触发（回放 STA/后台线程都会来），订阅方自行调度回 UI 线程；
+    /// 订阅方异常静默吞掉（日志栏故障不能反过来拖垮采集）。</summary>
+    public static event Action<string>? EntryWritten;
+
     /// <summary>
     /// 写一行日志（tag 如 UI / TASK-任务名 / SYNC-组号）；任何失败静默（不影响采集）。
     /// 日志文件被删除（句柄未释放导致 delete-pending）或被占用时，降级写备用文件（启动文件名_1.log 起）继续保存，
@@ -41,6 +46,7 @@ public static class AppLog
             try
             {
                 var line = $"{DateTime.Now:HH:mm:ss.fff} [{tag}] {message}{Environment.NewLine}";
+                try { EntryWritten?.Invoke(line); } catch { } // 订阅方异常不影响文件落盘
                 Directory.CreateDirectory(LogDir);
                 try { File.AppendAllText(LogFilePath, line); return; }
                 catch

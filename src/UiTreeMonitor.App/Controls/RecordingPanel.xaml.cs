@@ -1898,77 +1898,10 @@ public partial class RecordingPanel : UserControl
     }
 
     // ==== 导入/导出（旧平铺格式兼容） ====
-
-    private void BtnExport_Click(object sender, RoutedEventArgs e)
-    {
-        if (_steps.Count == 0) return;
-        var dlg = new SaveFileDialog
-        {
-            Filter = "JSON 脚本|*.json",
-            FileName = $"action_script_{DateTime.Now:yyyyMMdd_HHmmss}.json"
-        };
-        if (dlg.ShowDialog() != true) return;
-        try
-        {
-            // 旧格式导出：树形展平为动作序列（控制节点不进旧格式；完整版用"保存为新任务"）
-            _script = new ActionScript
-            {
-                CreatedAt = DateTime.Now,
-                Records = FlattenActions(_steps).ToList(),
-            };
-            System.IO.File.WriteAllText(dlg.FileName, _script.ToJson());
-            TxtStatus.Text = $"已导出 { _script.Records.Count} 条动作（旧平铺格式；控制节点请用任务保存）: {dlg.FileName}";
-        }
-        catch (Exception ex) { TxtStatus.Text = $"导出失败: {ex.Message}"; }
-    }
-
-    private void BtnImport_Click(object sender, RoutedEventArgs e)
-    {
-        var dlg = new OpenFileDialog { Filter = "JSON 脚本|*.json" };
-        if (dlg.ShowDialog() != true) return;
-        try
-        {
-            var json = System.IO.File.ReadAllText(dlg.FileName);
-            // 新任务格式优先
-            var task = RecordingTask.FromJson(json);
-            if (task is not null && task.Steps.Count > 0)
-            {
-                _currentTask = task;
-                _steps.Clear();
-                _steps.AddRange(task.Steps);
-                _stepIndex = -1;
-                RefreshTree();
-                RefreshUI();
-                TxtStatus.Text = $"已导入任务 '{task.Name}'（{task.Steps.Count} 个顶层步骤）";
-                return;
-            }
-            var imported = ActionScript.FromJson(json);
-            if (imported is null || imported.Records.Count == 0)
-            { TxtStatus.Text = "导入失败：无效的脚本文件"; return; }
-
-            _script = imported;
-            _currentTask = null;
-            _steps.Clear();
-            foreach (var r in imported.Records)
-                _steps.Add(new StepNode { Kind = StepKinds.Action, Action = r });
-            _stepIndex = -1;
-            RefreshTree();
-            TxtStatus.Text = $"已导入 {imported.Records.Count} 条操作（来自 {dlg.FileName}）";
-            RefreshUI();
-        }
-        catch (Exception ex) { TxtStatus.Text = $"导入失败: {ex.Message}"; }
-    }
+    // 导出JSON/导入JSON按钮已移除（2026-12-19）：任务保存/打开已覆盖其场景，避免双入口歧义。
+    // FlattenActions（旧平铺导出的展平器）随之删除；_script 仍在录制路径同步维护，留作旧格式计数兼容。
 
     // ==== 内部辅助 ====
-
-    private static IEnumerable<ActionRecord> FlattenActions(IEnumerable<StepNode> nodes)
-    {
-        foreach (var n in nodes)
-        {
-            if (n.Kind == StepKinds.Action && n.Action is not null) yield return n.Action;
-            foreach (var a in FlattenActions(n.Children)) yield return a;
-        }
-    }
 
     /// <summary>深拷贝步骤树（保存任务时快照，回放不污染编辑中的树）。
     /// 字段清单收口在 StepNode.Clone（Core）——此处手抄字段清单曾漏掉 20+ 字段，保存即丢配置。</summary>
@@ -1991,11 +1924,44 @@ public partial class RecordingPanel : UserControl
         BtnPlayAll.IsEnabled = hasRecords && !_isRecording;
         BtnPlayAll.Content = _playRunner is not null ? "■ 停止回放" : "▶ 全部回放";
         BtnStep.IsEnabled = hasRecords && !_isRecording && _playRunner is null;
-        BtnExport.IsEnabled = hasRecords;
-        BtnCreateTask.IsEnabled = hasRecords;
-        BtnSaveTask.IsEnabled = _currentTask is not null;
+        BtnSaveTask.IsEnabled = hasRecords; // 未打开任务时点击=保存为新任务（面板唯一保存入口，见 BtnSaveTask_Click）
         // ★ 录制中允许切换模式（RbMode 事件处理热切换），不再禁用 RadioButton
     }
+
+    // ==== 实时日志栏（"查看日志"开合；AppLog.EntryWritten 内存投递，跨线程经 Dispatcher 落 UI） ====
+
+    /// <summary>日志栏缓冲上限：超过先砍前半，避免长任务把 TextBox 撑爆（完整内容在 logs\ 文件里）。</summary>
+    private const int RunLogMaxChars = 64 * 1024;
+
+    private void BtnToggleLog_Click(object sender, RoutedEventArgs e)
+    {
+        if (LogPanel.Visibility == Visibility.Visible)
+        {
+            LogPanel.Visibility = Visibility.Collapsed;
+            BtnToggleLog.Content = "查看日志";
+            AppLog.EntryWritten -= OnRunLogEntry;
+            return;
+        }
+        LogPanel.Visibility = Visibility.Visible;
+        BtnToggleLog.Content = "隐藏日志";
+        AppLog.EntryWritten += OnRunLogEntry;
+        OnRunLogEntry($"—— 日志栏已打开（{DateTime.Now:HH:mm:ss}）——{Environment.NewLine}");
+    }
+
+    private void OnRunLogEntry(string line)
+    {
+        // AppLog.Write 在回放 STA 线程等任意线程触发，必须调度回 UI 线程（BeginInvoke 不阻塞采集）
+        Dispatcher.BeginInvoke(() =>
+        {
+            LogPanel.AppendText(line);
+            if (LogPanel.Text.Length > RunLogMaxChars)
+                LogPanel.Text = LogPanel.Text[(RunLogMaxChars / 2)..];
+            LogPanel.ScrollToEnd();
+        });
+    }
+
+    private void RecPanel_Unloaded(object sender, RoutedEventArgs e) =>
+        AppLog.EntryWritten -= OnRunLogEntry; // 面板卸载必须退订，否则泄漏+重复追加
 
     // ==== 步骤树（TreeView 绑定 + 右键编辑） ====
 
@@ -2009,7 +1975,15 @@ public partial class RecordingPanel : UserControl
         public required StepNode Node { get; init; }
         public List<StepVm> Children { get; init; } = new();
         public string DisplayText => Node.DisplayText;
-        public string Detail => Node.DetailText;
+        // 灰色结果默认缩略（60 字符），长定位串/解析注记不撑行；全文在实时日志栏或右键"复制结果"
+        public string Detail
+        {
+            get
+            {
+                var d = Node.DetailText;
+                return d.Length <= 60 ? d : d[..59] + "…";
+            }
+        }
         public string DisabledMark => Node.IsEnabled ? "Collapsed" : "Visible";
         public StepVm? Parent { get; init; }
 

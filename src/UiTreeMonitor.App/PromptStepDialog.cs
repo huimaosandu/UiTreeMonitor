@@ -47,14 +47,20 @@ public sealed class PromptStepDialog : Window
         _error = new TextBlock { Foreground = Brushes.Red, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        Button Mk(string content, RoutedEventHandler onClick, bool isDefault = false) => new()
+        Button Mk(string content, RoutedEventHandler onClick, bool isDefault = false)
         {
-            Content = content,
-            Width = 72,
-            Padding = new Thickness(0, 4, 0, 4),
-            Margin = new Thickness(8, 0, 0, 0),
-            IsDefault = isDefault,
-        };
+            var b = new Button
+            {
+                Content = content,
+                Width = 72,
+                Padding = new Thickness(0, 4, 0, 4),
+                Margin = new Thickness(8, 0, 0, 0),
+                IsDefault = isDefault,
+            };
+            b.Click += onClick; // ★ 必须挂线：此前 Mk 收下 onClick 却从未挂到 Click——确定/是/否物理点击、
+                                //   Enter（IsDefault）、UIA InvokePattern 全都"没反应"（弹窗输入黑洞真因）
+            return b;
+        }
         var isInputMode = _mode is PromptModes.Text or PromptModes.Number;
 
         if (_mode == PromptModes.YesNo)
@@ -95,9 +101,11 @@ public sealed class PromptStepDialog : Window
 
     /// <summary>自动化应答通道：WM_APP+0x33，wParam=1 确认（text/number 取当前输入框内容，
     /// number 非法则留在弹窗显示错误）/ 2 取消；lParam 保留。
-    /// 为什么需要：实测部分环境下 ShowDialog 模态期间 SendInput/PostMessage 的鼠标键盘输入
-    /// 与 UIA InvokePattern 全部失活（hover 移动与 WM_CLOSE 消息仍通），自动化（uamcp/windows-mcp
-    /// 端到端测试）无路应答会永久卡住任务；此消息走已验证可达的消息通道，真人交互不受影响。</summary>
+    /// 历史（2026-12-19 复盘）：所谓"部分环境下鼠标键盘输入与 InvokePattern 全部失活"是误诊——
+    /// 真因是 Mk 从未把 onClick 挂到 Click（见上），取消按钮因 IsCancel 内建关闭语义幸存，
+    /// 才造成"只有确定坏了"的输入黑洞假象。挂线修复后真人点击/Enter/InvokePattern 均正常；
+    /// 本消息通道保留：自动化（uamcp/windows-mcp）端到端测试的免焦点应答通道，避免 ShowDialog
+    /// 模态期间自动化框架置前/抢焦点的干扰。</summary>
     private const int WmAppPromptAnswer = 0x8033;   // WM_APP(0x8000) + 0x33
 
     protected override void OnSourceInitialized(EventArgs e)

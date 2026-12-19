@@ -524,6 +524,8 @@ public sealed class RecordingTaskRunner : IDisposable
             //   点击类走效果探测（无变化如实记 note，幂等不是错）；二者只取其一。
             if (ok && needsElement)
                 result = VerifyAfterAction(record, writeProp, preWriteValue, probeBaseline, result ?? "");
+            if (ok && string.IsNullOrWhiteSpace(result))
+                result = "成功"; // 效果探测确认变化时无注记=空串——详情列要有内容（每步都有运行结果）
             node.Action = record with { Success = ok, Result = result };
             SetLastVars(ok, result ?? ""); // 内置变量：动作结果进 last
             AppLog.Write("TASK", $"Action step {(ok ? "OK" : "FAIL")}: {record.PatternName}.{record.MethodName} → {result}");
@@ -583,7 +585,7 @@ public sealed class RecordingTaskRunner : IDisposable
         if (!changed)
         {
             AppLog.Write("TASK", $"Effect probe: 动作后 {Uia.EffectProbe.ProbeMaxAttempts * Uia.EffectProbe.ProbePollMs}ms 内界面无变化（可能幂等操作）: {record.PatternName}.{record.MethodName}");
-            return "[效果未确认] 动作后界面无变化（可能幂等操作）";
+            return $"[效果未确认] 动作后 {Uia.EffectProbe.ProbeMaxAttempts * Uia.EffectProbe.ProbePollMs}ms 界面无变化（幂等动作属正常，详见日志）";
         }
         AppLog.Write("TASK", $"Effect probe: 界面已变化（{string.Join(", ", signals)}）→ {record.PatternName}.{record.MethodName}");
         return "";

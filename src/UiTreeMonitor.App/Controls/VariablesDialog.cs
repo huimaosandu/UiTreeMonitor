@@ -20,7 +20,9 @@ public static class VariablesDialog
         {
             Title = "变量列表（任务级声明；步骤输出存进来，步骤参数 {名} 引用出去）",
             Width = 560,
-            SizeToContent = SizeToContent.WidthAndHeight,
+            // ★ 只自适应高度：WidthAndHeight 会以无限高测量底部 Wrap 提示文本→排成一行把宽度撑到 ~1300px，
+            //   且声明的 Width=560 被忽略；固定宽度下提示正常换行
+            SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             WindowStyle = WindowStyle.ToolWindow,

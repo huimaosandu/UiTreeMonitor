@@ -1,6 +1,7 @@
 <UserControl x:Class="UiTreeMonitor.App.Controls.RecordingPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Unloaded="RecPanel_Unloaded"
              Margin="8">
     <UserControl.Resources>
         <!-- 必须先于 TreeView 的 StaticResource 引用定义（定义在 TreeView.Resources 内会因解析顺序找不到） -->
@@ -24,7 +25,9 @@
                 <TextBlock Text="{Binding DisplayText}" VerticalAlignment="Center"
                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Text="  " />
-                <TextBlock Text="{Binding Detail}" Foreground="#888888" FontSize="11" VerticalAlignment="Center"/>
+                <!-- 灰色运行结果默认缩略（60 字符截断在 StepVm.Detail），全文看日志栏或右键"复制结果" -->
+                <TextBlock Text="{Binding Detail}" Foreground="#888888" FontSize="11" VerticalAlignment="Center"
+                           MaxWidth="560" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
         </HierarchicalDataTemplate>
     </UserControl.Resources>
@@ -34,6 +37,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
@@ -76,16 +80,13 @@
 
             <Separator Margin="8,0"/>
             <TextBlock Text="录制任务:" VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <Button x:Name="BtnCreateTask" Content="保存为新任务" Padding="8,3" Click="BtnCreateTask_Click"
-                    IsEnabled="False" ToolTip="把当前录制步骤保存为录制任务（输入名称，JSON 存于程序目录 RecordingTasks\）"/>
-            <Button x:Name="BtnOpenTask" Content="打开任务" Margin="4,0,0,0" Padding="8,3" Click="BtnOpenTask_Click"
+            <Button x:Name="BtnOpenTask" Content="打开任务" Padding="8,3" Click="BtnOpenTask_Click"
                     ToolTip="打开已保存的录制任务继续编辑（步骤树、右键插入控制节点）"/>
             <Button x:Name="BtnSaveTask" Content="保存任务" Margin="4,0,0,0" Padding="8,3" Click="BtnSaveTask_Click"
-                    IsEnabled="False" ToolTip="保存当前打开任务的修改"/>
-            <Button x:Name="BtnExport" Content="导出JSON" Margin="12,0,0,0" Padding="8,3"
-                    Click="BtnExport_Click" IsEnabled="False" ToolTip="导出脚本为 JSON 文件"/>
-            <Button x:Name="BtnImport" Content="导入JSON" Margin="4,0,0,0" Padding="8,3"
-                    Click="BtnImport_Click" ToolTip="从 JSON 文件导入脚本"/>
+                    ToolTip="保存当前打开任务的修改；未打开任务（从未保存）时点击=保存为新任务"/>
+            <Button x:Name="BtnToggleLog" Content="查看日志" Margin="12,0,0,0" Padding="8,3"
+                    Click="BtnToggleLog_Click"
+                    ToolTip="在下方展开实时日志栏（UI/录制/任务执行的详细日志，便于排查定位问题）；再点收起"/>
         </StackPanel>
 
         <!-- 自动模式提示（按录制模式动态更新文案；显示当前任务名） -->
@@ -162,8 +163,16 @@
             </TreeView.ContextMenu>
         </TreeView>
 
+        <!-- 运行日志实时栏（"查看日志"按钮开合；AppLog 每条日志内存投递，与日志文件同内容） -->
+        <TextBox Grid.Row="4" x:Name="LogPanel" Visibility="Collapsed" Height="180"
+                 IsReadOnly="True" IsReadOnlyCaretVisible="True"
+                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                 TextWrapping="NoWrap" FontFamily="Consolas" FontSize="11"
+                 Background="#FAFAFA"
+                 ToolTip="实时运行日志（UI/录制/任务执行，与 logs\ 目录文件同内容）；排查定位问题用"/>
+
         <!-- 状态栏 -->
-        <StackPanel Grid.Row="4" Orientation="Horizontal">
+        <StackPanel Grid.Row="5" Orientation="Horizontal">
             <TextBlock x:Name="TxtStatus" Text="就绪" Foreground="#666666" FontSize="11"/>
         </StackPanel>
     </Grid>
