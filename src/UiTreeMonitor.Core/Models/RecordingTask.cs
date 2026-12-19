@@ -252,8 +252,8 @@ public sealed class StepNode
         StepKinds.ReadValue => string.IsNullOrEmpty(VarName) ? "📥 读值（未配置）"
             : $"📥 读值 {ReadValueTarget?.ElementName ?? "(元素)"}.{ReadValueTarget?.Property ?? "Value"} → {{{VarName}}}",
         StepKinds.Monitor => Monitor is null || string.IsNullOrEmpty(Monitor.ElementSpec)
-            ? "📈 监控采样（未配置）"
-            : $"📈 监控采样 {Brief(Monitor.ElementName)} 的 {Monitor.Property}（每 {Monitor.IntervalMs}ms × {FormatDuration(Monitor.DurationSec * 1000)}）",
+            ? "📡 监控采样（未配置）"
+            : $"📡 监控采样 {Brief(Monitor.ElementName)} 的 {Monitor.Property}（每 {Monitor.IntervalMs}ms × {FormatDuration(Monitor.DurationSec * 1000)}）",
         StepKinds.Parallel => $"⚡ 并行组（{Children.Count} 个子步骤同时执行）",
         StepKinds.Calc => string.IsNullOrEmpty(VarName) ? "🧮 计算（未配置）"
             : $"🧮 计算 {{{VarName}}} = {Brief(CalcExpression, 40)}",

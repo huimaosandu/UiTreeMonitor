@@ -72,7 +72,7 @@ public class MonitorStepTests
     [Fact]
     public void DisplayText_Monitor_DescribesTargetAndCadence()
     {
-        Assert.Contains("📈 监控采样", MakeNode().DisplayText);
+        Assert.Contains("📡 监控采样", MakeNode().DisplayText);
         Assert.Contains("ValuePattern.Value", MakeNode().DisplayText);
         Assert.Contains("1min", MakeNode().DisplayText); // FormatDuration(60_000)
 

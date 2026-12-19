@@ -2484,7 +2484,7 @@ public partial class RecordingPanel : UserControl
             return;
         }
         _monitorPickSolo = !_isRecording; // 录制中静默捕获本就在跑（用完不停）；未录制则为插入而启动（完成即停）
-        TxtStatus.Text = "📈 监控采样：把鼠标移到目标元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
+        TxtStatus.Text = "📡 监控采样：把鼠标移到目标元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
     }
 
     /// <summary>插入截图步骤：启动随鼠标捕获（蓝框右上角=剪刀按钮），点剪刀→选保存目录→试截一张→上方插入。</summary>

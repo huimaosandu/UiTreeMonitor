@@ -45,6 +45,18 @@ public static class TargetResolver
                     x.Title.Contains(target.Value, StringComparison.OrdinalIgnoreCase));
                 return w is null ? null : new TargetWindowInfo(w.ProcessId, w.Handle, w.ProcessName, w.Title);
             }
+            case TargetKind.ProcessId:
+            {
+                // 同名进程（如 python×N）按进程名枚举首个命中会采错窗口（实测：抓到 1 节点覆盖层 → 全程 0 点）
+                // —— pid 精确锚定；同一 pid 多个顶层窗（覆盖层/工具窗）取面积最大的主窗。
+                // pid 失效（目标重启）返回 null：宁漏勿错，不静默降级回进程名的歧义匹配
+                if (!int.TryParse(target.Value.Trim(), out var pid)) return null;
+                var w = WindowEnumerator.EnumerateWindows()
+                    .Where(x => x.ProcessId == pid)
+                    .OrderByDescending(x => (long)x.Width * x.Height)
+                    .FirstOrDefault();
+                return w is null ? null : new TargetWindowInfo(w.ProcessId, w.Handle, w.ProcessName, w.Title);
+            }
             default:
                 return null;
         }

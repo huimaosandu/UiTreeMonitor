@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 namespace UiTreeMonitor.Core.Targeting;
 
 /// <summary>一个可监控的目标窗口。</summary>
-public sealed record TargetWindow(int ProcessId, IntPtr Handle, string ProcessName, string Title)
+public sealed record TargetWindow(int ProcessId, IntPtr Handle, string ProcessName, string Title, int Width = 0, int Height = 0)
 {
     public override string ToString() => $"{ProcessName} [{ProcessId}] — {Title}";
 }
@@ -52,7 +52,7 @@ public static class WindowEnumerator
             try { procName = Process.GetProcessById((int)pid).ProcessName; }
             catch { /* 进程可能已退出 */ }
 
-            result.Add(new TargetWindow((int)pid, hwnd, procName, sb.ToString()));
+            result.Add(new TargetWindow((int)pid, hwnd, procName, sb.ToString(), r.Right - r.Left, r.Bottom - r.Top));
             return true;
         }, IntPtr.Zero);
         return result;

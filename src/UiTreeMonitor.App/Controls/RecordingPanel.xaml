@@ -156,7 +156,7 @@
                               ToolTip="组内子步骤各自线程并发执行（如 采集数据、截图1、截图2 同时跑），全部结束才继续；插入后 Shift 多选行按 Tab 移入作为子步骤；任一子步骤失败=组失败"/>
                     <MenuItem Header="⚗ 插入触发器（元素监控）" Click="MenuInsertTrigger_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角烧杯按钮后弹编辑"/>
-                    <MenuItem Header="📈 插入监控采样（属性监控落盘）" Click="MenuInsertMonitor_Click"
+                    <MenuItem Header="📡 插入监控采样（属性监控落盘）" Click="MenuInsertMonitor_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角烧杯按钮 → 配置采样（属性/间隔/时长）后插入；回放时注册真实监控任务，数据落盘可在任务管理页查看/导出（录制中裸点烧杯=本步骤）"/>
                     <Separator/>
                     <MenuItem Header="⬆ 上移" Click="MenuMoveUp_Click"/>

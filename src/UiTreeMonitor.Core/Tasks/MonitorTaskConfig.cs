@@ -15,6 +15,9 @@ public enum TargetKind
     WindowHandle,
     /// <summary>按窗口标题（模糊匹配）</summary>
     WindowTitle,
+    /// <summary>按进程 Id 精确锚定（Value=十进制 pid；同名多进程歧义时用，取该 pid 面积最大的窗口；
+    /// pid 失效——目标重启——返回 null，不静默降级回进程名的歧义匹配）</summary>
+    ProcessId,
 }
 
 /// <summary>监控目标。</summary>

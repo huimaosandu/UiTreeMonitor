@@ -1646,19 +1646,22 @@ public partial class MainWindow : Window
             ? $"回放-{m.ElementName}-{m.Property.Replace('.', '-')}" : m.TaskName.Trim();
         var name = Dispatcher.Invoke(() => UniqueMonitorTaskName(baseName));
 
+        // 目标锚点：spec 带 pid 时按 pid 精确锚定窗口——proc=python 这类同名进程（本机实测 4 个）
+        // 按枚举序首个命中会采错窗口（E2E 实测：抓到 1 节点覆盖层 → 全程 0 点）；
+        // pid 失效（目标重启）时 Resolve 返回 null，任务日志可见，不静默换窗（宁漏勿错）
+        var target = f.Pid != 0
+            ? new MonitorTarget { Kind = TargetKind.ProcessId, Value = f.Pid.ToString() }
+            : new MonitorTarget { Kind = TargetKind.Process, Value = f.Proc };
+        // spec 内的结构路径（层级序号）+ 属性约束：与"添加监控任务"同一套定位兜底链
+        target.ElementPath = f.Path is { Length: > 0 } ? string.Join("/", f.Path) : null;
+        target.ElementName = string.IsNullOrEmpty(f.Name) ? null : f.Name;
+        target.ElementAutomationId = string.IsNullOrEmpty(f.AutomationId) ? null : f.AutomationId;
+        target.ElementControlType = string.IsNullOrEmpty(f.ControlType) ? null : f.ControlType;
+
         var config = new MonitorTaskConfig
         {
             Name = name,
-            Target = new MonitorTarget
-            {
-                Kind = TargetKind.Process,
-                Value = f.Proc,
-                // spec 内的结构路径（层级序号）+ 属性约束：与"添加监控任务"同一套定位兜底链
-                ElementPath = f.Path is { Length: > 0 } ? string.Join("/", f.Path) : null,
-                ElementName = string.IsNullOrEmpty(f.Name) ? null : f.Name,
-                ElementAutomationId = string.IsNullOrEmpty(f.AutomationId) ? null : f.AutomationId,
-                ElementControlType = string.IsNullOrEmpty(f.ControlType) ? null : f.ControlType,
-            },
+            Target = target,
             Properties = new[] { m.Property },
             Timer = new TimerSpec { IntervalMs = interval },
             // 时长进 TimeBox：到期任务自身 Complete（与"添加监控任务"到期修复后同一契约，UI 不代管到期）
@@ -1704,7 +1707,11 @@ public partial class MainWindow : Window
         if (host.State == TaskRunState.Error)
             throw new InvalidOperationException($"监控任务 [{name}] 运行出错（详见日志）");
 
-        var summary = $"监控采样完成 [{name}]：共 {host.Records.Count} 点（{m.DurationSec}s × {interval}ms），数据落 {TodayDataDir}";
+        // 0 点 = 整个时长里一次都没定位到目标（窗口锚点失效/元素匹配落空）——明确告警，不以"完成"掩盖空数据
+        var points = host.Records.Count;
+        var summary = points == 0
+            ? $"监控采样完成 [{name}]：共 0 点（{m.DurationSec}s × {interval}ms）⚠ 未采到任何数据——目标窗口未命中（目标重启后 pid 失效或元素不匹配）"
+            : $"监控采样完成 [{name}]：共 {points} 点（{m.DurationSec}s × {interval}ms），数据落 {TodayDataDir}";
         Log($"[REC-MONITOR] {summary}");
         return summary;
     }
