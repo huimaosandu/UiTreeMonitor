@@ -149,6 +149,7 @@ public partial class AddMonitorDialog : Window
         {
             Title = "插入监控采样步骤";
             BtnOK.Content = "确定插入";
+            CmbDurationUnit.SelectedIndex = 0; // 步骤模式默认"秒"：回放限时通常以秒计（任务模式默认分钟，XAML SelectedIndex=1）
         }
         if (prefill is not null)
             PrefillForEdit(prefill);

@@ -22,6 +22,7 @@ public static class StepKinds
     public const string Condition = "condition";   // 条件判断：左值 条件 右值（可引用 {变量}），满足才执行子步骤
     public const string SetVar = "setvar";         // 设置变量：字面值（可引用 {变量}）直接存入（UI 入口已移除——声明走任务级变量列表；引擎保留=旧任务仍可运行）
     public const string Monitor = "monitor";       // 监控采样：按间隔持续采样元素属性一段时间，数据落盘（与任务管理页监控同根同源——烧杯捕获即插入本步骤）
+    public const string Parallel = "parallel";     // 并行组：子步骤各自线程并发执行，全部结束才继续（任一失败=组失败）
 }
 
 /// <summary>条件判断的比较运算符（存储值即为 JSON 值；变量/表达式求值后比较，
@@ -253,6 +254,7 @@ public sealed class StepNode
         StepKinds.Monitor => Monitor is null || string.IsNullOrEmpty(Monitor.ElementSpec)
             ? "📈 监控采样（未配置）"
             : $"📈 监控采样 {Brief(Monitor.ElementName)} 的 {Monitor.Property}（每 {Monitor.IntervalMs}ms × {FormatDuration(Monitor.DurationSec * 1000)}）",
+        StepKinds.Parallel => $"⚡ 并行组（{Children.Count} 个子步骤同时执行）",
         StepKinds.Calc => string.IsNullOrEmpty(VarName) ? "🧮 计算（未配置）"
             : $"🧮 计算 {{{VarName}}} = {Brief(CalcExpression, 40)}",
         StepKinds.Condition => $"🔀 条件 {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（满足才执行 {Children.Count} 个子步骤）",
@@ -321,6 +323,7 @@ public sealed class StepNode
             : Kind == StepKinds.ReadValue ? RunOr($"存入变量 {{{VarName}}}")
             : Kind == StepKinds.Monitor ? RunOr(
                 Monitor is null ? "未配置" : $"采样 {Monitor.DurationSec}s，数据落 {Monitor.TaskName}")
+            : Kind == StepKinds.Parallel ? RunOr($"子步骤 {Children.Count} 个（同时执行，全部结束才继续）")
             : Kind is StepKinds.Delay or StepKinds.Timer ? RunResult : "";
 
     /// <summary>RunResult 非空=跑过 → 显示真实结果；空=没跑过 → 配置提示。</summary>

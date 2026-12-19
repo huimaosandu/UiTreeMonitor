@@ -2440,6 +2440,17 @@ public partial class RecordingPanel : UserControl
     private void MenuInsertCalc_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Calc);
     private void MenuInsertCondition_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Condition);
 
+    /// <summary>插入并行组：无参数可配（子步骤=后续插入/移入），直接落节点不弹编辑。</summary>
+    private void MenuInsertParallel_Click(object sender, RoutedEventArgs e)
+    {
+        var (list, index) = ResolveInsertPosition();
+        var node = new StepNode { Kind = StepKinds.Parallel };
+        list.Insert(index, node);
+        RefreshTree();
+        RefreshUI();
+        TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）— Shift 多选步骤按 Tab 移入组内，或右键组内插入子步骤";
+    }
+
     /// <summary>右键"变量列表"：弹任务变量管理窗（查看/新增/编辑/删除；变量=步骤间的通用数据总线）。</summary>
     private void MenuVariables_Click(object sender, RoutedEventArgs e)
     {
@@ -2588,6 +2599,7 @@ public partial class RecordingPanel : UserControl
         if (_selectedVm is null) return;
         var node = _selectedVm.Node;
         if (node.Kind == StepKinds.Action) { TxtStatus.Text = "动作步骤由录制产生，无编辑项"; return; }
+        if (node.Kind == StepKinds.Parallel) { TxtStatus.Text = "并行组无参数可编辑：右键组内插入子步骤，或 Shift 多选步骤按 Tab 移入"; return; }
         if (EditNodeDialog(node, position: _selectedVm.IndexText)) { RefreshTree(); TxtStatus.Text = $"已更新 {node.DisplayText}"; }
     }
 
@@ -2643,7 +2655,7 @@ public partial class RecordingPanel : UserControl
             if (list is null) { blocked++; continue; }
             for (int i = idx - 1; i >= 0; i--)
             {
-                if (list[i].Kind is StepKinds.Loop or StepKinds.Trigger && !IsDescendantOrSelf(list[i], node))
+                if (list[i].Kind is StepKinds.Loop or StepKinds.Trigger or StepKinds.Parallel && !IsDescendantOrSelf(list[i], node))
                 {
                     list.RemoveAt(idx);
                     list[i].Children.Add(node);
@@ -2655,7 +2667,7 @@ public partial class RecordingPanel : UserControl
         RefreshTree();
         TxtStatus.Text = moved > 0
             ? $"已把 {moved} 个步骤移入上方容器{(blocked > 0 ? $"（{blocked} 个无上方容器/不可移）" : "")}（Tab=移入，多选生效）"
-            : "上方没有循环/触发器容器";
+            : "上方没有循环/并行组/触发器容器";
     }
 
     /// <summary>candidate 是否为 node 自身或其子孙（防把容器移进自己的子树）。</summary>

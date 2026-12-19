@@ -51,6 +51,7 @@ public partial class StepEditDialog : Window
             StepKinds.ReadValue => "读值步骤",
             StepKinds.Calc => "计算步骤",
             StepKinds.Condition => "条件判断",
+            StepKinds.Parallel => "并行组",
             StepKinds.SetVar => "变量步骤",
             _ => "步骤",
         };
@@ -72,6 +73,7 @@ public partial class StepEditDialog : Window
             StepKinds.ReadValue => "按目标元素定位读取属性值存入变量，供后续步骤以 {变量名} 引用",
             StepKinds.Calc => "算术表达式（可引用 {变量}）求值后存入变量，供条件判断与动作参数使用",
             StepKinds.Condition => "求值两侧并比较：满足=执行子步骤，不满足=整段跳过继续",
+            StepKinds.Parallel => "组内子步骤各自线程并发执行，全部结束才继续；任一失败=组失败（编辑入口已拦截：本步骤无参数可配）",
             StepKinds.SetVar => "把值按字面文本存入任务变量（先替换 {变量}），供后续步骤引用",
             _ => "",
         };

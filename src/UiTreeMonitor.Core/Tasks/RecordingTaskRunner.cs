@@ -1,4 +1,4 @@
-// 录制任务执行引擎：树形步骤遍历（action/loop/delay/timer/trigger/screenshot/notify/prompt），STA 后台线程，可取消
+// 录制任务执行引擎：树形步骤遍历（action/loop/delay/timer/trigger/screenshot/notify/prompt/parallel），STA 后台线程，可取消
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -47,6 +47,7 @@ public sealed class TaskRunSnapshot
 /// - screenshot：按 spec 重定位目标元素 → 置前 + 高亮框感知 → 截图保存
 /// - notify：弹 Windows 弹窗通知（发后即忘）；prompt：模态等待用户确认/输入（取消=失败）
 /// - readvalue/calc：读元素属性 / 算术表达式 → 存任务变量；condition：满足条件才执行子步骤
+/// - parallel：子步骤各自 STA 线程并发执行，全部结束才继续（任一失败=组失败）；任务变量经 _varsGate 串行
 /// - 变量经 {名} 在动作参数、条件两侧、表达式里引用（任务运行内共享）
 /// </summary>
 public sealed class RecordingTaskRunner : IDisposable
@@ -67,11 +68,24 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>任务变量（readvalue/calc/prompt-input 步骤写入；动作参数与条件两侧经 {名} 引用）。
     /// 名不区分大小写；一次任务运行内共享，启动时清空。
     /// ★ 内置默认变量（每步自动维护，用户直接 {名} 引用）：last=最近一步结果 / lastOk=最近一步是否成功
-    /// index=当前步骤序号(1起) / round=当前循环轮次(0=循环外) / total=启用步骤总数。</summary>
+    /// index=当前步骤序号(1起) / round=当前循环轮次(0=循环外) / total=启用步骤总数。
+    /// ★ 并行组子线程并发读写此字典——一切访问必须持 _varsGate（读侧用 VarsSnapshot() 取快照再替换）。</summary>
     private readonly Dictionary<string, string> _vars = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>任务变量并发锁（并行组子线程与主回放线程共用）。</summary>
+    private readonly object _varsGate = new();
 
-    /// <summary>任务变量只读视图（测试/UI 展示用；运行期间在后台线程写入）。</summary>
-    public IReadOnlyDictionary<string, string> Variables => _vars;
+    /// <summary>任务变量只读视图（测试/UI 展示用）。每次取快照副本——并行组运行期间后台线程仍在写入，
+    /// 直接暴露活字典会与 _varsGate 的加锁纪律打架。</summary>
+    public IReadOnlyDictionary<string, string> Variables
+    {
+        get { lock (_varsGate) return new Dictionary<string, string>(_vars, _vars.Comparer); }
+    }
+
+    /// <summary>变量替换用的快照：{名} 替换读一批一致值，不在锁内做正则/求值（缩短临界区）。</summary>
+    private Dictionary<string, string> VarsSnapshot()
+    {
+        lock (_varsGate) return new Dictionary<string, string>(_vars, _vars.Comparer);
+    }
 
     public RecordingTask Task { get; }
     public Guid TaskId => Task.Id;
@@ -116,7 +130,7 @@ public sealed class RecordingTaskRunner : IDisposable
     private void Run()
     {
         Set(RecTaskRunState.Running, "启动");
-        _vars.Clear();
+        lock (_varsGate) _vars.Clear();
         var index = 0;
         try
         {
@@ -124,7 +138,7 @@ public sealed class RecordingTaskRunner : IDisposable
             // ★ 必须在 try 内抛——本方法跑在后台 STA 线程，逃出 try = 进程崩溃
             SeedDeclaredVariables();
             var flat = FlattenEnabled(Task.Steps).ToList();
-            _vars["total"] = flat.Count.ToString(); // 内置默认变量
+            lock (_varsGate) _vars["total"] = flat.Count.ToString(); // 内置默认变量
             foreach (var step in Task.Steps)
             {
                 if (_cts.IsCancellationRequested) break;
@@ -159,7 +173,8 @@ public sealed class RecordingTaskRunner : IDisposable
             if (typeErr is not null)
                 throw new InvalidOperationException($"任务变量 {v.Name} 的初值 '{v.DefaultValue}' 不符合声明类型{VarTypes.DisplayName(v.Type)}（{typeErr}）");
             // 布尔初值规范化（true→True），与运行期 SetTaskVar 的布尔写入口径一致
-            _vars[v.Name] = v.Type == VarTypes.Bool && bool.TryParse(v.DefaultValue, out var b0) ? b0.ToString() : v.DefaultValue;
+            var seeded = v.Type == VarTypes.Bool && bool.TryParse(v.DefaultValue, out var b0) ? b0.ToString() : v.DefaultValue;
+            lock (_varsGate) _vars[v.Name] = seeded;
         }
         if (Task.Variables.Count > 0)
             AppLog.Write("TASK", $"Seeded {Task.Variables.Count} declared variables: {string.Join(", ", Task.Variables.Select(v => v.Name))}");
@@ -172,9 +187,12 @@ public sealed class RecordingTaskRunner : IDisposable
         index = Math.Max(index, 0);
         var myIndex = flat.IndexOf(node);
         if (myIndex >= 0) index = myIndex;
-        // 内置默认变量：当前步骤序号（1 起）与循环轮次
-        _vars["index"] = (index + 1).ToString();
-        _vars["round"] = round.ToString();
+        // 内置默认变量：当前步骤序号（1 起）与循环轮次（并行组子线程并发写 → 持锁）
+        lock (_varsGate)
+        {
+            _vars["index"] = (index + 1).ToString();
+            _vars["round"] = round.ToString();
+        }
 
         try
         {
@@ -288,6 +306,10 @@ public sealed class RecordingTaskRunner : IDisposable
                 result = ExecuteCondition(node, flat, ref index, round);
                 break;
 
+            case StepKinds.Parallel:
+                result = ExecuteParallel(node, flat, ref index, round);
+                break;
+
             case StepKinds.SetVar:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
                 result = ExecuteSetVar(node);
@@ -306,10 +328,11 @@ public sealed class RecordingTaskRunner : IDisposable
     /// 文案默认=任务名 + 执行进度；自定义文案支持 {变量} 传参（未定义变量=该步失败，fail-closed）。</summary>
     private string ExecuteNotification(StepNode node, List<StepNode> flat, int index)
     {
-        var title = string.IsNullOrEmpty(node.NotifyTitle) ? Task.Name : TaskExpression.Substitute(node.NotifyTitle, _vars);
+        var vars = VarsSnapshot();
+        var title = string.IsNullOrEmpty(node.NotifyTitle) ? Task.Name : TaskExpression.Substitute(node.NotifyTitle, vars);
         var text = string.IsNullOrEmpty(node.NotifyText)
             ? $"执行到第 {index + 1}/{flat.Count} 步（通知步骤）"
-            : TaskExpression.Substitute(node.NotifyText, _vars);
+            : TaskExpression.Substitute(node.NotifyText, vars);
         if (_ui?.Notify is null)
         {
             // 无 UI 通道（如未来无界面宿主）：如实记账，不阻塞
@@ -340,10 +363,11 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException("弹窗步骤需要 UI 通道（应用内运行才可用）");
         // 展示层变量替换：弹窗标题/说明/默认值允许 {变量} 引用（与通知文案同语义）；
         // 用 Clone 快照传展示副本，避免改写编辑中的任务树（应答仍以原 node 的 VarName 落变量）
+        var vars = VarsSnapshot();
         var displayNode = node.Clone();
-        displayNode.PromptTitle = TaskExpression.Substitute(node.PromptTitle, _vars);
-        displayNode.PromptText = TaskExpression.Substitute(node.PromptText, _vars);
-        displayNode.PromptDefault = TaskExpression.Substitute(node.PromptDefault, _vars);
+        displayNode.PromptTitle = TaskExpression.Substitute(node.PromptTitle, vars);
+        displayNode.PromptText = TaskExpression.Substitute(node.PromptText, vars);
+        displayNode.PromptDefault = TaskExpression.Substitute(node.PromptDefault, vars);
         var answer = _ui.Prompt(displayNode);
         if (answer.Cancelled)
             throw new InvalidOperationException("用户取消了弹窗，任务中止");
@@ -379,15 +403,18 @@ public sealed class RecordingTaskRunner : IDisposable
             if (decl.Type == VarTypes.Bool && bool.TryParse(value, out var b))
                 value = b.ToString(); // 规范为 True/False，条件判断比较口径稳定
         }
-        _vars[name] = value;
+        lock (_varsGate) _vars[name] = value;
     }
 
     /// <summary>内置默认变量记账：last=最近一步结果文本、lastOk=是否成功（True/False）。
     /// 产出结果的步骤（动作/读值/计算/条件/弹窗/通知/截图）在成功路径调用；失败由 ExecuteNode catch 统一记。</summary>
     private void SetLastVars(bool ok, string resultText)
     {
-        _vars["last"] = resultText ?? "";
-        _vars["lastOk"] = ok ? "True" : "False";
+        lock (_varsGate)
+        {
+            _vars["last"] = resultText ?? "";
+            _vars["lastOk"] = ok ? "True" : "False";
+        }
     }
 
     /// <summary>读值步骤：按 spec 定位元素读属性值 → 存入任务变量 {VarName}（后续步骤以 {名} 引用）。</summary>
@@ -417,7 +444,7 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
         if (string.IsNullOrWhiteSpace(node.CalcExpression))
             throw new InvalidOperationException("计算步骤未配置表达式");
-        var value = TaskExpression.SubstituteAndEval(node.CalcExpression, _vars);
+        var value = TaskExpression.SubstituteAndEval(node.CalcExpression, VarsSnapshot());
         var text = value.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
         SetTaskVar(node.VarName, text);
         SetLastVars(true, text);
@@ -431,7 +458,7 @@ public sealed class RecordingTaskRunner : IDisposable
     {
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
-        var value = TaskExpression.Substitute(node.VarValue, _vars);
+        var value = TaskExpression.Substitute(node.VarValue, VarsSnapshot());
         SetTaskVar(node.VarName, value);
         SetLastVars(true, value);
         AppLog.Write("TASK", $"SetVar step OK: {{{node.VarName}}} = {value}");
@@ -491,7 +518,7 @@ public sealed class RecordingTaskRunner : IDisposable
     /// 否则原样返回（纯数值或文本）。</summary>
     private string ResolveOperand(string raw)
     {
-        var text = TaskExpression.Substitute(raw, _vars).Trim();
+        var text = TaskExpression.Substitute(raw, VarsSnapshot()).Trim();
         if (text.IndexOfAny(['+', '*', '/', '%']) >= 0
             || (text.IndexOf('-') > 0)) // 负号开头是数值字面量，不作表达式处理
             return TaskExpression.Eval(text).ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
@@ -538,13 +565,14 @@ public sealed class RecordingTaskRunner : IDisposable
                 _resolveNote = resolveNote;
             }
             // ★ 传参：字符串参数里的 {变量} 引用（读值/计算/弹窗输入产生的任务变量）在执行前替换，
-            //   写类动作的写后回读期望值同样取替换后的参数，语义一致
-            if (_vars.Count > 0 && record.Parameters is { Length: > 0 })
+            //   写类动作的写后回读期望值同样取替换后的参数，语义一致。
+            //   快照替换：并行组子线程可能同时在写 _vars，不在锁内做替换
+            if (record.Parameters is { Length: > 0 } && VarsSnapshot() is { Count: > 0 } vars)
             {
                 var substituted = new object?[record.Parameters.Length];
                 for (var i = 0; i < record.Parameters.Length; i++)
                     substituted[i] = record.Parameters[i] is string s && s.Contains('{', StringComparison.Ordinal)
-                        ? TaskExpression.Substitute(s, _vars)
+                        ? TaskExpression.Substitute(s, vars)
                         : record.Parameters[i];
                 record = record with { Parameters = substituted };
             }
@@ -668,8 +696,9 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException("截图步骤未配置目标元素");
         if (string.IsNullOrEmpty(node.ScreenshotDir))
             throw new InvalidOperationException("截图步骤未配置保存目录");
-        var dir = TaskExpression.Substitute(node.ScreenshotDir, _vars);
-        var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : TaskExpression.Substitute(node.ScreenshotFile, _vars).Trim();
+        var vars = VarsSnapshot(); // 并行组子线程可能在写变量——快照替换
+        var dir = TaskExpression.Substitute(node.ScreenshotDir, vars);
+        var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : TaskExpression.Substitute(node.ScreenshotFile, vars).Trim();
 
         var el = _elementResolver(node.ScreenshotSpec);
         if (el is null || el.BoundingRectangle.IsEmpty)
@@ -722,6 +751,63 @@ public sealed class RecordingTaskRunner : IDisposable
         var summary = _monitorExecutor(m, _cts.Token);
         SetLastVars(true, summary); // 内置变量：采样摘要进 last
         return summary;
+    }
+
+    /// <summary>并行组步骤：子步骤各自 STA 线程并发执行，全部结束后组步骤才继续。
+    /// · 失败语义：所有子步骤都跑完（不因一个失败中断其他），任一失败=组失败（聚合各子步骤错误后抛出）。
+    /// · 取消语义：回放停止 → 取消令牌贯穿所有子线程（Sleep/动作前检查协作退出），组以取消收场。
+    /// · 变量：子线程写任务变量经 _varsGate 串行；last/index 等内置变量按"最后写入者胜"记账（并行无先后契约）。
+    /// · 快照/事件：子线程都会 Set() 更新运行快照并触发 StateChanged（引用原子换新，UI 自行调度）——
+    ///   并行期间"当前步骤"显示为任一正在执行的子步骤，属预期。
+    /// · UIA COM：每个子线程 SetApartmentState(STA)，元素解析与动作执行都在各自 apartment 内完成。</summary>
+    private string ExecuteParallel(StepNode node, List<StepNode> flat, ref int index, int round)
+    {
+        var children = node.Children.Where(c => c.IsEnabled).ToList();
+        if (children.Count == 0) return "并行组无启用的子步骤，跳过";
+
+        Set(RecTaskRunState.Running, $"{node.DisplayText} 并发执行中", index: index, round: round, nodeId: node.Id);
+        AppLog.Write("TASK", $"Parallel step: {children.Count} 个子步骤并发启动（全部结束才继续）");
+
+        var failures = new string?[children.Count]; // 每子步骤一个错误槽（null=成功/取消）
+        var cancelled = false;
+        var threads = new Thread[children.Count];
+        for (var i = 0; i < children.Count; i++)
+        {
+            var child = children[i];
+            var slot = i; // for 循环变量是共享的——lambda 必须捕获槽位副本
+            threads[i] = new Thread(() =>
+            {
+                try
+                {
+                    var localIndex = 0; // 并行子线程各自记扁平序号，不共享 index（ref 参数不能跨线程共享）
+                    ExecuteNode(child, flat, ref localIndex, round);
+                }
+                catch (OperationCanceledException) { cancelled = true; }
+                catch (Exception ex) { failures[slot] = ex.Message; }
+            })
+            {
+                IsBackground = true,
+                Name = $"{Task.Name}:parallel[{i + 1}/{children.Count}]",
+            };
+            threads[i].SetApartmentState(ApartmentState.STA); // UIA COM + PatternActionRunner 要求 STA
+        }
+        foreach (var t in threads) t.Start();
+        foreach (var t in threads) t.Join(); // 子线程经取消令牌协作退出，Join 不会久等
+
+        if (cancelled || _cts.IsCancellationRequested)
+            _cts.Token.ThrowIfCancellationRequested(); // 统一走取消通道（Run 捕获 OCE → Cancelled）
+
+        var errors = failures.Where(f => f is not null).Cast<string>().ToList();
+        if (errors.Count > 0)
+        {
+            AppLog.Write("TASK", $"Parallel step FAILED: {errors.Count}/{children.Count} 个子步骤失败");
+            throw new InvalidOperationException(
+                $"并行组 {errors.Count}/{children.Count} 个子步骤失败：" + string.Join("；", errors));
+        }
+
+        var result = $"并行组完成：{children.Count} 个子步骤全部结束";
+        AppLog.Write("TASK", $"Parallel step OK: {result}");
+        return result;
     }
 
     private string ExecuteTrigger(StepNode node, List<StepNode> flat, ref int index, int round)    {

@@ -152,6 +152,8 @@
                               ToolTip="算术表达式（可引用 {变量}）求值后存入新变量——变量联动的数据加工原子"/>
                     <MenuItem Header="🔀 插入条件判断（满足才执行子步骤）" Click="MenuInsertCondition_Click"
                               ToolTip="左值 运算符 右值（可引用 {变量}）；插入后 Shift 多选行按 Tab 移入作为子步骤"/>
+                    <MenuItem Header="⚡ 插入并行组（子步骤同时执行）" Click="MenuInsertParallel_Click"
+                              ToolTip="组内子步骤各自线程并发执行（如 采集数据、截图1、截图2 同时跑），全部结束才继续；插入后 Shift 多选行按 Tab 移入作为子步骤；任一子步骤失败=组失败"/>
                     <MenuItem Header="⚗ 插入触发器（元素监控）" Click="MenuInsertTrigger_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角烧杯按钮后弹编辑"/>
                     <MenuItem Header="📈 插入监控采样（属性监控落盘）" Click="MenuInsertMonitor_Click"
@@ -159,8 +161,8 @@
                     <Separator/>
                     <MenuItem Header="⬆ 上移" Click="MenuMoveUp_Click"/>
                     <MenuItem Header="⬇ 下移" Click="MenuMoveDown_Click"/>
-                    <MenuItem Header="📂 移入上方循环/触发器" Click="MenuMoveIntoContainer_Click"
-                              ToolTip="把选中步骤移动到其上方最近的循环/触发器容器内"/>
+                    <MenuItem Header="📂 移入上方循环/并行组/触发器" Click="MenuMoveIntoContainer_Click"
+                              ToolTip="把选中步骤移动到其上方最近的 循环/并行组/触发器 容器内"/>
                     <Separator/>
                     <MenuItem Header="🚦 启用/禁用" Click="MenuToggleEnabled_Click"/>
                     <MenuItem Header="🗑 删除" Click="MenuDeleteStep_Click"/>
