@@ -221,7 +221,7 @@
                                 <GroupBox.Header>
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="录制任务（脚本回放）" FontWeight="Bold" VerticalAlignment="Center"/>
-                                        <TextBlock Text="　右键空白处：添加任务；右键任务行：启动 / 停止 / 状态 / 移除"
+                                        <TextBlock Text="　双击任务行：进录制回放页编辑；右键空白处：添加任务；右键任务行：启动 / 停止 / 状态 / 移除"
                                                    Foreground="#666666" FontSize="11" VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
@@ -242,7 +242,8 @@
                                 </GroupBox.ContextMenu>
                                 <!-- Background=White 保证空白区域命中右键；行样式与监控任务列表一致（内容拉伸对齐） -->
                                 <ListView x:Name="RecTaskList" SelectionMode="Single" Background="White"
-                                          MouseRightButtonUp="RecTaskList_MouseRightButtonUp">
+                                          MouseRightButtonUp="RecTaskList_MouseRightButtonUp"
+                                          MouseDoubleClick="RecTaskList_MouseDoubleClick">
                                     <ListView.ItemContainerStyle>
                                         <Style TargetType="ListViewItem">
                                             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>

@@ -1841,12 +1841,21 @@ public partial class RecordingPanel : UserControl
             InitialDirectory = TaskDir,
         };
         if (dlg.ShowDialog() != true) return;
+        OpenTaskFile(dlg.FileName);
+    }
+
+    /// <summary>按路径打开任务文件载入面板（菜单对话框与任务管理页双击任务行共用入口）。
+    /// 载入成功返回 true——调用方据此决定是否切到本面板（fail-closed：不把用户丢进空面板）。</summary>
+    internal bool OpenTaskFile(string path)
+    {
         try
         {
-            var json = System.IO.File.ReadAllText(dlg.FileName);
+            if (!System.IO.File.Exists(path))
+            { TxtStatus.Text = $"打开失败：任务文件不存在 {path}"; return false; }
+            var json = System.IO.File.ReadAllText(path);
             var task = RecordingTask.FromJson(json);
             if (task is null || task.Steps.Count == 0)
-            { TxtStatus.Text = "打开失败：无效的录制任务文件"; return; }
+            { TxtStatus.Text = "打开失败：无效的录制任务文件"; return false; }
 
             _currentTask = task;
             _steps.Clear();
@@ -1854,10 +1863,11 @@ public partial class RecordingPanel : UserControl
             _stepIndex = -1;
             RefreshTree();
             RefreshUI();
-            TxtStatus.Text = $"已打开任务 '{task.Name}'（{task.Steps.Count} 个顶层步骤）— 可右键编辑，回放按树形语义执行";
-            AppLog.Write("RECORD", $"RecordingTask opened: '{task.Name}' ({task.Steps.Count} top steps)");
+            TxtStatus.Text = $"已打开任务 '{task.Name}'（{task.Steps.Count} 个顶层步骤）— 可右键编辑，保存写回 RecordingTasks\\{SafeFileName(task.Name)}.json";
+            AppLog.Write("RECORD", $"RecordingTask opened: '{task.Name}' ({task.Steps.Count} top steps) ← {path}");
+            return true;
         }
-        catch (Exception ex) { TxtStatus.Text = $"打开任务失败: {ex.Message}"; }
+        catch (Exception ex) { TxtStatus.Text = $"打开任务失败: {ex.Message}"; return false; }
     }
 
     /// <summary>保存当前任务的修改（未打开任务时等同另存）。</summary>

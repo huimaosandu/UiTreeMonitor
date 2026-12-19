@@ -329,6 +329,32 @@ public partial class MainWindow : Window
         TxtStatus.Text = $"■ 录制任务 '{entry.Name}' 停止中…";
     }
 
+    private void RecTaskList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        // 双击任务行 → 录制回放页编辑任务（步骤树右键插节点/上下移/删除 + 保存）
+        if (RecTaskList.SelectedItem is not RecTaskEntry entry)
+        {
+            TxtStatus.Text = "编辑录制任务：请先单击任务行选中，再双击进入录制回放页";
+            return;
+        }
+        // ★ 运行中不进编辑：Runner 正遍历 entry.Task，编辑本身动的是从文件重新载入的副本（不竞争），
+        //   但保存后列表里的 entry.Task 就成了旧版——重启任务会静默跑旧步骤，这个坑直接关死
+        if (entry.Runner is not null
+            && entry.Runner.Snapshot.State is Core.Tasks.RecTaskRunState.Running
+                or Core.Tasks.RecTaskRunState.WaitingTimer
+                or Core.Tasks.RecTaskRunState.WaitingTrigger)
+        {
+            TxtStatus.Text = $"任务 '{entry.Name}' 运行中：先停止再双击编辑（保存后列表才是新版）";
+            return;
+        }
+        // 先载入成功再切页：载入失败（文件丢失/损坏）不把用户丢进空面板
+        if (RecordingPanel.OpenTaskFile(entry.SourceFile))
+        {
+            MainTabs.SelectedItem = TabRecording;
+            TxtStatus.Text = $"编辑任务 '{entry.Name}'：改完点「保存当前任务」（写回 RecordingTasks\\）— 启动前请先移除再重新添加以刷新列表";
+        }
+    }
+
     // ==== 截图步骤的屏幕高亮框（回放线程经 Dispatcher 调用；on=false 关闭） ====
 
     private ScreenHighlightWindow? _screenHighlight;
