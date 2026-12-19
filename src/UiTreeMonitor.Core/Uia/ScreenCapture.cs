@@ -120,12 +120,14 @@ public static class ScreenCapture
     }
 
     /// <summary>已取好像素的捕获帧（内联段产物）：像素归帧所有，由 PersistFrame（后台段）或 Dispose 释放。
-    /// 文件名在取帧时生成（=捕获起点时刻，与同步版 CaptureWindow 同口径）。</summary>
+    /// 文件名在取帧时生成（=捕获起点时刻，与同步版 CaptureWindow 同口径）；
+    /// CapturedAt=像素到手时刻（PrintWindow+裁剪完成，零相位差链路的"取数→截图"终点戳）。</summary>
     public sealed class CaptureFrame : IDisposable
     {
         public Bitmap Shot { get; }
         public string File { get; }
-        public CaptureFrame(Bitmap shot, string file) { Shot = shot; File = file; }
+        public DateTime CapturedAt { get; }
+        public CaptureFrame(Bitmap shot, string file, DateTime capturedAt) { Shot = shot; File = file; CapturedAt = capturedAt; }
         public void Dispose() => Shot.Dispose();
     }
 
@@ -171,7 +173,7 @@ public static class ScreenCapture
             }
 
             var shot = full.Clone(crop, PixelFormat.Format32bppArgb);
-            return (new CaptureFrame(shot, Path.Combine(dir, name)), "");
+            return (new CaptureFrame(shot, Path.Combine(dir, name), DateTime.Now), "");
         }
         catch (Exception ex)
         {

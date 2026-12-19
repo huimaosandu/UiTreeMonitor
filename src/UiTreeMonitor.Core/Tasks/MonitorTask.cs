@@ -235,7 +235,7 @@ public sealed class MonitorTask : IDisposable
                     // 同步截图槽：同拍（值读出后立刻截），图与该拍数据零相位差；
                     // 目标=独立锚定的截图元素（可与监控元素不同），未配置时回退监控元素自身矩形
                     liveBeat++;
-                    SyncScreenshot(target, liveBeat, Uia.LiveElementReader.ReadRect(liveEl!), shotIndexPath);
+                    SyncScreenshot(target, liveBeat, liveReadAt, Uia.LiveElementReader.ReadRect(liveEl!), shotIndexPath);
 
                     stopCtx.Now = now;
                     stopCtx.SampleCount = samplesTaken;
@@ -404,7 +404,7 @@ public sealed class MonitorTask : IDisposable
     /// 截图目标可与监控元素不同（shotPath=独立锚定的子索引路径，live 元素同 watch 式缓存：
     /// 截拍只读矩形+PrintWindow，COM 下行只在缓存 miss 时一次），未锚定/未配置回退监控元素矩形。
     /// 失败只记日志，不判采样失败（两个产物两个结果）。</summary>
-    private void SyncScreenshot(TargetWindowInfo target, long beat, string? monitorRect, int[]? shotPath)
+    private void SyncScreenshot(TargetWindowInfo target, long beat, DateTime readAt, string? monitorRect, int[]? shotPath)
     {
         var n = _config.SyncScreenshotEveryN;
         if (n <= 0 || string.IsNullOrWhiteSpace(_config.SyncScreenshotDir) || beat % n != 0)
@@ -446,6 +446,8 @@ public sealed class MonitorTask : IDisposable
             // 走后台队列（无时序契约，终态 Flush 排空）——节拍只承担捕获段，不再等 PNG 落盘
             var (frame, reason) = Uia.ScreenCapture.CaptureWindowFrame(target.Handle, rect, _config.SyncScreenshotDir);
             if (frame is null) { MLog($"同步截图失败: {reason}"); return; }
+            // 像素到手戳：读值→PrintWindow+裁剪完成的实测间隔（零相位差链路的取数→截图段；编码/写盘已后台化不在此段）
+            MLog($"同步截图 像素到手（第 {beat} 拍，读值→像素 {(frame.CapturedAt - readAt).TotalMilliseconds:F0}ms）");
             _shotPersist ??= new ScreenshotPersistQueue(MLog);
             _shotPersist.Enqueue(frame, beat);
         }

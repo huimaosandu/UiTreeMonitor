@@ -61,7 +61,7 @@ public class ScreenCaptureTests
             using var bmp = new Bitmap(32, 16, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp)) { g.Clear(Color.White); }
             var file = Path.Combine(dir, "f-white.png");
-            using var frame = new ScreenCapture.CaptureFrame((Bitmap)bmp.Clone(), file);
+            using var frame = new ScreenCapture.CaptureFrame((Bitmap)bmp.Clone(), file, DateTime.Now);
 
             var (ok, saved) = ScreenCapture.PersistFrame(frame);
 
@@ -83,7 +83,7 @@ public class ScreenCaptureTests
             using var bmp = new Bitmap(32, 16, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp)) { g.Clear(Color.Black); }
             var file = Path.Combine(dir, "f-black.png");
-            using var frame = new ScreenCapture.CaptureFrame((Bitmap)bmp.Clone(), file);
+            using var frame = new ScreenCapture.CaptureFrame((Bitmap)bmp.Clone(), file, DateTime.Now);
 
             var (ok, reason) = ScreenCapture.PersistFrame(frame);
 
