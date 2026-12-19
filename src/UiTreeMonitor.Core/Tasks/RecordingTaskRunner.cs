@@ -174,35 +174,51 @@ public sealed class RecordingTaskRunner : IDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            node.RunResult = $"失败: {ex.Message}"; // ★ 统一记账（失败分支）：各 ExecuteXxx 不再自行写结果
             SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 last（任务随即中止）
-            throw;
+            if (ex is StepFailureException) throw; // 子步骤失败已带上下文，原样上抛（防逐层包成"步骤[循环]失败: 步骤[子]失败: …"）
+            throw new StepFailureException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
         }
     }
 
-    /// <summary>按 Kind 分派执行（失败记账由 ExecuteNode 的 catch 统一处理）。</summary>
+    /// <summary>步骤失败（已带"步骤 [显示名] 失败"上下文并完成 RunResult 记账）。
+    /// 独立类型仅供 ExecuteNode 防嵌套重复包装；对外仍是 InvalidOperationException（Run 的捕获不受影响）。</summary>
+    private sealed class StepFailureException(string message, Exception inner)
+        : InvalidOperationException(message, inner);
+
+    /// <summary>按 Kind 分派执行。★ 运行结果记账的唯一收口：各 ExecuteXxx 只返回结果文本，
+    /// 由本方法写入 node.RunResult（成功）——"结果只进日志不回节点"曾三度复发（d325d26/520d3b0/0892f8a），
+    /// 根因是记账下放给各方法"记得写"；现在新增步骤类型只要走本分派，结果必然落节点。
+    /// 失败分支在 ExecuteNode 的 catch 统一写"失败: 原因"。</summary>
     private void ExecuteKind(StepNode node, List<StepNode> flat, ref int index, int round)
     {
+        string result;
         switch (node.Kind)
         {
             case StepKinds.Action:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
-                ExecuteAction(node);
+                result = ExecuteAction(node);
                 break;
 
             case StepKinds.Delay:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
                 Sleep(node.DelayMs);
+                result = "延时完成";
                 break;
 
             case StepKinds.Timer:
+            {
                 Set(RecTaskRunState.WaitingTimer, node.DisplayText, index: index, round: round, nodeId: node.Id);
                 var wait = node.TriggerAt - DateTime.Now;
                 if (wait > TimeSpan.Zero)
                 {
                     AppLog.Write("TASK", $"Timer step: waiting {wait.TotalSeconds:F0}s until {node.TriggerAt:HH:mm:ss}");
                     Sleep((int)Math.Min(wait.TotalMilliseconds, int.MaxValue));
+                    result = $"已等待到 {node.TriggerAt:HH:mm:ss}";
                 }
+                else result = "定时时刻已过，立即继续";
                 break;
+            }
 
             case StepKinds.Loop:
             {
@@ -222,52 +238,60 @@ public sealed class RecordingTaskRunner : IDisposable
                         Sleep(node.LoopIntervalMs);
                 }
                 AppLog.Write("TASK", $"Loop finished: {i} rounds (mode={node.LoopEndMode})");
+                result = $"循环完成 {i} 轮";
                 break;
             }
 
             case StepKinds.Trigger:
-                ExecuteTrigger(node, flat, ref index, round);
+                result = ExecuteTrigger(node, flat, ref index, round);
                 break;
 
             case StepKinds.Screenshot:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
-                ExecuteScreenshot(node);
+                result = ExecuteScreenshot(node);
                 break;
 
             case StepKinds.Notification:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
-                ExecuteNotification(node, flat, index);
+                result = ExecuteNotification(node, flat, index);
                 break;
 
             case StepKinds.Prompt:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
-                ExecutePrompt(node);
+                result = ExecutePrompt(node);
                 break;
 
             case StepKinds.ReadValue:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
-                ExecuteReadValue(node);
+                result = ExecuteReadValue(node);
                 break;
 
             case StepKinds.Calc:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
-                ExecuteCalc(node);
+                result = ExecuteCalc(node);
                 break;
 
             case StepKinds.Condition:
-                ExecuteCondition(node, flat, ref index, round);
+                result = ExecuteCondition(node, flat, ref index, round);
                 break;
 
             case StepKinds.SetVar:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
-                ExecuteSetVar(node);
+                result = ExecuteSetVar(node);
+                break;
+
+            default:
+                result = "";
                 break;
         }
+
+        if (result.Length > 0)
+            node.RunResult = result; // ★ 统一记账（成功分支）：唯一写点
     }
 
     /// <summary>通知步骤：弹 Windows 弹窗通知（发后即忘，不阻塞任务）。
     /// 文案默认=任务名 + 执行进度；自定义文案支持 {变量} 传参（未定义变量=该步失败，fail-closed）。</summary>
-    private void ExecuteNotification(StepNode node, List<StepNode> flat, int index)
+    private string ExecuteNotification(StepNode node, List<StepNode> flat, int index)
     {
         var title = string.IsNullOrEmpty(node.NotifyTitle) ? Task.Name : TaskExpression.Substitute(node.NotifyTitle, _vars);
         var text = string.IsNullOrEmpty(node.NotifyText)
@@ -276,21 +300,20 @@ public sealed class RecordingTaskRunner : IDisposable
         if (_ui?.Notify is null)
         {
             // 无 UI 通道（如未来无界面宿主）：如实记账，不阻塞
-            node.RunResult = "（无通知通道，已跳过弹窗）";
             AppLog.Write("TASK", $"Notify step (no UI channel): {title} / {text}");
-            return;
+            return "（无通知通道，已跳过弹窗）";
         }
         try
         {
             _ui.Notify(title, text, node.NotifyDurationSec);
-            node.RunResult = $"已通知：{Brief(text)}";
             SetLastVars(true, text);
             AppLog.Write("TASK", $"Notify step OK: {title} / {text} (auto-close {node.NotifyDurationSec}s, 0=sticky)");
+            return $"已通知：{Brief(text)}";
         }
         catch (Exception ex)
         {
-            node.RunResult = $"通知失败: {ex.Message}";
             AppLog.Write("TASK", $"Notify step FAIL: {ex.Message}");
+            return $"通知失败: {ex.Message}"; // 通知失败不中止任务（发后即忘），失败也如实记为结果
         }
     }
 
@@ -298,49 +321,36 @@ public sealed class RecordingTaskRunner : IDisposable
     /// · ok：确定后继续；yesno：应答（是/否）记录进步骤结果后继续；
     /// · text/number：输入记录进步骤结果（number 校验数值，非法=失败）；
 /// · 用户取消弹窗 = 步骤失败、任务中止（fail-closed：无法假设用户想继续）。</summary>
-    private void ExecutePrompt(StepNode node)
+    private string ExecutePrompt(StepNode node)
     {
         if (_ui?.Prompt is null)
             throw new InvalidOperationException("弹窗步骤需要 UI 通道（应用内运行才可用）");
-        try
+        // 展示层变量替换：弹窗标题/说明/默认值允许 {变量} 引用（与通知文案同语义）；
+        // 用 Clone 快照传展示副本，避免改写编辑中的任务树（应答仍以原 node 的 VarName 落变量）
+        var displayNode = node.Clone();
+        displayNode.PromptTitle = TaskExpression.Substitute(node.PromptTitle, _vars);
+        displayNode.PromptText = TaskExpression.Substitute(node.PromptText, _vars);
+        displayNode.PromptDefault = TaskExpression.Substitute(node.PromptDefault, _vars);
+        var answer = _ui.Prompt(displayNode);
+        if (answer.Cancelled)
+            throw new InvalidOperationException("用户取消了弹窗，任务中止");
+        var result = node.PromptMode switch
         {
-            // 展示层变量替换：弹窗标题/说明/默认值允许 {变量} 引用（与通知文案同语义）；
-            // 用 Clone 快照传展示副本，避免改写编辑中的任务树（应答仍以原 node 的 VarName 落变量）
-            var displayNode = node.Clone();
-            displayNode.PromptTitle = TaskExpression.Substitute(node.PromptTitle, _vars);
-            displayNode.PromptText = TaskExpression.Substitute(node.PromptText, _vars);
-            displayNode.PromptDefault = TaskExpression.Substitute(node.PromptDefault, _vars);
-            var answer = _ui.Prompt(displayNode);
-            if (answer.Cancelled)
-            {
-                node.RunResult = "用户取消了弹窗";
-                throw new InvalidOperationException("用户取消了弹窗，任务中止");
-            }
-            node.RunResult = node.PromptMode switch
-            {
-                PromptModes.YesNo => answer.Confirmed ? "用户选择：是" : "用户选择：否",
-                PromptModes.Text => $"用户输入：{answer.Input ?? ""}",
-                PromptModes.Number => $"用户输入：{answer.Input ?? ""}",
-                _ => "用户已确认",
-            };
-            SetLastVars(true, node.PromptMode is PromptModes.Text or PromptModes.Number ? answer.Input ?? "" : node.RunResult);
-            // 输入类弹窗可指定变量名：把用户输入存入任务变量（传参/条件判断引用）
-            if (node.PromptMode is PromptModes.Text or PromptModes.Number
-                && TaskExpression.IsValidVarName(node.VarName) && answer.Input is not null)
-                _vars[node.VarName] = answer.Input;
-            AppLog.Write("TASK", $"Prompt step answered: mode={node.PromptMode} confirmed={answer.Confirmed} input={answer.Input}");
-            if (node.PromptMode == PromptModes.Number
-                && !double.TryParse(answer.Input, out _))
-            {
-                node.RunResult += "（非数值）";
-                throw new InvalidOperationException($"弹窗输入不是合法数值：'{answer.Input}'");
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            node.RunResult = $"失败: {ex.Message}"; // 灰字列与日志一致（取消路径在 throw 前已写"用户取消了弹窗"）
-            throw new InvalidOperationException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
-        }
+            PromptModes.YesNo => answer.Confirmed ? "用户选择：是" : "用户选择：否",
+            PromptModes.Text => $"用户输入：{answer.Input ?? ""}",
+            PromptModes.Number => $"用户输入：{answer.Input ?? ""}",
+            _ => "用户已确认",
+        };
+        SetLastVars(true, node.PromptMode is PromptModes.Text or PromptModes.Number ? answer.Input ?? "" : result);
+        // 输入类弹窗可指定变量名：把用户输入存入任务变量（传参/条件判断引用）
+        if (node.PromptMode is PromptModes.Text or PromptModes.Number
+            && TaskExpression.IsValidVarName(node.VarName) && answer.Input is not null)
+            _vars[node.VarName] = answer.Input;
+        AppLog.Write("TASK", $"Prompt step answered: mode={node.PromptMode} confirmed={answer.Confirmed} input={answer.Input}");
+        if (node.PromptMode == PromptModes.Number
+            && !double.TryParse(answer.Input, out _))
+            throw new InvalidOperationException($"弹窗输入不是合法数值：'{answer.Input}'");
+        return result;
     }
 
     /// <summary>内置默认变量记账：last=最近一步结果文本、lastOk=是否成功（True/False）。
@@ -352,7 +362,7 @@ public sealed class RecordingTaskRunner : IDisposable
     }
 
     /// <summary>读值步骤：按 spec 定位元素读属性值 → 存入任务变量 {VarName}（后续步骤以 {名} 引用）。</summary>
-    private void ExecuteReadValue(StepNode node)
+    private string ExecuteReadValue(StepNode node)
     {
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
@@ -366,13 +376,13 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException($"读值目标元素未找到: {t.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
         }
         _vars[node.VarName] = value ?? "";
-        node.RunResult = $"{node.VarName} = {value ?? "(空)"}";
         SetLastVars(true, value ?? "");
         AppLog.Write("TASK", $"ReadValue step OK: '{t.ElementName}'.{t.Property} → {{{node.VarName}}} = {value}");
+        return $"{node.VarName} = {value ?? "(空)"}";
     }
 
     /// <summary>计算步骤：{变量} 替换后算术求值（+ - * / % 括号）→ 结果存入任务变量。</summary>
-    private void ExecuteCalc(StepNode node)
+    private string ExecuteCalc(StepNode node)
     {
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
@@ -381,27 +391,27 @@ public sealed class RecordingTaskRunner : IDisposable
         var value = TaskExpression.SubstituteAndEval(node.CalcExpression, _vars);
         var text = value.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
         _vars[node.VarName] = text;
-        node.RunResult = $"{node.VarName} = {text}";
         SetLastVars(true, text);
         AppLog.Write("TASK", $"Calc step OK: {node.CalcExpression} → {{{node.VarName}}} = {text}");
+        return $"{node.VarName} = {text}";
     }
 
     /// <summary>设置变量步骤：值按字面文本存入任务变量（先做 {变量} 替换，未定义变量=该步失败 fail-closed）；
     /// 算术求值用计算步骤（calc）——此处不自动识别算式，避免 "2026-12-18" 这类含 - 的文本被误当表达式。</summary>
-    private void ExecuteSetVar(StepNode node)
+    private string ExecuteSetVar(StepNode node)
     {
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
         var value = TaskExpression.Substitute(node.VarValue, _vars);
         _vars[node.VarName] = value;
-        node.RunResult = $"{node.VarName} = {value}";
         SetLastVars(true, value);
         AppLog.Write("TASK", $"SetVar step OK: {{{node.VarName}}} = {value}");
+        return $"{node.VarName} = {value}";
     }
 
     /// <summary>条件判断步骤：左值 条件 右值（两侧先 {变量} 替换，含算术符号再按表达式求值）；
     /// 满足才执行子步骤，不满足整段跳过（不是失败）。数值两侧可解析则按数值比较（= ≠ > ≥ < ≤），否则按字符串。</summary>
-    private void ExecuteCondition(StepNode node, List<StepNode> flat, ref int index, int round)
+    private string ExecuteCondition(StepNode node, List<StepNode> flat, ref int index, int round)
     {
         var left = ResolveOperand(node.ConditionLeft);
         var right = ResolveOperand(node.ConditionRight);
@@ -439,12 +449,13 @@ public sealed class RecordingTaskRunner : IDisposable
             }
         }
 
-        node.RunResult = $"{left} {node.ConditionOp} {right} → {(met ? "满足" : "不满足，跳过子步骤")}";
+        var conditionText = $"{left} {node.ConditionOp} {right}";
         SetLastVars(true, met ? "满足" : "不满足"); // 步骤本身执行成功；满足与否看 last
         AppLog.Write("TASK", $"Condition step: '{left}' {node.ConditionOp} '{right}' → {(met ? "MET" : "NOT met")}");
-        if (!met) return;
+        if (!met) return $"{conditionText} → 不满足，跳过子步骤";
         foreach (var child in node.Children)
             ExecuteNode(child, flat, ref index, round);
+        return $"{conditionText} → 满足，子步骤 {node.Children.Count} 个已执行";
     }
 
     /// <summary>条件操作数求值：{变量} 替换；替换后含算术符号再按表达式求值（如 "{limit} * 2"），
@@ -466,10 +477,10 @@ public sealed class RecordingTaskRunner : IDisposable
         return s.Length <= max ? s : s[..(max - 1)] + "…";
     }
 
-    private void ExecuteAction(StepNode node)
+    private string ExecuteAction(StepNode node)
     {
         var record = node.Action;
-        if (record is null) return;
+        if (record is null) return "";
         try
         {
             _cts.Token.ThrowIfCancellationRequested(); // 停止后不再发起新的动作
@@ -531,12 +542,13 @@ public sealed class RecordingTaskRunner : IDisposable
             SetLastVars(ok, result ?? ""); // 内置变量：动作结果进 last
             AppLog.Write("TASK", $"Action step {(ok ? "OK" : "FAIL")}: {record.PatternName}.{record.MethodName} → {result}");
             if (!ok) throw new InvalidOperationException(result ?? "执行失败");
+            return result ?? "";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // 元素未找到等异常也要写回失败原因，否则详情列还是录制时的旧结果
+            // 元素未找到等异常也要写回失败原因，否则详情列还是录制时的旧结果；RunResult 失败记账由 ExecuteNode 统一写
             node.Action = record with { Success = false, Result = ex.Message };
-            throw new InvalidOperationException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
+            throw;
         }
     }
 
@@ -617,59 +629,52 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>截图步骤：按 spec 重定位目标元素 → 对其包围矩形（屏幕物理像素）截图保存。
     /// 目录与文件名支持 {变量}（运行期替换后创建目录；文件名无 .png 扩展名自动补；空=默认 img-时间戳.png）。
     /// ★ {变量} 替换先于元素定位：未定义变量立即失败（fail-closed），不浪费时间重定位。</summary>
-    private void ExecuteScreenshot(StepNode node)
+    private string ExecuteScreenshot(StepNode node)
     {
-        try
+        // 失败记账（RunResult）与"步骤 […] 失败"包装由 ExecuteNode 统一处理，此处只管定位与捕获
+        if (string.IsNullOrEmpty(node.ScreenshotSpec))
+            throw new InvalidOperationException("截图步骤未配置目标元素");
+        if (string.IsNullOrEmpty(node.ScreenshotDir))
+            throw new InvalidOperationException("截图步骤未配置保存目录");
+        var dir = TaskExpression.Substitute(node.ScreenshotDir, _vars);
+        var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : TaskExpression.Substitute(node.ScreenshotFile, _vars).Trim();
+
+        var el = _elementResolver(node.ScreenshotSpec);
+        if (el is null || el.BoundingRectangle.IsEmpty)
         {
-            if (string.IsNullOrEmpty(node.ScreenshotSpec))
-                throw new InvalidOperationException("截图步骤未配置目标元素");
-            if (string.IsNullOrEmpty(node.ScreenshotDir))
-                throw new InvalidOperationException("截图步骤未配置保存目录");
-            var dir = TaskExpression.Substitute(node.ScreenshotDir, _vars);
-            var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : TaskExpression.Substitute(node.ScreenshotFile, _vars).Trim();
-
-            var el = _elementResolver(node.ScreenshotSpec);
-            if (el is null || el.BoundingRectangle.IsEmpty)
-            {
-                var note = Uia.PlaybackResolve.Detail;
-                throw new InvalidOperationException(
-                    $"截图目标元素未找到: {node.ScreenshotName}" + (note.Length > 0 ? $"（{note}）" : ""));
-            }
-
-            // ★ 最小化预检放在高亮前：白等 1.5s 再失败毫无价值；检查必须上溯顶层窗
-            //   （NativeWindowHandle 常为子窗句柄，子窗 IsIconic 恒 false，见 ScreenCapture.MinimizedReason）
-            var hwnd = TryNativeWindow(el);
-            var iconic = ScreenCapture.MinimizedReason(hwnd);
-            if (iconic != null)
-                throw new InvalidOperationException(iconic);
-
-            // ★ 用户交互感知：高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
-            //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
-            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
-            AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
-            Sleep(ScreenFlash.FlashMs);
-            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
-
-            // 捕获路线：有窗口句柄走窗口内容离屏捕获（遮挡/非前台都能拍到目标本身，置前不再必要，
-            // 全黑帧判失败不退回屏幕拷贝）；拿不到句柄才用屏幕区域拷贝（拍到的是屏幕真像素）。
-            // 注意"非前台可拍"只对遮挡成立——窗口最小化时无内容可拍（MinimizedReason 已在高亮前拦下）。
-            var (shotOk, shotFile) = hwnd != IntPtr.Zero
-                ? ScreenCapture.CaptureWindow(hwnd, el.BoundingRectangle, dir, fileName: file)
-                : ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
-            if (!shotOk)
-                throw new InvalidOperationException($"截图失败: {shotFile}");
-            node.RunResult = $"已保存 {shotFile}"; // 步骤树灰字列显示真实运行结果（与通知/弹窗同一 RunResult 契约）
-            SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last
-            AppLog.Write("TASK", $"Screenshot step OK: '{node.ScreenshotName}' → {shotFile}");
+            var note = Uia.PlaybackResolve.Detail;
+            throw new InvalidOperationException(
+                $"截图目标元素未找到: {node.ScreenshotName}" + (note.Length > 0 ? $"（{note}）" : ""));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            node.RunResult = $"失败: {ex.Message}"; // 灰字列同步真实结果——失败时不能还挂着"保存目录"配置文案冒充成功
-            throw new InvalidOperationException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
-        }
+
+        // ★ 最小化预检放在高亮前：白等 1.5s 再失败毫无价值；检查必须上溯顶层窗
+        //   （NativeWindowHandle 常为子窗句柄，子窗 IsIconic 恒 false，见 ScreenCapture.MinimizedReason）
+        var hwnd = TryNativeWindow(el);
+        var iconic = ScreenCapture.MinimizedReason(hwnd);
+        if (iconic != null)
+            throw new InvalidOperationException(iconic);
+
+        // ★ 用户交互感知：高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
+        //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
+        _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
+        AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
+        Sleep(ScreenFlash.FlashMs);
+        _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
+
+        // 捕获路线：有窗口句柄走窗口内容离屏捕获（遮挡/非前台都能拍到目标本身，置前不再必要，
+        // 全黑帧判失败不退回屏幕拷贝）；拿不到句柄才用屏幕区域拷贝（拍到的是屏幕真像素）。
+        // 注意"非前台可拍"只对遮挡成立——窗口最小化时无内容可拍（MinimizedReason 已在高亮前拦下）。
+        var (shotOk, shotFile) = hwnd != IntPtr.Zero
+            ? ScreenCapture.CaptureWindow(hwnd, el.BoundingRectangle, dir, fileName: file)
+            : ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
+        if (!shotOk)
+            throw new InvalidOperationException($"截图失败: {shotFile}");
+        SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last
+        AppLog.Write("TASK", $"Screenshot step OK: '{node.ScreenshotName}' → {shotFile}");
+        return $"已保存 {shotFile}";
     }
 
-    private void ExecuteTrigger(StepNode node, List<StepNode> flat, ref int index, int round)
+    private string ExecuteTrigger(StepNode node, List<StepNode> flat, ref int index, int round)
     {
         var t = node.Trigger;
         if (t is null || string.IsNullOrEmpty(t.ElementSpec))
@@ -703,21 +708,17 @@ public sealed class RecordingTaskRunner : IDisposable
                 if (met)
                 {
                     SetLastVars(true, value); // 内置变量：触发时读到值进 last
-                    node.RunResult = $"已触发：{t.Property} = '{value}'，执行子步骤 {node.Children.Count} 个"; // 灰字列与日志一致
                     AppLog.Write("TASK", $"Trigger MET: '{t.ElementName}' {t.Property} = '{value}' → 执行子步骤 {node.Children.Count} 个");
                     foreach (var child in node.Children)
                         ExecuteNode(child, flat, ref index, round: round);
-                    return;
+                    return $"已触发：{t.Property} = '{value}'，子步骤 {node.Children.Count} 个已执行";
                 }
                 lastValue = value;
                 hasBaseline = true;
             }
 
             if (deadline is not null && DateTime.Now > deadline)
-            {
-                node.RunResult = $"等待超时（{t.TimeoutSec}s）：{t.Property} {t.Condition} '{t.ExpectedValue}'";
-                throw new InvalidOperationException($"触发器等待超时（{t.TimeoutSec}s）：'{t.ElementName}' {t.Property} {t.Condition} {t.ExpectedValue}");
-            }
+                throw new InvalidOperationException($"触发器等待超时（{t.TimeoutSec}s）：'{t.ElementName}' {t.Property} {t.Condition} {t.ExpectedValue}"); // RunResult 失败记账由 ExecuteNode 统一写
             Sleep(Math.Max(100, t.PollIntervalMs));
         }
     }

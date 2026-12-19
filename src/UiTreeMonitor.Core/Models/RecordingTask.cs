@@ -232,13 +232,14 @@ public sealed class StepNode
         ? Action?.Result ?? (Action?.Parameters is { Length: > 0 } ? string.Join(", ", Action.Parameters) : "")
         : Kind == StepKinds.Trigger && Trigger is not null
             ? RunOr($"超时 {Trigger.TimeoutSec}s" + (Children.Count > 0 ? $"，子步骤 {Children.Count} 个" : "（纯等待点）"))
-            : Kind == StepKinds.Loop ? $"子步骤 {Children.Count} 个"
+            : Kind == StepKinds.Loop ? RunOr($"子步骤 {Children.Count} 个")
             : Kind == StepKinds.Screenshot ? RunOr($"保存目录 {ScreenshotDir}")
             : Kind is StepKinds.Notification or StepKinds.Prompt ? RunResult
             : Kind == StepKinds.Condition ? RunOr($"子步骤 {Children.Count} 个（不满足=整段跳过）")
             : Kind == StepKinds.SetVar ? RunOr($"存入变量 {{{VarName}}}")
             : Kind == StepKinds.Calc ? RunOr($"表达式：{CalcExpression}")
-            : Kind == StepKinds.ReadValue ? RunOr($"存入变量 {{{VarName}}}") : "";
+            : Kind == StepKinds.ReadValue ? RunOr($"存入变量 {{{VarName}}}")
+            : Kind is StepKinds.Delay or StepKinds.Timer ? RunResult : "";
 
     /// <summary>RunResult 非空=跑过 → 显示真实结果；空=没跑过 → 配置提示。</summary>
     private string RunOr(string fallback) => RunResult.Length > 0 ? RunResult : fallback;
