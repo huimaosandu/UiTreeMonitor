@@ -1762,9 +1762,11 @@ public partial class MainWindow : Window
             return null;
         }
 
-        // ★ 非 spec 定位串（v1 旧脚本 / 空串 / 其他格式）：契约外一律失败（fail-closed）。
-        Log($"ResolveElement: 非 spec 定位串（旧脚本已停用，仅支持 spec:v2 / coord:v1）→ 失败: '{Trunc(elementPath, 60)}'");
-        Core.Uia.PlaybackResolve.SetDetail("定位串不是 spec:v2（v1 旧脚本已停用），请重新录制");
+        // ★ 非 spec 定位串（旧格式 / 空串 / 其他格式）：契约外一律失败（fail-closed）。
+        //   coord:v1 已被 pixels 路线替代（spec v3 阶段③），在 ActionReplayer/RecordingTaskRunner
+        //   分流前拦截，不会走到这里。
+        Log($"ResolveElement: 非 spec 定位串（旧格式已停用，仅支持 spec:v3）→ 失败: '{Trunc(elementPath, 60)}'");
+        Core.Uia.PlaybackResolve.SetDetail("定位串不是 spec（旧格式已停用，请重新录制为 spec:v3）");
         return null;
     }
 

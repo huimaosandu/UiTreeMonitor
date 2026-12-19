@@ -4,11 +4,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Axe.Windows.Core.Bases;
-using UIAutomationClient;
 using UiTreeMonitor.Core;
 using UiTreeMonitor.Core.Models;
 using UiTreeMonitor.Core.Sampler;
 using UiTreeMonitor.Core.Uia;
+using Uia = UiTreeMonitor.Core.Uia;
 
 /// <summary>回放进度信息。</summary>
 public sealed class PlaybackProgress
@@ -75,16 +75,25 @@ public sealed class ActionReplayer : IDisposable
                     Error = $"[事件监听] {record.MethodName}（不可回放，仅用于记录/导出）"
                 });
             }
-            // ★ coord:v1 延迟定位的语义 Invoke（UIA 模式"点击即关窗"场景）：
-            //   录制时元素已销毁只存坐标；回放时弹窗已被前置步骤重新打开，FromPoint 命中该按钮
-            //   → InvokePattern.Invoke 语义执行（光标不动）；不可语义化 → 该步失败（不真点击，保持纯语义）
-            else if (record.ElementPath is string coordPath && coordPath.StartsWith("coord:v1|", StringComparison.Ordinal))
+            // ★ pixels 路线（spec v3 阶段③）：窗口标题锚定 + rect 尺寸校验 + 前台化 + 落点遮挡预检 +
+            //   相对坐标物理点击——不经 UIA 元素定位（UIA 贫瘠窗口的回放通道）
+            else if (record.PatternName == Uia.PixelRoute.ClickPattern)
             {
                 progress?.Report(new PlaybackProgress
                 {
                     CurrentIndex = i, TotalCount = total, CurrentRecord = record, IsComplete = false
                 });
-                results.Add(ReplayCoordInvoke(coordPath));
+                results.Add(Uia.PixelRoute.ReplayClick(record.ElementPath ?? "", record.MethodName,
+                    m => AppLog.Write("ACTION", m)));
+            }
+            // ★ coord:v1 旧格式显式过期（spec v3 拍板：不做旧格式兼容；该场景由 pixels 路线替代）
+            else if (record.ElementPath is string coordPath && coordPath.StartsWith("coord:v1|", StringComparison.Ordinal))
+            {
+                results.Add(new ActionResult
+                {
+                    Success = false,
+                    Error = "coord:v1 旧格式已停用（v3 pixels 路线替代），请重新录制该任务"
+                });
             }
             else
             {
@@ -162,12 +171,17 @@ public sealed class ActionReplayer : IDisposable
         if (record.PatternName.StartsWith("UIA_Event_", StringComparison.OrdinalIgnoreCase))
             return (false, $"[事件监听] {record.MethodName}（不可回放，仅用于记录/导出）");
 
-        // ★ coord:v1 延迟定位的语义 Invoke（单步回放同 Playback）
-        if (record.ElementPath is string coordPath1 && coordPath1.StartsWith("coord:v1|", StringComparison.Ordinal))
+        // ★ pixels 路线（单步回放同 Playback）
+        if (record.PatternName == Uia.PixelRoute.ClickPattern)
         {
-            var r = ReplayCoordInvoke(coordPath1);
+            var r = Uia.PixelRoute.ReplayClick(record.ElementPath ?? "", record.MethodName,
+                m => AppLog.Write("ACTION", m));
             return (r.Success, r.DisplayText);
         }
+
+        // ★ coord:v1 旧格式显式过期（单步回放同 Playback）
+        if (record.ElementPath is string coordPath1 && coordPath1.StartsWith("coord:v1|", StringComparison.Ordinal))
+            return (false, "coord:v1 旧格式已停用（v3 pixels 路线替代），请重新录制该任务");
 
         if (element is null) throw new ArgumentNullException(nameof(element));
 
@@ -231,25 +245,6 @@ public sealed class ActionReplayer : IDisposable
         }
     }
 
-    /// <summary>执行 coord:v1|x,y 延迟定位的语义 Invoke：FromPoint 命中可 Invoke 元素 → Invoke（光标不动）。
-    /// 坐标处无可 Invoke 元素（弹窗未打开/位置变化）→ 该步失败（不真点击，UIA 语义模式保持纯语义）。</summary>
-    private static ActionResult ReplayCoordInvoke(string coordPath)
-    {
-        var xy = coordPath["coord:v1|".Length..].Split(',');
-        if (xy.Length == 2 && int.TryParse(xy[0].Trim(), out var x) && int.TryParse(xy[1].Trim(), out var y))
-        {
-            var name = TrySemanticClick(x, y, out var why);
-            if (name is not null)
-            {
-                AppLog.Write("ACTION", $"ReplayCoordInvoke: ({x},{y}) → 语义 {name} (cursor untouched)");
-                return new ActionResult { Success = true, ReturnValue = $"语义 {name} @({x},{y})（未动光标）" };
-            }
-            AppLog.Write("ACTION", $"ReplayCoordInvoke: ({x},{y}) → FAILED: {why}");
-            return new ActionResult { Success = false, Error = $"坐标 ({x},{y}) 处无法执行语义动作：{why ?? "未知原因"}" };
-        }
-        return new ActionResult { Success = false, Error = $"coord:v1 路径无效: {coordPath}" };
-    }
-
     /// <summary>"x,y" 坐标字符串解析。</summary>
     private static bool TryParseCoord(string s, out int x, out int y)
     {
@@ -258,232 +253,6 @@ public sealed class ActionReplayer : IDisposable
         return parts.Length == 2
             && int.TryParse(parts[0].Trim(), out x)
             && int.TryParse(parts[1].Trim(), out y);
-    }
-
-    /// <summary>UIA "当前状态无效"：0x80131509 Operation is not valid due to the current state of the object。
-    /// Chromium 元素在重绘/焦点切换的瞬间读 Pattern 会抛它，属瞬态错误，重取元素再试通常就好。</summary>
-    private const int HResultInvalidState = unchecked((int)0x80131509);
-
-    /// <summary>坐标处元素的语义点击（带瞬态重试）：FromPoint 命中元素 → 按 UiaPatternCatalog 的优先级执行最贴切的
-    /// UIA 动作（光标不动）。顺序 Invoke → LegacyIAccessible.DoDefaultAction → Toggle → SelectionItem.Select →
-    /// ExpandCollapse.Expand/Collapse。浏览器（Chromium）的菜单项常常只有 ExpandCollapse、没有 Invoke。
-    /// 返回"动作+元素名"；都不可用返回 null，并把该元素**实际支持的 Pattern 清单 / 各档失败原因**写进 <paramref name="failureDetail"/>。</summary>
-    private static string? TrySemanticClick(int x, int y, out string? failureDetail)
-    {
-        // ★ 瞬态重试：日志实测同一坐标时好时坏（(1568,152) 这次成功、下次 0x80131509）。
-        //   每轮都重新 ElementFromPoint，避免复用已经失效的 COM 引用。
-        failureDetail = null;
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            var ok = TrySemanticClickOnce(x, y, out var detail, out var transient);
-            if (ok is not null) return ok;
-            failureDetail = detail;
-            if (!transient) return null; // 确定性失败（无元素/自己 UI/确实没有点击语义）→ 不必重试
-            if (attempt < 2) Thread.Sleep(80);
-        }
-        return null;
-    }
-
-    private static string? TrySemanticClickOnce(int x, int y, out string? failureDetail, out bool transient)
-    {
-        failureDetail = null;
-        transient = false;
-        try
-        {
-            var uia = (IUIAutomation)new CUIAutomation();
-            var el = uia.ElementFromPoint(new tagPOINT { x = x, y = y });
-            if (el is null) { failureDetail = "该坐标没有元素"; return null; }
-            int pid;
-            try { pid = el.CurrentProcessId; }
-            catch { failureDetail = "元素正在销毁"; transient = true; return null; }
-            if (pid == Environment.ProcessId) { failureDetail = "该坐标落在录制工具自身界面"; return null; } // 自己 UI → 不语义化
-
-            var name = "";
-            try { name = el.CurrentName ?? ""; } catch { /* 名字读不到不碍事 */ }
-            var label = name.Length > 0 ? name : $"pid {pid}";
-
-            var errors = new List<string>();
-            var sawTransient = false;
-
-            // ★ ① 先对 FromPoint 命中的元素按点击优先级试 5 档
-            var (hit, transientHit) = TryPatternsOn(el, errors);
-            if (hit is not null) return hit;
-            sawTransient |= transientHit;
-
-            // ★ ② 命中容器（菜单 List / 弹层 Pane / 分组）时向点击点下钻：
-            //   Chromium 的弹出菜单 FromPoint 常返回**容器 List**，对它 Invoke 必然失败，
-            //   真正被点的 MenuItem 是它的子元素（日志实测：坐标处支持 ScrollItem/TextChild，无点击语义）
-            var ctrlId = 0;
-            try { ctrlId = el.CurrentControlType; } catch { }
-            if (IsContainerControlType(ctrlId))
-            {
-                foreach (var cand in CandidatesAtPoint(uia, el, x, y))
-                {
-                    var (deepHit, deepTransient) = TryPatternsOn(cand, null);
-                    if (deepHit is not null) return deepHit;
-                    sawTransient |= deepTransient;
-                }
-            }
-
-            // 都没有成功 → 把元素实际支持的 Pattern 清单 + 各档失败原因报出来
-            var supported = UiaPatternCatalog.SupportedNames(el);
-            var ctrl = ctrlId == 0 ? "" : $" ControlType={ctrlId}";
-            failureDetail = $"元素 '{label}'{ctrl} 没有可执行的点击语义（支持: " +
-                (supported.Count > 0 ? string.Join(",", supported) : "无任何 Pattern") + "）" +
-                (errors.Count > 0 ? "；失败档: " + string.Join(" | ", errors) : "");
-            transient = sawTransient;
-            return null;
-        }
-        catch (Exception ex)
-        {
-            failureDetail = $"语义探测失败: {ex.Message}";
-            transient = ex.HResult == HResultInvalidState;
-            return null;
-        }
-    }
-
-    /// <summary>在一个元素上按点击优先级试 5 档（Invoke → LegacyIAccessible → Toggle → SelectionItem → ExpandCollapse）。
-    /// 每档独立容错：某一种 Pattern 读失败不能中断后面的能力探测（以前整段一个大 try，
-    /// Invoke 抛 0x80131509 就直接整体失败，后面 4 档根本没试）。</summary>
-    private static (string? Hit, bool Transient) TryPatternsOn(IUIAutomationElement el, List<string>? errors)
-    {
-        var sawTransient = false;
-        var label = "";
-        try { label = el.CurrentName ?? ""; } catch { /* 名字读不到 */ }
-        if (label.Length == 0)
-        {
-            try { label = $"pid {el.CurrentProcessId}"; } catch { label = "?"; }
-        }
-
-        try
-        {
-            if (el.GetCurrentPattern(PatternIds.Invoke) is IUIAutomationInvokePattern invoke)
-            {
-                invoke.Invoke();
-                return ($"Invoke '{label}'", sawTransient);
-            }
-        }
-        catch (Exception ex) { Note(ex, "Invoke"); }
-
-        try
-        {
-            if (el.GetCurrentPattern(PatternIds.LegacyIAccessible) is IUIAutomationLegacyIAccessiblePattern legacy)
-            {
-                legacy.DoDefaultAction();
-                return ($"DoDefaultAction '{label}'", sawTransient);
-            }
-        }
-        catch (Exception ex) { Note(ex, "DoDefaultAction"); }
-
-        try
-        {
-            if (el.GetCurrentPattern(PatternIds.Toggle) is IUIAutomationTogglePattern toggle)
-            {
-                toggle.Toggle();
-                return ($"Toggle '{label}'", sawTransient);
-            }
-        }
-        catch (Exception ex) { Note(ex, "Toggle"); }
-
-        try
-        {
-            if (el.GetCurrentPattern(PatternIds.SelectionItem) is IUIAutomationSelectionItemPattern selectItem)
-            {
-                selectItem.Select();
-                return ($"Select '{label}'", sawTransient);
-            }
-        }
-        catch (Exception ex) { Note(ex, "Select"); }
-
-        try
-        {
-            if (el.GetCurrentPattern(PatternIds.ExpandCollapse) is IUIAutomationExpandCollapsePattern expandCollapse)
-            {
-                // 点击语义 = 打开/收起（菜单/树节点）：已展开时再点应收起
-                var state = expandCollapse.CurrentExpandCollapseState;
-                if (state == ExpandCollapseState.ExpandCollapseState_Expanded)
-                {
-                    expandCollapse.Collapse();
-                    return ($"Collapse '{label}'", sawTransient);
-                }
-                expandCollapse.Expand();
-                return ($"Expand '{label}'", sawTransient);
-            }
-        }
-        catch (Exception ex) { Note(ex, "Expand"); }
-
-        return (null, sawTransient);
-
-        void Note(Exception ex, string stage)
-        {
-            if (ex.HResult == HResultInvalidState)
-            {
-                // 元素状态瞬时无效：值得重试，也值得报出来（Chromium 重绘瞬间的典型错误）
-                sawTransient = true;
-                errors?.Add($"{stage}: 元素状态瞬时无效(0x80131509)");
-            }
-            else if (ex.Message.Contains("support", StringComparison.OrdinalIgnoreCase))
-            {
-                // "不支持该 Pattern"是正常情况（元素就没这个能力），不算失败原因
-            }
-            else errors?.Add($"{stage}={ex.Message}");
-        }
-    }
-
-    /// <summary>容器类 ControlType（命中它才值得向点击点下钻）。50008=List、50009=Menu、50010=MenuBar、
-    /// 50026=Group、50033=Pane、50025=Custom、50030=Document、50032=Window。</summary>
-    private static bool IsContainerControlType(int ctrlType)
-        => ctrlType is 50008 or 50009 or 50010 or 50025 or 50026 or 50030 or 50032 or 50033;
-
-    /// <summary>从 root 起向点击点方向逐层取"包含该点"的子元素，返回 深→浅 的候选链（含 root 兜底）。
-    /// 用途：FromPoint 只给最上层元素，Chromium 弹出菜单给的是容器 List，真正要点的 MenuItem 在它下面。</summary>
-    private static List<IUIAutomationElement> CandidatesAtPoint(IUIAutomation uia, IUIAutomationElement root, int x, int y)
-    {
-        var chain = new List<IUIAutomationElement>();
-        IUIAutomationElement? cur = root;
-        try
-        {
-            var walker = uia.ControlViewWalker;
-            for (var depth = 0; depth < 6; depth++)
-            {
-                IUIAutomationElement? next = null;
-                try
-                {
-                    var child = walker.GetFirstChildElement(cur);
-                    while (child is not null)
-                    {
-                        try
-                        {
-                            var r = child.CurrentBoundingRectangle;
-                            if (r.right > r.left && r.bottom > r.top
-                                && x >= r.left && x < r.right && y >= r.top && y < r.bottom
-                                && child.CurrentIsOffscreen == 0)
-                            {
-                                next = child;
-                                break;
-                            }
-                        }
-                        catch { /* 子元素正在销毁 */ }
-                        child = walker.GetNextSiblingElement(child);
-                    }
-                }
-                catch { break; }
-                if (next is null) break;
-                cur = next;
-            }
-
-            // 由深到浅收集（最深子元素才是真正被点的那个）
-            IUIAutomationElement? p = cur;
-            var guard = 0;
-            while (p is not null && guard++ < 8)
-            {
-                chain.Add(p);
-                try { p = walker.GetParentElement(p); } catch { break; }
-            }
-        }
-        catch { /* 下钻失败就只试 root */ }
-        chain.Add(root);
-        return chain;
     }
 
     public void Dispose()

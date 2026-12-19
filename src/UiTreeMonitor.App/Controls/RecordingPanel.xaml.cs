@@ -621,14 +621,14 @@ public partial class RecordingPanel : UserControl
                         primedPattern, primedMethod, out clickProbeFailed, out var semantic, out var replacePrev))
                 {
                     // ★ 语义探测成功但**定位 spec 构建不出来**：这样的语义步骤回放时无从定位元素，
-                    //   必然报「元素未找到」。改录坐标延迟定位——回放按坐标探测实际语义动作，
-                    //   命中容器时自动下钻到真正被点的菜单项。
+                    //   必然报「元素未找到」。改录 pixels 物理点击——回放按标题找窗+相对坐标真点击，
+                    //   不依赖 UIA 定位（spec v3 拍板：coord 延迟定位通道停用）。
                     if (string.IsNullOrEmpty(semantic.ElementPath))
                     {
-                        AppendRecord(MakeCoordRecord(input, "元素定位属性读取失败"), replacePrevious: false,
-                            source: "input-semantic coord-fallback");
-                        AppLog.Write("RECORD", $"OnInputAction→coord-fallback @({input.X},{input.Y}): " +
-                            $"语义已探测但定位属性全空，改录坐标（原语义 {semantic.PatternName}.{semantic.MethodName} elem={elemName} type={ctrlType} pid={pid}）");
+                        AppendRecord(MakePixelsRecord(input, "元素定位属性读取失败"), replacePrevious: false,
+                            source: "input-semantic pixels-fallback");
+                        AppLog.Write("RECORD", $"OnInputAction→pixels-fallback @({input.X},{input.Y}): " +
+                            $"语义已探测但定位属性全空，改录 pixels（原语义 {semantic.PatternName}.{semantic.MethodName} elem={elemName} type={ctrlType} pid={pid}）");
                         return;
                     }
                     AppendRecord(semantic, replacePrev, source: $"input-semantic {input.Kind}");
@@ -639,13 +639,13 @@ public partial class RecordingPanel : UserControl
                 if (elem is null || clickProbeFailed)
                 {
                     // ★ 点击即关窗竞态（Qt accept()/tk destroy）、或 Chromium 弹出菜单"点完即关"导致
-                    //   元素在回调时已经失效：录制时读不到语义，但**点击真实发生了**，该坐标回放时会
-                    //   命中重新打开的菜单项/弹窗按钮 → coord:v1 延迟定位，回放按坐标探测实际语义。
-                    //   宁可留一条坐标步骤，也不能静默丢步（丢步用户根本不知道漏了什么）。
-                    var coord = MakeCoordRecord(input, elem is null ? "录制时元素已消失" : "点击瞬间元素已失效");
-                    AppendRecord(coord, replacePrevious: false, source: "input-semantic coord-deferred");
-                    AppLog.Write("RECORD", $"OnInputAction→coord-deferred @({input.X},{input.Y}) " +
-                        $"[{ (elem is null ? "录制时元素已消失" : "语义探测失败/元素已失效") }] 回放按坐标探测实际语义动作");
+                    //   元素在回调时已经失效：录制时读不到语义，但**点击真实发生了**。改录 pixels
+                    //   物理点击（标题+winrect+相对点），回放按窗口锚点真点击——宁可留一条步骤，
+                    //   也不能静默丢步（丢步用户根本不知道漏了什么）。
+                    var pixels = MakePixelsRecord(input, elem is null ? "录制时元素已消失" : "点击瞬间元素已失效");
+                    AppendRecord(pixels, replacePrevious: false, source: "input-semantic pixels-deferred");
+                    AppLog.Write("RECORD", $"OnInputAction→pixels-deferred @({input.X},{input.Y}) " +
+                        $"[{ (elem is null ? "录制时元素已消失" : "语义探测失败/元素已失效") }] 回放按窗口标题锚点物理点击");
                     return;
                 }
                 // 元素活着但探测不到点击语义的情况已在 TryBuildClickSemantic 里兜底成坐标步骤
@@ -939,7 +939,7 @@ public partial class RecordingPanel : UserControl
                     // ★ 语义化失败也不能静默丢步：Chromium 弹出菜单项"抬起即关"，此时
                     //   GetSupportedPatterns() 返回**空数组且不抛异常**（日志实锤：MenuItem 'New issue'
                     //   supported=[]）。以前这里直接 break → 用户明明点了菜单项，第 2 步却没有。
-                    //   现在一律留一条坐标步骤，回放时按坐标探测该位置实际支持的语义动作。
+                    //   现在一律留一条 pixels 物理点击步骤（标题+winrect+相对点），回放真点击。
                     //   唯一例外：命中纯文本叶子（Text/StaticText），点它没有可执行语义，录下来只是噪声。
                     var clickShortType = ShortType(ctrlType);
                     if (clickShortType is "Text" or "StaticText")
@@ -948,7 +948,7 @@ public partial class RecordingPanel : UserControl
                         break;
                     }
                     LogPatternProbe(elem, elemName, ctrlType, procName, "click-no-semantic");
-                    record = MakeCoordRecord(input, $"点击未探测到可执行语义（{clickShortType}）");
+                    record = MakePixelsRecord(input, $"点击未探测到可执行语义（{clickShortType}）");
                     replacePrevious = false;
                     return true;
                 }
@@ -1236,21 +1236,29 @@ public partial class RecordingPanel : UserControl
             ? programmaticName["ControlType.".Length..]
             : programmaticName;
 
-    /// <summary>坐标延迟定位记录（元素已消失 / 元素定位属性读不出时的兜底）：
-    /// 回放时按坐标探测该位置元素**实际支持的**语义动作（Invoke → LegacyIAccessible → Toggle → Select
-    /// → ExpandCollapse），命中容器（菜单 List / 弹层 Pane）会自动下钻到真正被点的子元素，光标不动。</summary>
-    private static ActionRecord MakeCoordRecord(InputActionRecord input, string why) => new()
+    /// <summary>pixels 路线记录（spec v3 阶段③，元素已消失/定位属性读不出/无点击语义时的兜底）：
+    /// 两件套身份 = 窗口标题 + 录制时 winrect + 窗口相对动作点 at。回放走 PixelRoute.ReplayClick
+    /// 的 fail-closed 六步链（标题找窗→最小化→尺寸校验→前台化→落点遮挡预检→物理点击），不经 UIA
+    /// ——UIA 贫瘠窗口（tkinter/自绘）也能录能跑（spec-v3-双路线契约方案 §3.3）。
+    /// 落点取不到窗口（桌面空白等）→ spec 留空串，回放 ValidateSpec 显式失败（不静默丢步）。</summary>
+    private static ActionRecord MakePixelsRecord(InputActionRecord input, string why)
     {
-        Timestamp = input.Timestamp,
-        ElementName = why.Contains("消失", StringComparison.Ordinal) ? "(窗口已关闭·坐标延迟定位)" : "(坐标延迟定位)",
-        ElementPath = $"coord:v1|{input.X},{input.Y}",
-        // ★ 不要写死 InvokePattern：此刻不知道回放时该位置是什么元素、支持什么
-        PatternName = "(coord:auto)",
-        MethodName = "Click",
-        Parameters = null,
-        Success = true,
-        Result = $"按坐标探测语义动作 @({input.X},{input.Y})（{why}）",
-    };
+        var (hwnd, title, l, t, w, h) = PixelRouteWin32.WindowAtPoint(input.X, input.Y);
+        var spec = hwnd != IntPtr.Zero
+            ? $"spec:v3|route=pixels|title={Uri.EscapeDataString(title)}|winrect={l},{t},{w},{h}|at={input.X - l},{input.Y - t}"
+            : "";
+        return new ActionRecord
+        {
+            Timestamp = input.Timestamp,
+            ElementName = hwnd != IntPtr.Zero ? $"(pixels·「{title}」)" : "(pixels·窗口未知)",
+            ElementPath = spec,
+            PatternName = PixelRoute.ClickPattern,
+            MethodName = "Click",
+            Parameters = null,
+            Success = true,
+            Result = $"pixels 物理点击 @({input.X},{input.Y})（{why}）",
+        };
+    }
 
     /// <summary>与回放 ResolveBySpec 对齐的 WPF 元素 spec（spec:v3|route=structure，spec-v3-双路线契约方案 §3.1）。
     /// ★ 必须**逐字段读** `AutomationElementInformation`：Chromium 弹出菜单项只要有一个属性读不到，
@@ -1731,9 +1739,11 @@ public partial class RecordingPanel : UserControl
         try
         {
             using var replayer = new ActionReplayer();
-            // 不需要元素重定位的记录：Input 记录（直接 SendInput）、coord:v1 延迟定位（回放时 FromPoint
-            // 语义执行）、UIA 事件记录（不可回放仅提示）——传 spec 会误走"窗口根兜底"解析（误导日志）
+            // 不需要元素重定位的记录：Input 记录（直接 SendInput）、pixels 物理点击（回放按窗口标题
+            // 锚定，不经 UIA）、coord:v1 旧格式（回放端显式过期失败）、UIA 事件记录（不可回放仅提示）
+            // ——传 spec 会误走"窗口根兜底"解析（误导日志）
             var isInput = record.PatternName is InputSimulator.MousePattern or InputSimulator.KeyboardPattern
+                || record.PatternName == PixelRoute.ClickPattern
                 || (record.ElementPath?.StartsWith("coord:v1|", StringComparison.Ordinal) ?? false)
                 || record.PatternName.StartsWith("UIA_Event_", StringComparison.OrdinalIgnoreCase);
             var targetElem = isInput ? null

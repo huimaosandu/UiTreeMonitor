@@ -1811,3 +1811,67 @@ public class SpecV3RouteTests
         Assert.False(SpecResolver.RidFastPathApplicable(true, "42.5.1", new[] { "a.b.c", "-" })); // 叶子层不可校验
     }
 }
+
+/// <summary>pixels 路线纯逻辑（spec-v3-双路线契约方案 §3.3 阶段③）：
+/// spec 校验、尺寸偏差容差、候选窗判定。Win32/屏幕边界不在单测范围（真机回放验证）。</summary>
+public class PixelRouteChecksTests
+{
+    private static readonly string PixelsSpec =
+        $"spec:v3|route=pixels|title={Uri.EscapeDataString("WDM 扩束镜")}|winrect=1920,0,800,600|at=123,45";
+
+    [Fact]
+    public void ValidateSpec_AcceptsWellFormedPixelsSpec()
+    {
+        var f = SpecV2.Parse(PixelsSpec);
+        Assert.Null(PixelRouteChecks.ValidateSpec(f));
+        Assert.Equal(1920 + 123, PixelRouteChecks.PhysicalX(f, 1920)); // 相对动作点换算：当前窗口左缘 + 相对偏移
+        Assert.Equal(45, PixelRouteChecks.PhysicalY(f, 0));
+    }
+
+    [Fact]
+    public void ValidateSpec_RejectsLegacyOrIncomplete()
+    {
+        Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("spec:v2|proc=a")));                 // 旧格式
+        Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("spec:v3|route=pixels|title=x")));   // 缺 winrect/at
+        Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("spec:v3|route=structure|path=0"))); // 路线错置
+        Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("")));                               // 非 spec
+    }
+
+    [Fact]
+    public void CheckWindowSize_WithinTolerance_Passes()
+    {
+        var (ok, _) = PixelRouteChecks.CheckWindowSize(800, 600, 800, 600);
+        Assert.True(ok);
+        (ok, _) = PixelRouteChecks.CheckWindowSize(800, 600, 760, 570); // 5% / 5% 偏差（窗口微调合法）
+        Assert.True(ok);
+        (ok, _) = PixelRouteChecks.CheckWindowSize(800, 600, 880, 660); // 恰在 ±10% 边界
+        Assert.True(ok);
+    }
+
+    [Fact]
+    public void CheckWindowSize_OverTolerance_FailsWithComparison()
+    {
+        var (ok, msg) = PixelRouteChecks.CheckWindowSize(800, 600, 1200, 600); // DPI/分辨率变化
+        Assert.False(ok);
+        Assert.Contains("800x600", msg);
+        Assert.Contains("1200x600", msg);
+        (ok, _) = PixelRouteChecks.CheckWindowSize(800, 600, 800, 400); // 高度单独超阈
+        Assert.False(ok);
+    }
+
+    [Fact]
+    public void CheckCandidates_NotFound_Ambiguous_Single()
+    {
+        var (notFound, m1) = PixelRouteChecks.CheckCandidates(0, "WDM 扩束镜");
+        Assert.Equal("window_not_found", notFound);
+        Assert.Contains("WDM 扩束镜", m1);
+
+        // 拍板：多候选=停止运行+日志提醒，不按 rect 相似度猜
+        var (ambiguous, m2) = PixelRouteChecks.CheckCandidates(2, "WDM 扩束镜");
+        Assert.Equal("window_ambiguous", ambiguous);
+        Assert.Contains("2", m2);
+
+        var (ok, _) = PixelRouteChecks.CheckCandidates(1, "WDM 扩束镜");
+        Assert.Null(ok);
+    }
+}

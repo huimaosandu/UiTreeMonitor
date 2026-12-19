@@ -1,0 +1,269 @@
+// pixels 路线执行（spec-v3-双路线契约方案 §3.3，2026-12-19 拍板定稿）：
+//   窗口标题锚点 + 录制时 rect 尺寸校验 + 前台化 + 落点遮挡预检 + 相对坐标换算物理点击。
+// 全程不经 UIA：EnumWindows 按标题找窗、GetWindowRect 校尺寸、SendInput 真点击
+// ——UIA 贫瘠窗口（tkinter/自绘/GPU）也能录能跑（§1 证据#5 实测）。
+// fail-closed 与 structure 完全一致：任一层不过=显式失败+原因+错误码，绝不静默点下去。
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using UiTreeMonitor.Core.Models;
+
+namespace UiTreeMonitor.Core.Uia;
+
+/// <summary>pixels 路线的纯逻辑判定（无 Win32/COM 依赖，可单测）。</summary>
+public static class PixelRouteChecks
+{
+    /// <summary>窗口尺寸偏差容差（±10%）：窗口正常微调放行，DPI/分辨率变化显式失败。</summary>
+    public const double SizeTolerance = 0.10;
+
+    /// <summary>pixels spec 结构校验（回放前置门）：null=合法；否则错误说明（提示重录）。</summary>
+    public static string? ValidateSpec(SpecFields f)
+    {
+        if (f.Version != "v3") return $"spec 格式过期（{f.Version}，仅支持 spec:v3），请重新录制该任务";
+        if (f.Route != Routes.Pixels) return $"route={f.Route} 不是 pixels 路线（路线错置），请重新录制该步";
+        if (!f.HasWinRect) return "pixels spec 缺 winrect（录制时窗口矩形），请重新录制该步";
+        if (!f.HasAt) return "pixels spec 缺 at（窗口相对动作点），请重新录制该步";
+        return null;
+    }
+
+    /// <summary>尺寸偏差校验（位置不校验——窗口挪动合法，动作点按相对坐标换算）。</summary>
+    public static (bool Ok, string Message) CheckWindowSize(
+        int recW, int recH, int curW, int curH, double tol = SizeTolerance)
+    {
+        if (recW <= 0 || recH <= 0 || curW <= 0 || curH <= 0)
+            return (false, $"窗口尺寸非法（录制 {recW}x{recH}，当前 {curW}x{curH}）");
+        var dw = Math.Abs(curW - recW) / (double)recW;
+        var dh = Math.Abs(curH - recH) / (double)recH;
+        if (dw > tol || dh > tol)
+            return (false, $"窗口尺寸偏差超 {tol:P0}（录制 {recW}x{recH}，当前 {curW}x{curH}；宽 {dw:P1}、高 {dh:P1}）——分辨率/DPI 变化请重新录制该步");
+        return (true, $"尺寸相符（录制 {recW}x{recH}，当前 {curW}x{curH}）");
+    }
+
+    /// <summary>标题候选窗判定（拍板：多候选=停止运行+日志提醒，绝不按 rect 相似度猜一个）。
+    /// 返回错误码（null=唯一命中）+ 给用户的说明。</summary>
+    public static (string? ErrorCode, string Message) CheckCandidates(int count, string title)
+    {
+        if (count <= 0)
+            return ("window_not_found", $"[window_not_found] 找不到标题为「{title}」的窗口——请确认目标窗口已打开（标题须与录制时完全一致）");
+        if (count > 1)
+            return ("window_ambiguous", $"[window_ambiguous] 标题为「{title}」的窗口有 {count} 个（多开），停止运行——候选清单见日志，请关闭多余窗口后重跑");
+        return (null, "唯一窗口命中");
+    }
+
+    /// <summary>动作点 → 当前屏幕物理坐标（相对偏移 = 录制时动作点距窗口左上角的像素距离；
+    /// 窗口挪动合法因此左上角取**当前**值；尺寸偏差已由 CheckWindowSize 挡住大面积布局漂移）。</summary>
+    public static int PhysicalX(SpecFields f, int curLeft) => curLeft + f.AtX;
+    public static int PhysicalY(SpecFields f, int curTop) => curTop + f.AtY;
+}
+
+/// <summary>Win32 窗口查询（pixels 锚点专用：标题找窗 / 点所在窗 / 矩形 / 前台化 / 落点遮挡）。</summary>
+public static class PixelRouteWin32
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    private const uint GaRoot = 2;
+    private const int SwRestore = 9;
+
+    /// <summary>枚举可见顶层窗口（标题精确匹配，Ordinal）。</summary>
+    public static List<IntPtr> FindTopWindowsByTitle(string title)
+    {
+        var hits = new List<IntPtr>();
+        if (string.IsNullOrEmpty(title)) return hits;
+        EnumWindows((h, _) =>
+        {
+            if (!IsWindowVisible(h)) return true;
+            var sb = new StringBuilder(512);
+            if (GetWindowText(h, sb, 512) > 0 && sb.ToString() == title) hits.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return hits;
+    }
+
+    /// <summary>窗口标题（读不到=空串）。</summary>
+    public static string GetTitle(IntPtr hwnd)
+    {
+        var sb = new StringBuilder(512);
+        return GetWindowText(hwnd, sb, 512) > 0 ? sb.ToString() : "";
+    }
+
+    /// <summary>窗口矩形（left, top, width, height）。</summary>
+    public static (bool Ok, int Left, int Top, int Width, int Height) GetRect(IntPtr hwnd)
+    {
+        if (!GetWindowRect(hwnd, out var r)) return (false, 0, 0, 0, 0);
+        return (true, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+    }
+
+    /// <summary>屏幕坐标所在的根窗口（遮挡校验用：命中根 ≠ 目标根 = 落点被别的窗口盖住）。</summary>
+    public static IntPtr RootWindowAtPoint(int x, int y)
+    {
+        var hit = WindowFromPoint(new POINT { X = x, Y = y });
+        return hit == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hit, GaRoot);
+    }
+
+    /// <summary>某屏幕坐标所属的顶层窗口信息（录制端构建 pixels spec 用）。</summary>
+    public static (IntPtr Hwnd, string Title, int Left, int Top, int Width, int Height) WindowAtPoint(int x, int y)
+    {
+        var root = RootWindowAtPoint(x, y);
+        if (root == IntPtr.Zero) return default;
+        var (ok, l, t, w, h) = GetRect(root);
+        return ok ? (root, GetTitle(root), l, t, w, h) : default;
+    }
+
+    /// <summary>把目标窗提到前台（拍板采纳的动作前置步骤）：最小化先恢复 → SetForegroundWindow →
+    /// 被系统前台锁定时走 AttachThreadInput 绕行。返回最终是否真拿到前台。</summary>
+    public static bool TryBringToFront(IntPtr hwnd)
+    {
+        try
+        {
+            if (IsIconic(hwnd)) ShowWindow(hwnd, SwRestore);
+            if (GetForegroundWindow() == hwnd) return true;
+            SetForegroundWindow(hwnd);
+            if (GetForegroundWindow() == hwnd) return true;
+
+            // 前台锁定绕行（Windows 限制后台进程抢前台）：把前台窗口的线程输入队列
+            // 短暂挂到当前线程，使当前线程"有资格"设置前台。
+            var fg = GetForegroundWindow();
+            var fgThread = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, out _);
+            var myThread = GetCurrentThreadId();
+            var targetThread = GetWindowThreadProcessId(hwnd, out _);
+            var attached = false;
+            if (fgThread != 0 && fgThread != myThread && AttachThreadInput(fgThread, myThread, true))
+                attached = true;
+            try
+            {
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+            }
+            finally
+            {
+                if (attached) AttachThreadInput(fgThread, myThread, false);
+            }
+            if (GetForegroundWindow() == hwnd) return true;
+
+            // 仍失败：目标窗口自身的线程也可能要挂进来再试一次
+            if (targetThread != 0 && targetThread != myThread && AttachThreadInput(targetThread, myThread, true))
+            {
+                try { BringWindowToTop(hwnd); SetForegroundWindow(hwnd); }
+                finally { AttachThreadInput(targetThread, myThread, false); }
+            }
+            return GetForegroundWindow() == hwnd;
+        }
+        catch { return false; }
+    }
+}
+
+/// <summary>pixels 步骤回放执行（ActionReplayer 的 pixels 通道）。</summary>
+public static class PixelRoute
+{
+    /// <summary>pixels 动作记录的 PatternName 标记（录制端写、回放端按它分流——不进 UIA 定位通道）。</summary>
+    public const string ClickPattern = "(pixels:click)";
+
+    /// <summary>执行一条 pixels 点击：锚点→尺寸→最小化→前台化→遮挡→物理点击，逐层 fail-closed。</summary>
+    public static ActionResult ReplayClick(string spec, string methodName, Action<string>? log = null)
+    {
+        void Say(string m) => log?.Invoke(m);
+
+        var f = SpecV2.Parse(spec);
+        var invalid = PixelRouteChecks.ValidateSpec(f);
+        if (invalid is not null)
+        {
+            Say($"PixelRoute: {invalid}");
+            return new ActionResult { Success = false, Error = invalid };
+        }
+
+        // ① 标题锚点：唯一窗口才继续（多开=停止，拍板不猜）
+        var candidates = PixelRouteWin32.FindTopWindowsByTitle(f.Title);
+        var (errCode, candMsg) = PixelRouteChecks.CheckCandidates(candidates.Count, f.Title);
+        Say($"PixelRoute: 标题「{f.Title}」候选窗 {candidates.Count} 个 → {candMsg}");
+        if (candidates.Count > 1)
+            foreach (var c in candidates)
+                Say($"PixelRoute:   候选 hwnd={c} title=\"{PixelRouteWin32.GetTitle(c)}\"");
+        if (errCode is not null)
+            return new ActionResult { Success = false, Error = candMsg };
+        var hwnd = candidates[0];
+
+        // ② 最小化（PrintWindow/点击都需要窗口可见）
+        var mini = ScreenCapture.MinimizedReason(hwnd);
+        if (mini is not null)
+        {
+            Say($"PixelRoute: {mini}");
+            return new ActionResult { Success = false, Error = $"[frame_unreadable] {mini}——请恢复窗口后重跑" };
+        }
+
+        // ③ 录制时 rect 尺寸偏差校验（位置不校验）
+        var (rectOk, l, t, w, h) = PixelRouteWin32.GetRect(hwnd);
+        if (!rectOk)
+            return new ActionResult { Success = false, Error = "[anchor_drifted] GetWindowRect 失败（窗口句柄无效）" };
+        var (sizeOk, sizeMsg) = PixelRouteChecks.CheckWindowSize(f.WinWidth, f.WinHeight, w, h);
+        Say($"PixelRoute: {sizeMsg}");
+        if (!sizeOk)
+            return new ActionResult { Success = false, Error = $"[anchor_drifted] {sizeMsg}" };
+
+        // ④ 前台化（拍板：每次动作前把对象窗口放前面；失败显式报错不硬点）
+        if (!PixelRouteWin32.TryBringToFront(hwnd))
+            return new ActionResult { Success = false, Error = "[window_occluded] 目标窗口无法提到前台（被系统前台锁定），停止运行——请手动激活窗口后重跑" };
+
+        // ⑤ 落点遮挡预检：物理点击命中的是屏幕最上层窗口，落点根窗 ≠ 目标根窗 = 会被盖住 → 拒跑
+        var px = PixelRouteChecks.PhysicalX(f, l);
+        var py = PixelRouteChecks.PhysicalY(f, t);
+        var hitRoot = PixelRouteWin32.RootWindowAtPoint(px, py);
+        if (hitRoot != hwnd)
+        {
+            var cover = hitRoot == IntPtr.Zero ? "该位置没有窗口" : $"被「{PixelRouteWin32.GetTitle(hitRoot)}」覆盖";
+            Say($"PixelRoute: 落点 ({px},{py}) {cover}");
+            return new ActionResult { Success = false, Error = $"[window_occluded] 动作落点 ({px},{py}) {cover}，停止运行——请移开遮挡窗口后重跑" };
+        }
+
+        // ⑥ 物理点击（沿用现有 SendInput 通道；MethodName=RightClick 走右键）
+        try
+        {
+            InputSimulator.MouseClick(px, py, methodName == InputSimulator.RightClickMethod);
+            Say($"PixelRoute: 点击 ({px},{py}) OK（窗口「{f.Title}」@({l},{t}) {w}x{h}，相对 ({f.AtX},{f.AtY})）");
+            return new ActionResult
+            {
+                Success = true,
+                ReturnValue = $"pixels 点击 ({px},{py}) @「{f.Title}」",
+            };
+        }
+        catch (Exception ex)
+        {
+            return new ActionResult { Success = false, Error = $"[send_failed] SendInput 失败: {ex.Message}" };
+        }
+    }
+}

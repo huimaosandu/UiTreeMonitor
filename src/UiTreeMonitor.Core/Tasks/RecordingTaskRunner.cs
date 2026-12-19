@@ -504,8 +504,11 @@ public sealed class RecordingTaskRunner : IDisposable
         try
         {
             _cts.Token.ThrowIfCancellationRequested(); // 停止后不再发起新的动作
+            // pixels 物理点击不经 UIA 元素定位（spec v3 阶段③）：按窗口标题锚定 + 相对坐标 SendInput，
+            // 由 ActionReplayer.ExecuteOne 的 pixels 分支处理；coord:v1 旧格式同样不解析（回放端显式过期失败）
             var needsElement = record.PatternName is not InputSimulator.MousePattern
                 and not InputSimulator.KeyboardPattern
+                && record.PatternName != Uia.PixelRoute.ClickPattern
                 && !(record.ElementPath?.StartsWith("coord:v1|", StringComparison.Ordinal) ?? false)
                 && !record.PatternName.StartsWith("UIA_Event_", StringComparison.OrdinalIgnoreCase);
             A11yElement? element = null;
