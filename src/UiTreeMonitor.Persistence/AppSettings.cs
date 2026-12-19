@@ -26,6 +26,10 @@ public sealed class AppSettings
     /// 按任务 Id 而非名字存——任务 JSON 重存/编辑后热键不丢）。</summary>
     public Dictionary<string, string> TaskHotkeys { get; set; } = new();
 
+    /// <summary>固定到托盘的录制任务（存任务 JSON 文件的绝对路径——启动时自动加载恢复；
+    /// 固定即常驻：进托盘右键菜单，重启自动回到列表；未固定的任务仍为会话内有效）。</summary>
+    public List<string> PinnedTasks { get; set; } = new();
+
     /// <summary>规范录制模式：非 "input" 一律回落 "uia"。</summary>
     public static string NormalizeRecordMode(string? mode)
         => string.Equals(mode, "input", StringComparison.OrdinalIgnoreCase) ? "input" : "uia";

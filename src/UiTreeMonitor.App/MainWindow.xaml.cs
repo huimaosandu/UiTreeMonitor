@@ -117,6 +117,10 @@ public partial class MainWindow : Window
         public string StartedText { get; set; } = "";
         /// <summary>全局热键组合键文本（空=未设置；显示在"快捷键"列）。</summary>
         public string Hotkey { get; set; } = "";
+        /// <summary>固定到托盘（常驻：托盘右键可见可启动，重启自动恢复；未固定仅会话内有效）。</summary>
+        public bool Pinned { get; set; }
+        /// <summary>固定标记列（列表视觉提示；依赖 500ms 的 Items.Refresh 刷新）。</summary>
+        public string PinMark => Pinned ? "📌" : "";
     }
 
     private readonly System.Collections.ObjectModel.ObservableCollection<RecTaskEntry> _recTaskEntries = new();
@@ -261,7 +265,8 @@ public partial class MainWindow : Window
         menu.Items.Add("打开软件", null, (_, _) => RestoreFromTray());
         menu.Items.Add("退出软件", null, (_, _) => ExitFromTray());
         menu.Items.Add(new WinForms.ToolStripSeparator());
-        foreach (var entry in _recTaskEntries)
+        // 只显示固定（📌）的任务：固定=常驻托盘
+        foreach (var entry in _recTaskEntries.Where(x => x.Pinned))
         {
             var running = entry.Runner is not null
                 && entry.Runner.Snapshot.State is Core.Tasks.RecTaskRunState.Running
@@ -353,19 +358,53 @@ public partial class MainWindow : Window
             InitialDirectory = dir,
         };
         if (dlg.ShowDialog() != true) return;
+        AddTaskFromFile(dlg.FileName); // 失败时内部已提示；成功状态栏已报
+    }
+
+    /// <summary>从 JSON 文件加载任务加入列表（手动"添加任务"与固定任务启动恢复共用）。
+    /// quiet=true（启动恢复路径）不弹窗，失败写日志；成功状态栏提示。返回新行或 null。</summary>
+    private RecTaskEntry? AddTaskFromFile(string file, bool quiet = false)
+    {
         try
         {
-            var task = Core.Models.RecordingTask.FromJson(System.IO.File.ReadAllText(dlg.FileName));
+            var task = Core.Models.RecordingTask.FromJson(System.IO.File.ReadAllText(file));
             if (task is null || task.Steps.Count == 0)
-            { MessageBox.Show(this, "无效的录制任务文件（无步骤）", "添加失败"); return; }
+            {
+                if (!quiet) MessageBox.Show(this, "无效的录制任务文件（无步骤）", "添加失败");
+                else Log($"Pinned task invalid (no steps): {file}");
+                return null;
+            }
             if (_recTaskEntries.Any(x => x.Task.Id == task.Id || x.Name == task.Name))
-            { MessageBox.Show(this, $"任务 '{task.Name}' 已在列表中", "添加失败"); return; }
-            var entry = new RecTaskEntry { Name = task.Name, Task = task, SourceFile = dlg.FileName, StepCount = task.Steps.Count };
+            {
+                if (!quiet) MessageBox.Show(this, $"任务 '{task.Name}' 已在列表中", "添加失败");
+                else Log($"Pinned task duplicate, skipped: '{task.Name}' ({file})");
+                return null;
+            }
+            var entry = new RecTaskEntry { Name = task.Name, Task = task, SourceFile = file, StepCount = task.Steps.Count };
             _recTaskEntries.Add(entry);
             ApplySavedHotkey(entry); // settings 里已存的热键自动恢复（重新添加同一任务即恢复绑定）
-            TxtStatus.Text = $"已添加录制任务 '{task.Name}'（{task.Steps.Count} 个顶层步骤）— 右键启动";
+            if (!quiet) TxtStatus.Text = $"已添加录制任务 '{task.Name}'（{task.Steps.Count} 个顶层步骤）— 右键启动";
+            return entry;
         }
-        catch (Exception ex) { MessageBox.Show(this, $"读取任务失败: {ex.Message}", "添加失败"); }
+        catch (Exception ex)
+        {
+            if (!quiet) MessageBox.Show(this, $"读取任务失败: {ex.Message}", "添加失败");
+            else Log($"Pinned task load failed: {file}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>启动时自动恢复固定任务（settings.PinnedTasks 存文件路径；文件缺失/损坏/重复静默跳过并写日志）。</summary>
+    private void LoadPinnedTasks()
+    {
+        foreach (var file in _settings.PinnedTasks.ToList())
+        {
+            if (!System.IO.File.Exists(file)) { Log($"Pinned task file missing, skipped: {file}"); continue; }
+            var entry = AddTaskFromFile(file, quiet: true);
+            if (entry is not null) entry.Pinned = true;
+        }
+        var n = _recTaskEntries.Count(x => x.Pinned);
+        if (n > 0) TxtStatus.Text = $"已恢复 {n} 个固定任务（托盘右键可启动，📌 列可识别）";
     }
 
     private void RecTaskList_MouseRightButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -377,12 +416,42 @@ public partial class MainWindow : Window
 
     private void RecTaskContextMenu_Opened(object sender, RoutedEventArgs e)
     {
-        var running = RecTaskList.SelectedItem is RecTaskEntry sel && sel.Runner is not null
+        if (RecTaskList.SelectedItem is not RecTaskEntry sel)
+        {
+            MenuRecTaskPin.IsEnabled = false;
+            MenuRecTaskStart.IsEnabled = false;
+            MenuRecTaskStop.IsEnabled = false;
+            return;
+        }
+        var running = sel.Runner is not null
             && sel.Runner.Snapshot.State is Core.Tasks.RecTaskRunState.Running
                 or Core.Tasks.RecTaskRunState.WaitingTimer
                 or Core.Tasks.RecTaskRunState.WaitingTrigger;
+        MenuRecTaskPin.IsEnabled = true;
+        MenuRecTaskPin.IsChecked = sel.Pinned; // 勾选态跟随当前行（勾上=固定到托盘）
         MenuRecTaskStart.IsEnabled = !running;
         MenuRecTaskStop.IsEnabled = running;
+    }
+
+    /// <summary>录制任务"固定到托盘"：勾选=常驻（托盘右键可见可启动，重启自动恢复）；取消勾选还原为会话内任务。</summary>
+    private void MenuRecTaskPin_Click(object sender, RoutedEventArgs e)
+    {
+        if (RecTaskList.SelectedItem is not RecTaskEntry entry) return;
+        entry.Pinned = MenuRecTaskPin.IsChecked;
+        var file = Path.GetFullPath(entry.SourceFile);
+        if (entry.Pinned)
+        {
+            if (!_settings.PinnedTasks.Contains(file)) _settings.PinnedTasks.Add(file);
+            TxtStatus.Text = $"📌 '{entry.Name}' 已固定到托盘（重启自动恢复）";
+        }
+        else
+        {
+            _settings.PinnedTasks.Remove(file);
+            TxtStatus.Text = $"'{entry.Name}' 已取消固定（不再进托盘，重启后不自动加载）";
+        }
+        try { _settings.Save(SettingsFilePath); }
+        catch (Exception ex) { TxtStatus.Text = $"⚠ 固定状态保存失败：{ex.Message}（本次会话内仍生效）"; }
+        RecTaskList.Items.Refresh();
     }
 
     private void MenuRecTaskStart_Click(object sender, RoutedEventArgs e)
@@ -520,6 +589,13 @@ public partial class MainWindow : Window
         entry.Runner?.Stop();
         entry.Runner?.Dispose();
         UnregisterTaskHotkey(entry); // 系统热键随列表移除注销（settings 里的记录保留：重新添加同一任务自动恢复热键）
+        // 移除即取消固定（否则重启又自动加载回来，"移除"不彻底）
+        if (entry.Pinned)
+        {
+            entry.Pinned = false;
+            _settings.PinnedTasks.Remove(Path.GetFullPath(entry.SourceFile));
+            try { _settings.Save(SettingsFilePath); } catch { /* 保存失败仅影响下次启动 */ }
+        }
         _recTaskEntries.Remove(entry);
         TxtStatus.Text = $"已从列表移除录制任务 '{entry.Name}'（JSON 文件保留）";
     }
@@ -660,6 +736,7 @@ public partial class MainWindow : Window
 
         RefreshWindows();
         InitRecordingTaskList(); // 任务管理 tab：录制任务列表 + 500ms 状态刷新
+        LoadPinnedTasks();       // 启动恢复固定任务（先于托盘初始化：托盘菜单要看到它们）
         InitTrayIcon();          // 系统托盘：❌ 隐藏不退出，右键菜单启动任务
 
         _drainTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
