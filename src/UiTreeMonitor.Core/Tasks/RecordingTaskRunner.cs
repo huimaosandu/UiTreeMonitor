@@ -678,6 +678,23 @@ public sealed class RecordingTaskRunner : IDisposable
         catch { return IntPtr.Zero; }
     }
 
+    /// <summary>Qt 等自绘框架的子控件（alien widget）无独立 HWND，NativeWindowHandle=0 →
+    /// 直接走屏幕区域拷贝会把遮挡者的像素拍进来（实测：拍到回放端自己的界面而非目标数据）。
+    /// 按 spec pid 锚定宿主顶层窗：取包含元素矩形的该进程窗口（多个取面积最小=容器最精确）；
+    /// pid 无效或找不到包含它的窗口返回 Zero——由调用方决定降级或失败（fail-closed 不猜）。</summary>
+    private static IntPtr TryHostWindowByPid(System.Drawing.Rectangle elRect, uint pid)
+    {
+        if (pid == 0) return IntPtr.Zero;
+        // 该进程顶层窗里找包含元素矩形的：多个命中取面积最小（容器最精确）；
+        // 面积升序粗排后逐个精确 Contains，第一个命中即返回
+        var hit = Targeting.WindowEnumerator.EnumerateWindows()
+            .Where(x => x.ProcessId == pid)
+            .OrderBy(x => (long)x.Width * x.Height)
+            .FirstOrDefault(x => x.Left <= elRect.Left && x.Top <= elRect.Top
+                && elRect.Right <= x.Left + x.Width && elRect.Bottom <= x.Top + x.Height);
+        return hit?.Handle ?? IntPtr.Zero;
+    }
+
     /// <summary>从定位串取目标进程 id（效果探测的顶层窗枚举线索；非 spec/解析失败按 0=不枚举窗口）。</summary>
     private static uint PidOfSpec(string? path)
     {
@@ -710,7 +727,15 @@ public sealed class RecordingTaskRunner : IDisposable
 
         // ★ 最小化预检放在高亮前：白等 1.5s 再失败毫无价值；检查必须上溯顶层窗
         //   （NativeWindowHandle 常为子窗句柄，子窗 IsIconic 恒 false，见 ScreenCapture.MinimizedReason）
+        // ★ 宿主窗回退：Qt alien widget 等子控件 NativeWindowHandle=0 → 按 spec pid 找包含元素
+        //   矩形的顶层窗。带 pid 却找不到宿主窗 → 拒绝执行：屏幕拷贝路线拍到的会是遮挡者的像素
+        //   （实测拍到回放端自己的界面），污染比失败更糟（fail-closed，与回放定位零兜底同一纪律）。
         var hwnd = TryNativeWindow(el);
+        if (hwnd == IntPtr.Zero)
+            hwnd = TryHostWindowByPid(el.BoundingRectangle, PidOfSpec(node.ScreenshotSpec));
+        if (hwnd == IntPtr.Zero && PidOfSpec(node.ScreenshotSpec) != 0)
+            throw new InvalidOperationException(
+                $"截图宿主窗口未确定: {node.ScreenshotName}（子控件无独立 HWND，且 spec pid 进程下无包含元素矩形的顶层窗）——拒绝屏幕拷贝，避免拍到遮挡窗口的像素");
         var iconic = ScreenCapture.MinimizedReason(hwnd);
         if (iconic != null)
             throw new InvalidOperationException(iconic);
