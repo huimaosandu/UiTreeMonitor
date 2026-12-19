@@ -33,6 +33,7 @@ public sealed class MonitorTask : IDisposable
     private readonly MonitorTaskConfig _config;
     private Thread _thread; // 非 readonly：Resume 需要重建线程
     private volatile bool _stopRequested;
+    private readonly ManualResetEventSlim _stopEvent = new(); // 停止信号：InterruptibleSleep 用它精确睡到下一拍/即时唤醒
     private TaskRunState _state = TaskRunState.Idle;
 
     private readonly object _lock = new();
@@ -77,6 +78,7 @@ public sealed class MonitorTask : IDisposable
         if (ExternallyDriven) return;
         if (_state != TaskRunState.Stopped) return;
         _stopRequested = false;
+        _stopEvent.Reset();
         State = TaskRunState.Running;
         _thread = new Thread(Run) { IsBackground = true, Name = $"Monitor:{Name}" };
         _thread.SetApartmentState(ApartmentState.STA);
@@ -87,6 +89,7 @@ public sealed class MonitorTask : IDisposable
     public void RequestStop()
     {
         _stopRequested = true;
+        _stopEvent.Set(); // 唤醒 InterruptibleSleep 的等待（旧 50ms 分片轮询停止延迟最多一片）
     }
 
     private void RaiseState()
@@ -113,6 +116,7 @@ public sealed class MonitorTask : IDisposable
             var lastFire = DateTime.MinValue;
             int[]? liveIndexPath = null;   // 直读锚：首拍全树定位产物（根→节点子索引路径，方案三）
             UIAutomationClient.IUIAutomationElement? liveEl = null; // 缓存的 live 元素（watch 式：每拍直读它，~1-5ms/拍）
+            UIAutomationClient.IUIAutomationValuePattern? liveValuePattern = null; // 随 liveEl 一并缓存的 ValuePattern 指针（省每拍 GetCurrentPattern 往返）
             int anchorNodeId = -1;         // 锚定节点的记录契约字段（NodeId/NodePath 不随直读改变）
             string anchorPath = "";
             long liveBeat = 0;
@@ -183,6 +187,7 @@ public sealed class MonitorTask : IDisposable
                             if (loopCount % 10 == 0)
                                 MLog($"直读校验失败: {(fresh is not null ? "叶身份不符" : reason)} → 清锚重锚");
                             liveEl = null;
+                            liveValuePattern = null; // 指针随元素同生命周期
                             liveIndexPath = null;
                             // 结构漂移到需要全树重锚 = 同一棵树的截图目标锚定物同源失效，一并作废下次重锚
                             shotIndexPath = null;
@@ -191,13 +196,16 @@ public sealed class MonitorTask : IDisposable
                             continue;
                         }
                         liveEl = fresh;
+                        var (vp, vpReason) = Uia.LiveElementReader.ResolveValuePattern(fresh);
+                        if (vp is null) MLog($"ValuePattern 解析失败: {vpReason} → Value 类属性改走每次现取");
+                        liveValuePattern = vp;
                     }
 
                     var liveValues = new Dictionary<string, string?>();
                     string? liveError = null;
                     foreach (var p in _config.Properties)
                     {
-                        var (v, err) = Uia.LiveElementReader.ReadLive(liveEl, p);
+                        var (v, err) = Uia.LiveElementReader.ReadLive(liveEl, p, liveValuePattern);
                         if (err.Length > 0) { liveError = err; break; }
                         liveValues[p] = v;
                     }
@@ -206,6 +214,7 @@ public sealed class MonitorTask : IDisposable
                         // 读失败≠结构漂移：只弃缓存元素（可能已销毁/重建），保路径下拍重取；重取再失败才全树重锚
                         if (loopCount % 10 == 0) MLog($"直读属性失败: {liveError} → 弃缓存元素，下拍按路径重取");
                         liveEl = null;
+                        liveValuePattern = null; // 指针随元素同生命周期
                         Thread.Sleep(Math.Min(200, _config.Timer.IntervalMs));
                         continue;
                     }
@@ -522,6 +531,7 @@ public sealed class MonitorTask : IDisposable
         if (State is TaskRunState.Running or TaskRunState.Paused) return;
         if (State is TaskRunState.Completed) return;
         _stopRequested = false;
+        _stopEvent.Reset();
         StartedAt = DateTime.Now;
         State = TaskRunState.Running;
         RaiseState();
@@ -606,9 +616,11 @@ public sealed class MonitorTask : IDisposable
     /// <summary>分片睡眠：50ms 粒度检查停止请求，请求后立即返回（替代整段 Thread.Sleep）。</summary>
     private void InterruptibleSleep(int totalMs)
     {
-        var until = Environment.TickCount64 + totalMs;
-        while (!_stopRequested && Environment.TickCount64 < until)
-            Thread.Sleep(50);
+        // 事件等待替代旧版固定 50ms 分片轮询：精确睡到理论下一拍，停止请求即时唤醒。
+        // 旧实现每片固定 50ms、剩余哪怕 10ms 也睡满一片——节拍被固定 +50ms 过冲
+        // （50ms 配置实测 106-130ms/拍的主要成分）。返回 true = 被停止请求唤醒。
+        if (totalMs > 0)
+            _stopEvent.WaitHandle.WaitOne(totalMs);
     }
 
     public void Dispose()
@@ -616,6 +628,7 @@ public sealed class MonitorTask : IDisposable
         RequestStop();
         // 等待采集线程真正退出（抓树中的 UIA 调用可能阻塞数秒），确保移除任务后不再有采集活动
         if (_thread.IsAlive) _thread.Join(3000);
+        _stopEvent.Dispose();
         GC.SuppressFinalize(this);
     }
 }

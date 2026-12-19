@@ -96,15 +96,36 @@ public static class LiveElementReader
         return true;
     }
 
+    /// <summary>解析并返回 ValuePattern 指针（供调用方跨拍缓存：锚定元素不变时复用同一指针，
+    /// 省掉每拍 GetCurrentPattern 的一次跨进程往返——50ms 配置下它是拍距的主要成分之一）。
+    /// 元素失效时调用方随元素一并弃用缓存指针。</summary>
+    public static (IUIAutomationValuePattern? Pattern, string Reason) ResolveValuePattern(IUIAutomationElement el)
+    {
+        try
+        {
+            return (el.GetCurrentPattern(UIA_ValuePatternId) as IUIAutomationValuePattern, "");
+        }
+        catch (Exception ex)
+        {
+            return (null, $"GetCurrentPattern 失败: {ex.GetType().Name}（元素可能已销毁）");
+        }
+    }
+
     /// <summary>直读一个属性。读失败/不支持时 error 带原因（fail-closed：不静默落空值——
-    /// 空值会被当成真数据写进 CSV 污染序列）。兼容两种写法：短名（Value）与 Pattern 路径（ValuePattern.Value）。</summary>
+    /// 空值会被当成真数据写进 CSV 污染序列）。兼容两种写法：短名（Value）与 Pattern 路径（ValuePattern.Value）。
+    /// valuePattern=调用方缓存的 ValuePattern 指针（ResolveValuePattern 产物），非空时 Value 类属性直接用它读。</summary>
     public static (string? Value, string Error) ReadLive(IUIAutomationElement el, string property)
+        => ReadLive(el, property, valuePattern: null);
+
+    public static (string? Value, string Error) ReadLive(IUIAutomationElement el, string property, IUIAutomationValuePattern? valuePattern)
     {
         try
         {
             switch (property)
             {
                 case UiProperties.Value or "ValuePattern.Value":
+                    if (valuePattern is not null)
+                        return (valuePattern.CurrentValue, "");
                     if (el.GetCurrentPattern(UIA_ValuePatternId) is IUIAutomationValuePattern p)
                         return (p.CurrentValue, "");
                     return (null, "目标元素不支持 ValuePattern");
