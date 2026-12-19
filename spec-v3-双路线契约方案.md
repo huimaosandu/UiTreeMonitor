@@ -76,6 +76,19 @@ spec:v3|route=pixels|win=<proc>|title=...|winrect=<l,t,w,h>|at=<rx,ry>|frame=<�
 
 复用 `回放契约重构方案.md` 6.6 的 `code + message + hints[]`，新增像素系错误码：`window_not_found` / `window_ambiguous` / `anchor_drifted`（附录制时与当前窗口矩形对比）/ `frame_unreadable`（锁屏/黑屏）。
 
+### 3.7 与 uamcp 的出处对照（哪些是借鉴、哪些是自有）
+
+| 本方案设计 | 出处 | 与 uamcp 的差异 |
+|---|---|---|
+| route 二分（structure/pixels） | **借鉴** `ProbeView.cs:5-6`：`action_count==0 → pixels；>0 → structure` | uamcp 运行时每次现判（AI 在环）；本方案**录制时判定并固化**——回放无 AI 看现场，必须预声明 |
+| path+sig 逐层身份短码 | **借鉴**（spec:v2 时已落地）`ScriptRunner.cs:1727`、target_drifted 判定 | 沿用，无差异 |
+| 帧差基线 | **借鉴** `Win32/ScreenCapture.cs:389`（两帧像素比：变化百分比+外接矩形+光标噪音 ≥48px 地板） | uamcp 只做动作后效果探测；本方案扩展出**触发器通道**（阈值+去抖轮询） |
+| 相对比例坐标 | **借鉴思想** `ScriptRunner.cs:2222`（offset_ratio：绝对像素窗口一变就点坏，实测漂移） | uamcp 锚**元素矩形**；本方案 pixels 步没有元素，锚**窗口矩形** |
+| rid 入 spec 第三身份 | **自有**（uamcp 的 RuntimeId 只作运行期内部用，如 `ActionExecutor.cs:829` FocusId，选择器身份是 AutomationId/ControlType+Name，不持久化 rid） | rid 仅作"命中升 verified、不命中退回 path+sig"的加速锚——RuntimeId 跨进程重启不保证稳定，故不单独依赖 |
+| 窗口锚点持久化 / 录制固化 / 运行时不降级 | **自有**（uamcp 是会话式工具，窗口参数现传+AI 现场感知，无需固化窗口身份） | 无人值守录制回放没有 AI 在环，必须固化 proc+title+winrect、尺寸偏差拒跑、路线永不互切 |
+
+> 结论：**route 思想、逐层身份、帧差、比例坐标四件来自 uamcp；rid 第三身份与"固化+不降级"是本方案为录制回放模型补的部件。**
+
 ## 4. 实施顺序（三处契约点 + 一处新能力）
 
 ```
