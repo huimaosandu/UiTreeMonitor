@@ -1569,6 +1569,7 @@ public partial class RecordingPanel : UserControl
         TxtStatus.Text = "已清空";
         BtnToggleRecord.Content = "● 开始录制";
         BtnToggleRecord.Foreground = System.Windows.Media.Brushes.Black;
+        LogPanel.Clear(); // 清空步骤的同时清日志栏（logs\ 文件不动，完整留档）
         RefreshUI();
     }
 
@@ -1979,6 +1980,9 @@ public partial class RecordingPanel : UserControl
             LogPanel.ScrollToEnd();
         });
     }
+
+    /// <summary>右键"清空日志"：只清 UI 缓冲，logs\ 文件不动（完整留档）。</summary>
+    private void BtnClearLogPanel_Click(object sender, RoutedEventArgs e) => LogPanel.Clear();
 
     private void RecPanel_Unloaded(object sender, RoutedEventArgs e) =>
         AppLog.EntryWritten -= OnRunLogEntry; // 面板卸载必须退订，否则泄漏+重复追加
