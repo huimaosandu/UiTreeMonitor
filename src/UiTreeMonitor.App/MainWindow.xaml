@@ -203,6 +203,7 @@
                                         <MenuItem Header="启动任务" x:Name="MenuRecTaskStart" Click="MenuRecTaskStart_Click"/>
                                         <MenuItem Header="停止任务" x:Name="MenuRecTaskStop" Click="MenuRecTaskStop_Click"/>
                                         <MenuItem Header="查看任务状态" Click="MenuRecTaskStatus_Click"/>
+                                        <MenuItem Header="快捷键设置…" Click="MenuRecTaskHotkey_Click"/>
                                         <Separator/>
                                         <MenuItem Header="移除（仅列表）" Click="MenuRecTaskRemove_Click"/>
                                     </ContextMenu>
@@ -219,6 +220,7 @@
                                     <ListView.View>
                                         <GridView>
                                             <GridViewColumn Header="任务名" Width="150" DisplayMemberBinding="{Binding Name}"/>
+                                            <GridViewColumn Header="快捷键" Width="100" DisplayMemberBinding="{Binding Hotkey}"/>
                                             <GridViewColumn Header="状态" Width="70" DisplayMemberBinding="{Binding StateText}"/>
                                             <GridViewColumn Header="当前步骤" Width="220" DisplayMemberBinding="{Binding CurrentStep}"/>
                                             <GridViewColumn Header="进度" Width="70" DisplayMemberBinding="{Binding Progress}"/>

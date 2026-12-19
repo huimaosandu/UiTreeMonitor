@@ -1,5 +1,6 @@
 // 全局设置：持久化到 ~/.ui-tree-monitor/settings.json
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 
@@ -20,6 +21,10 @@ public sealed class AppSettings
     public bool RecordKeyboard { get; set; } = true;
     public bool RecordMouseDouble { get; set; } = true;
     public bool RecordMouseWheel { get; set; } = true;
+
+    /// <summary>录制任务全局热键（key=任务 Id 的 "D" 格式字符串，value=组合键文本如 "Ctrl+Shift+F9"；
+    /// 按任务 Id 而非名字存——任务 JSON 重存/编辑后热键不丢）。</summary>
+    public Dictionary<string, string> TaskHotkeys { get; set; } = new();
 
     /// <summary>规范录制模式：非 "input" 一律回落 "uia"。</summary>
     public static string NormalizeRecordMode(string? mode)

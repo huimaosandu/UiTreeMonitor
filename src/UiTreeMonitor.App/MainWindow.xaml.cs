@@ -114,10 +114,110 @@ public partial class MainWindow : Window
         public string Progress { get; set; } = "-";
         public int StepCount { get; init; }
         public string StartedText { get; set; } = "";
+        /// <summary>全局热键组合键文本（空=未设置；显示在"快捷键"列）。</summary>
+        public string Hotkey { get; set; } = "";
     }
 
     private readonly System.Collections.ObjectModel.ObservableCollection<RecTaskEntry> _recTaskEntries = new();
     private DispatcherTimer? _recTaskTimer;
+
+    // ==== 录制任务全局热键（RegisterHotKey 系统级；持久化到 settings.json 的 TaskHotkeys，key=任务 Id） ====
+
+    private const int WM_HOTKEY = 0x0312;
+    private const uint MOD_ALT = 0x1;
+    private const uint MOD_CONTROL = 0x2;
+    private const uint MOD_SHIFT = 0x4;
+    private const uint MOD_NOREPEAT = 0x4000;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+    [DllImport("user32.dll")]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    /// <summary>热键 id → 任务行（id 自 1 递增；应用进程内唯一即可）。</summary>
+    private readonly Dictionary<int, RecTaskEntry> _hotkeyEntries = new();
+    private int _nextHotkeyId = 1;
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        // WM_HOTKEY 经窗口消息送达：钩进 HwndSource（窗口隐藏/最小化后热键仍有效）
+        var source = System.Windows.Interop.HwndSource.FromHwnd(
+            new System.Windows.Interop.WindowInteropHelper(this).Handle);
+        source?.AddHook(WndProc);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_HOTKEY && _hotkeyEntries.TryGetValue(wParam.ToInt32(), out var entry))
+        {
+            // 回主线程启动（消息在 UI 线程，但 StartRecTask 动 UI 与 Runner，规规矩矩走调度）
+            Dispatcher.BeginInvoke(() =>
+            {
+                Log($"Hotkey fired: {entry.Hotkey} → '{entry.Name}'");
+                StartRecTask(entry);
+            });
+            handled = true;
+        }
+        return IntPtr.Zero;
+    }
+
+    /// <summary>注册/换绑任务热键：列表内同键冲突 → 拒绝；系统注册失败（组合键被其他程序占用）→ 状态栏警告。</summary>
+    private void RegisterTaskHotkey(RecTaskEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.Hotkey)) return;
+        if (!Core.Uia.InputSimulator.TryParseCombo(entry.Hotkey, out var vk, out var ctrl, out var shift, out var alt))
+        {
+            TxtStatus.Text = $"⚠ 热键 '{entry.Hotkey}' 无法解析，未生效（任务 '{entry.Name}'）";
+            return;
+        }
+        // 列表内冲突：同组合键已绑到别的任务
+        var occupied = _hotkeyEntries.Values.FirstOrDefault(x =>
+            !ReferenceEquals(x, entry) && string.Equals(x.Hotkey, entry.Hotkey, StringComparison.OrdinalIgnoreCase));
+        if (occupied is not null)
+        {
+            entry.Hotkey = ""; // 冲突不生效，列表列留空白避免误导
+            TxtStatus.Text = $"⚠ 热键已被任务 '{occupied.Name}' 使用，'{entry.Name}' 未绑定";
+            return;
+        }
+        UnregisterTaskHotkey(entry); // 换键场景：先注销旧键
+        uint mods = MOD_NOREPEAT;
+        if (ctrl) mods |= MOD_CONTROL;
+        if (shift) mods |= MOD_SHIFT;
+        if (alt) mods |= MOD_ALT;
+        var id = _nextHotkeyId++;
+        if (RegisterHotKey(new System.Windows.Interop.WindowInteropHelper(this).Handle, id, mods, vk))
+        {
+            _hotkeyEntries[id] = entry;
+            TxtStatus.Text = $"✓ 任务 '{entry.Name}' 热键已生效：{entry.Hotkey}";
+            Log($"Hotkey registered: {entry.Hotkey} → '{entry.Name}' (id={id})");
+        }
+        else
+        {
+            TxtStatus.Text = $"⚠ 热键 {entry.Hotkey} 注册失败（可能被其他程序占用），任务 '{entry.Name}' 未绑定";
+            Log($"Hotkey register FAILED: {entry.Hotkey} → '{entry.Name}' (id={id})");
+        }
+    }
+
+    /// <summary>注销任务热键（无绑定时静默）。</summary>
+    private void UnregisterTaskHotkey(RecTaskEntry entry)
+    {
+        var kv = _hotkeyEntries.FirstOrDefault(x => ReferenceEquals(x.Value, entry));
+        if (kv.Value is null) return;
+        UnregisterHotKey(new System.Windows.Interop.WindowInteropHelper(this).Handle, kv.Key);
+        _hotkeyEntries.Remove(kv.Key);
+    }
+
+    /// <summary>把 settings 里已存的热键应用到新加入列表的任务行（BtnAddRecTask / 启动加载共用）。</summary>
+    private void ApplySavedHotkey(RecTaskEntry entry)
+    {
+        if (_settings.TaskHotkeys.TryGetValue(entry.Task.Id.ToString("D"), out var hk)
+            && !string.IsNullOrWhiteSpace(hk))
+        {
+            entry.Hotkey = hk;
+            RegisterTaskHotkey(entry);
+        }
+    }
 
     private void InitRecordingTaskList()
     {
@@ -167,7 +267,9 @@ public partial class MainWindow : Window
             { MessageBox.Show(this, "无效的录制任务文件（无步骤）", "添加失败"); return; }
             if (_recTaskEntries.Any(x => x.Task.Id == task.Id || x.Name == task.Name))
             { MessageBox.Show(this, $"任务 '{task.Name}' 已在列表中", "添加失败"); return; }
-            _recTaskEntries.Add(new RecTaskEntry { Name = task.Name, Task = task, SourceFile = dlg.FileName, StepCount = task.Steps.Count });
+            var entry = new RecTaskEntry { Name = task.Name, Task = task, SourceFile = dlg.FileName, StepCount = task.Steps.Count };
+            _recTaskEntries.Add(entry);
+            ApplySavedHotkey(entry); // settings 里已存的热键自动恢复（重新添加同一任务即恢复绑定）
             TxtStatus.Text = $"已添加录制任务 '{task.Name}'（{task.Steps.Count} 个顶层步骤）— 右键启动";
         }
         catch (Exception ex) { MessageBox.Show(this, $"读取任务失败: {ex.Message}", "添加失败"); }
@@ -198,6 +300,12 @@ public partial class MainWindow : Window
             TxtStatus.Text = "启动录制任务：请先右键单击任务行选中它（空白处右键只有“添加任务”）";
             return;
         }
+        StartRecTask(entry);
+    }
+
+    /// <summary>启动录制任务（右键菜单 / 全局热键共用）。</summary>
+    private void StartRecTask(RecTaskEntry entry)
+    {
         // ★ 跑完的任务（完成/失败/停止）Runner 还挂在 entry 上：直接复用会永远"已在运行"，
         //   必须允许终态重启——清理旧 Runner 起新的（再跑一次是常规操作）
         if (entry.Runner is not null
@@ -303,9 +411,10 @@ public partial class MainWindow : Window
     {
         if (RecTaskList.SelectedItem is not RecTaskEntry entry) return;
         var s = entry.Runner?.Snapshot;
+        var hotkey = entry.Hotkey.Length > 0 ? entry.Hotkey : "未设置";
         var text = s is null
-            ? $"任务：{entry.Name}\n状态：未启动\n步骤数：{entry.StepCount}\n来源：{entry.SourceFile}"
-            : $"任务：{entry.Name}\n状态：{s.State}\n当前步骤：{s.CurrentStep}\n进度：{s.CurrentIndex + 1}/{s.TotalSteps}" +
+            ? $"任务：{entry.Name}\n热键：{hotkey}\n状态：未启动\n步骤数：{entry.StepCount}\n来源：{entry.SourceFile}"
+            : $"任务：{entry.Name}\n热键：{hotkey}\n状态：{s.State}\n当前步骤：{s.CurrentStep}\n进度：{s.CurrentIndex + 1}/{s.TotalSteps}" +
               $"\n循环轮次：{s.LoopRound}\n开始：{s.StartedAt:HH:mm:ss}" +
               (s.EndedAt is not null ? $"\n结束：{s.EndedAt.Value:HH:mm:ss}" : "") +
               (s.LastError is not null ? $"\n错误：{s.LastError}" : "");
@@ -317,8 +426,33 @@ public partial class MainWindow : Window
         if (RecTaskList.SelectedItem is not RecTaskEntry entry) return;
         entry.Runner?.Stop();
         entry.Runner?.Dispose();
+        UnregisterTaskHotkey(entry); // 系统热键随列表移除注销（settings 里的记录保留：重新添加同一任务自动恢复热键）
         _recTaskEntries.Remove(entry);
         TxtStatus.Text = $"已从列表移除录制任务 '{entry.Name}'（JSON 文件保留）";
+    }
+
+    /// <summary>录制任务"快捷键设置…"：捕获组合键 → 注销旧键 → 持久化 → 注册新键。</summary>
+    private void MenuRecTaskHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        if (RecTaskList.SelectedItem is not RecTaskEntry entry)
+        {
+            TxtStatus.Text = "设置热键：请先右键单击任务行选中它";
+            return;
+        }
+        var dlg = new HotkeyDialog(entry.Hotkey.Length > 0 ? entry.Hotkey : null) { Owner = this };
+        if (dlg.ShowDialog() != true) return; // 取消
+        var newCombo = dlg.HotkeyText ?? "";   // ""=清除
+        UnregisterTaskHotkey(entry);
+        entry.Hotkey = newCombo;
+        // 持久化（key=任务 Id "D" 格式：任务文件重存/编辑保存后热键不丢）
+        var key = entry.Task.Id.ToString("D");
+        if (newCombo.Length > 0) _settings.TaskHotkeys[key] = newCombo;
+        else _settings.TaskHotkeys.Remove(key);
+        try { _settings.Save(SettingsFilePath); }
+        catch (Exception ex) { TxtStatus.Text = $"⚠ 热键保存失败：{ex.Message}（本次会话内仍生效）"; }
+        if (newCombo.Length > 0) RegisterTaskHotkey(entry);
+        else TxtStatus.Text = $"任务 '{entry.Name}' 热键已清除";
+        RecTaskList.Items.Refresh();
     }
 
     public MainWindow()
@@ -449,6 +583,10 @@ public partial class MainWindow : Window
             {
                 try { entry.Runner?.Stop(); entry.Runner?.Dispose(); } catch { }
             }
+            // 全局热键注销（窗口销毁本会自动注销，这里显式走一遍防漏）
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            foreach (var id in _hotkeyEntries.Keys) { try { UnregisterHotKey(hwnd, id); } catch { } }
+            _hotkeyEntries.Clear();
             // 兜底：个别环境存在残留前台线程（COM RPC 等）会悬挂进程，
             // 上述清理已同步完成后强制退出，确保点击叉号后进程一定结束
             Application.Current.Shutdown();
