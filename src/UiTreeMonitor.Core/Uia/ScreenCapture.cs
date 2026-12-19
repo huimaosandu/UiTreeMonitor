@@ -119,6 +119,90 @@ public static class ScreenCapture
         }
     }
 
+    /// <summary>已取好像素的捕获帧（内联段产物）：像素归帧所有，由 PersistFrame（后台段）或 Dispose 释放。
+    /// 文件名在取帧时生成（=捕获起点时刻，与同步版 CaptureWindow 同口径）。</summary>
+    public sealed class CaptureFrame : IDisposable
+    {
+        public Bitmap Shot { get; }
+        public string File { get; }
+        public CaptureFrame(Bitmap shot, string file) { Shot = shot; File = file; }
+        public void Dispose() => Shot.Dispose();
+    }
+
+    /// <summary>内联取帧段：预检（句柄/最小化/矩形越界）+建文件名+PrintWindow 整窗离屏+按元素矩形裁剪。
+    /// 零相位差契约段——同步截图槽必须在监控线程内、值读出后立即调用，像素才是"该拍时刻"的；
+    /// 验黑判定与 PNG 编码/写盘不在此段（无时序契约），交 PersistFrame 在后台执行。
+    /// 失败返回 (null, 原因)，语义与 CaptureWindow 的失败分支一致。</summary>
+    public static (CaptureFrame? Frame, string Reason) CaptureWindowFrame(IntPtr hwnd, Rectangle elementRect, string dir, string prefix = "img", string fileName = "")
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(dir))
+                return (null, "保存目录未配置");
+            if (elementRect.Width <= 0 || elementRect.Height <= 0)
+                return (null, $"截图区域无效（{elementRect.Width}x{elementRect.Height}）");
+            if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var win))
+                return (null, "目标窗口句柄无效（GetWindowRect 失败）");
+            var iconicMsg = MinimizedReason(hwnd);
+            if (iconicMsg != null)
+                return (null, iconicMsg);
+
+            var winRect = Rectangle.FromLTRB(win.Left, win.Top, win.Right, win.Bottom);
+            var crop = new Rectangle(elementRect.X - winRect.X, elementRect.Y - winRect.Y, elementRect.Width, elementRect.Height);
+            if (!winRect.Contains(elementRect))
+                return (null, $"元素矩形超出目标窗口范围（元素 {elementRect.Left},{elementRect.Top} {elementRect.Width}x{elementRect.Height} / 窗口 {winRect.Left},{winRect.Top} {winRect.Width}x{winRect.Height}），句柄可能与元素不匹配");
+
+            var name = BuildFileName(prefix, fileName);
+            Directory.CreateDirectory(dir);
+
+            using var full = new Bitmap(winRect.Width, winRect.Height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(full))
+            {
+                var hdc = g.GetHdc();
+                try
+                {
+                    if (!PrintWindow(hwnd, hdc, PwRenderFullContent))
+                        return (null, "PrintWindow 调用失败（目标窗口拒绝离屏渲染）");
+                }
+                finally
+                {
+                    g.ReleaseHdc(hdc);
+                }
+            }
+
+            var shot = full.Clone(crop, PixelFormat.Format32bppArgb);
+            return (new CaptureFrame(shot, Path.Combine(dir, name)), "");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("SHOT", $"CaptureWindowFrame FAILED (hwnd {hwnd}, {elementRect.Left},{elementRect.Top} {elementRect.Width}x{elementRect.Height} → {dir}): {ex.Message}");
+            return (null, ex.Message);
+        }
+    }
+
+    /// <summary>后台落盘段：验黑+PNG 编码+写盘（无时序契约段）。帧归此方法处置（成功失败都释放）。
+    /// 返回语义与 CaptureWindow 完全一致：(true, 文件路径) / (false, 失败原因)。</summary>
+    public static (bool Ok, string File) PersistFrame(CaptureFrame frame)
+    {
+        using (frame)
+        {
+            try
+            {
+                var (mean, darkRatio) = SampleBrightness(frame.Shot);
+                if (mean < BlackMeanThreshold && darkRatio >= BlackRatioThreshold)
+                    return (false, $"窗口内容渲染为全黑（亮度均值 {mean:F1}、黑占比 {darkRatio:P0}），GPU 渲染窗口离屏捕获不可用");
+
+                frame.Shot.Save(frame.File, ImageFormat.Png);
+                return (true, frame.File);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("SHOT", $"PersistFrame FAILED ({frame.File}): {ex.Message}");
+                return (false, ex.Message);
+            }
+        }
+    }
+
     private const uint PwRenderFullContent = 0x2; // PW_RENDERFULLCONTENT：含 DX/GPU 直出内容（Win8.1+）
 
     /// <summary>窗口指定区域离屏取帧（pixels 触发器采样用，不出文件）：PrintWindow 离屏渲染整窗后

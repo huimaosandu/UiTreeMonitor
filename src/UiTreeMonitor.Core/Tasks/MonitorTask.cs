@@ -362,12 +362,14 @@ public sealed class MonitorTask : IDisposable
                 var remainMs = (int)Math.Round((nextFireAt - DateTime.Now).TotalMilliseconds);
                 InterruptibleSleep(Math.Max(0, remainMs));
             }
+            FlushShotPersist(); // 最后一张截图先落盘再打停止日志
             MLog($"任务停止: 共采样 {SampleCount} 点");
             State = TaskRunState.Stopped;
             RaiseState();
         }
         catch (Exception ex)
         {
+            FlushShotPersist();
             MLog($"Run 异常退出: {ex.GetType().Name}: {ex.Message}");
             State = TaskRunState.Error;
             RaiseState();
@@ -377,6 +379,7 @@ public sealed class MonitorTask : IDisposable
 
     private void Complete()
     {
+        FlushShotPersist(); // 最后一张截图先落盘再打完成日志（异步落盘队列排空）
         MLog($"任务完成: 到期停止, 共采样 {SampleCount} 点");
         State = TaskRunState.Completed;
         RaiseState();
@@ -386,6 +389,7 @@ public sealed class MonitorTask : IDisposable
     // 独立/同步两种模式共用（同步模式无 Run 循环，诊断同样必须落到日志）。
 
     private UIAutomationClient.IUIAutomationElement? _shotLiveEl; // 同步截图目标缓存 live 元素（watch 式：截拍只读矩形，COM 下行只在缓存 miss 时一次；仅监控 STA 线程触碰）
+    private ScreenshotPersistQueue? _shotPersist; // 同步截图异步落盘队列（捕获内联、验黑/编码/写盘后台；终态 Flush 排空，懒创建于首个成功取帧）
 
     private bool _firstMatchLogged;  // 首次定位成功诊断（每任务一次）
     private bool _degradedLogged;    // 首次定位降级诊断（每任务一次）
@@ -395,6 +399,8 @@ public sealed class MonitorTask : IDisposable
 
     /// <summary>同步截图槽：监控线程内、该拍值读出后立即截目标元素区域（PrintWindow 离屏，遮挡免疫）。
     /// 图与该拍监控值同一时刻（零相位差）——监控/截图数据一致性由此保证，不再靠两个线程的时间戳对表。
+    /// 落盘异步：内联段只做 预检+PrintWindow+裁剪（像素=该拍时刻），验黑/编码/写盘走后台队列
+    /// （ScreenshotPersistQueue），终态 Flush 排空——节拍不承担 PNG 落盘耗时。
     /// 截图目标可与监控元素不同（shotPath=独立锚定的子索引路径，live 元素同 watch 式缓存：
     /// 截拍只读矩形+PrintWindow，COM 下行只在缓存 miss 时一次），未锚定/未配置回退监控元素矩形。
     /// 失败只记日志，不判采样失败（两个产物两个结果）。</summary>
@@ -436,8 +442,12 @@ public sealed class MonitorTask : IDisposable
                 int.Parse(p[0]), int.Parse(p[1]), int.Parse(p[2]) - int.Parse(p[0]), int.Parse(p[3]) - int.Parse(p[1]));
             var iconic = Uia.ScreenCapture.MinimizedReason(target.Handle);
             if (iconic is not null) { MLog($"同步截图跳过（第 {beat} 拍）: {iconic}"); return; }
-            var (ok, file) = Uia.ScreenCapture.CaptureWindow(target.Handle, rect, _config.SyncScreenshotDir);
-            MLog(ok ? $"同步截图 OK（第 {beat} 拍）→ {file}" : $"同步截图失败: {file}");
+            // 内联段=预检+PrintWindow+裁剪（零相位差契约：像素必须取自该拍时刻）；验黑/编码/写盘
+            // 走后台队列（无时序契约，终态 Flush 排空）——节拍只承担捕获段，不再等 PNG 落盘
+            var (frame, reason) = Uia.ScreenCapture.CaptureWindowFrame(target.Handle, rect, _config.SyncScreenshotDir);
+            if (frame is null) { MLog($"同步截图失败: {reason}"); return; }
+            _shotPersist ??= new ScreenshotPersistQueue(MLog);
+            _shotPersist.Enqueue(frame, beat);
         }
         catch (Exception ex)
         {
@@ -623,11 +633,17 @@ public sealed class MonitorTask : IDisposable
             _stopEvent.WaitHandle.WaitOne(totalMs);
     }
 
+    /// <summary>终态排空：后台落盘队列 Flush（完成/停止/出错三个终态 + Dispose 各调用一次），
+    /// 保证"任务完成/停止"日志出现时所有截图已落盘。</summary>
+    private void FlushShotPersist() => _shotPersist?.Flush();
+
     public void Dispose()
     {
         RequestStop();
         // 等待采集线程真正退出（抓树中的 UIA 调用可能阻塞数秒），确保移除任务后不再有采集活动
         if (_thread.IsAlive) _thread.Join(3000);
+        _shotPersist?.Dispose(); // 含排空（线程已退出，不会再有入队）
+        _shotPersist = null;
         _stopEvent.Dispose();
         GC.SuppressFinalize(this);
     }
