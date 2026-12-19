@@ -1823,8 +1823,20 @@ public partial class MainWindow : Window
                 {
                     try
                     {
-                        // ★ spec v3 阶段② rid 直锚（建议性加速锚）：先按 rid 精确找，命中仍须叶子层 sig 校验
-                        //   （防 hwnd 回收误指）——通过=verified 直返；不通过/不命中 → 退回逐层 path+sig 三态判定。
+                        // ★ v3 排序契约（2026-12-19 根因分析拍板）：path+sig 先行——它沿 path 下行，
+                        //   第 0 层 sig 不符即 ms 级否定一个窗口；rid 直锚降为 miss 后的兜底加速锚
+                        //   （命中仍须叶子层 sig 校验，防 hwnd 回收误指）——rid 先行时 miss=每窗一次
+                        //   全子树遍历惩罚（跨进程 COM ~5-12ms/节点），与"加速锚"定位相悖。
+                        var hit = Core.Uia.SpecResolver.FindByPathSig(h, f.Path!, f.Sig!, query, out var verdict, out var vdetail);
+                        if (hit is not null)
+                        {
+                            Log($"ResolveBySpec: {vdetail} (hwnd {h}) → 回放目标");
+                            Core.Uia.PlaybackResolve.SetDetail(
+                                verdict.Kind == Core.Uia.PathVerifyKind.Weak ? vdetail : "");
+                            return hit;
+                        }
+
+                        // path+sig 未命中 → rid 直锚兜底：层序整体漂移时可由 rid 救回（命中≠放行）
                         if (Core.Uia.SpecResolver.RidFastPathApplicable(f.HasPathSig, f.RuntimeId, f.Sig!))
                         {
                             var fast = Core.Uia.SpecResolver.FindByRuntimeId(h, f.RuntimeId, out var fastDetail, f.Sig!);
@@ -1834,16 +1846,7 @@ public partial class MainWindow : Window
                                 Core.Uia.PlaybackResolve.SetDetail("");
                                 return fast;
                             }
-                            Log($"ResolveBySpec: rid 直锚未采纳 → 退回逐层 path+sig（{fastDetail}）");
-                        }
-
-                        var hit = Core.Uia.SpecResolver.FindByPathSig(h, f.Path!, f.Sig!, query, out var verdict, out var vdetail);
-                        if (hit is not null)
-                        {
-                            Log($"ResolveBySpec: {vdetail} (hwnd {h}) → 回放目标");
-                            Core.Uia.PlaybackResolve.SetDetail(
-                                verdict.Kind == Core.Uia.PathVerifyKind.Weak ? vdetail : "");
-                            return hit;
+                            vdetail = $"{vdetail}；rid 直锚未采纳（{fastDetail}）";
                         }
                         candidateDetails.Add($"hwnd {h}: {vdetail}");
                         lastDetail = vdetail;

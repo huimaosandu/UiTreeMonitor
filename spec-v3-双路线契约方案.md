@@ -53,7 +53,8 @@ spec:v3|route=pixels|title=<窗口标题>|winrect=<l,t,w,h>|at=<rx,ry>|frame=<�
   - rid 补的是 path+sig 的原理性盲区：**同实例内 identical 兄弟换位**（列表重排后 path+sig 原样命中另一条同款第 5 行，校验通过但元素已不是捕的那个；rid 认实例本身，能识破）。仅同进程实例内有效；
   - 附带加速（口径修正，2026-12-19）：仅 **hwnd 编码的 rid**（Win32 控件 `[0x2, hwnd, objectId,…]`）能 `ElementFromHandle` 直锚，省逐层验签（约 2-10ms → 0.3-1ms，绝对值小，**不构成采用理由**）；框架元素（WPF/Qt 的 `[42,…]` 不透明 rid）反而要按 rid 做后代搜索，可能比逐层走树更慢。
   - **rid 命中 ≠ 放行（防 hwnd 回收误指）**：旧进程退出后 OS 可能给新进程回收同一 hwnd 值，旧 rid 会命中新窗口里的**另一个控件**。铁律：rid 直锚只产生候选，命中后**仍须过叶子层 sig 校验**，不过 → 退回逐层 path+sig 按三态判定。唯一漏网（hwnd 恰好被复用 + 结构相同 + 目标为同款兄弟）概率趋零且后果不劣于不用 rid 的现状。
-  - **定位：建议性加速锚**——先按 rid 直锚，命中升 verified；不命中（含跨重启 rid 变化）退回逐层 path+sig 校验链，三态语义不变，**绝不单独依赖 rid**（RuntimeId 跨进程重启不保证稳定）。捕获端 `spec:v2|…|rid=…` 已在存 rid，边际成本小；若判定 identical 换位盲区不值得养，砍掉 rid 亦成立（代价=列表类目标重排场景的静默换位残余风险）。
+  - **定位：建议性加速锚**——不命中（含跨重启 rid 变化）退回逐层 path+sig 校验链，三态语义不变，**绝不单独依赖 rid**（RuntimeId 跨进程重启不保证稳定）。捕获端 `spec:v2|…|rid=…` 已在存 rid，边际成本小；若判定 identical 换位盲区不值得养，砍掉 rid 亦成立（代价=列表类目标重排场景的静默换位残余风险）。
+  - **排序契约（2026-12-19 根因分析拍板，修订上句"先按 rid 直锚"）**：候选窗循环内 **path+sig 先行、rid 直锚降为 miss 后兜底**。理由：path+sig 沿 path 下行，第 0 层 sig 不符即 ms 级否定一个窗口；rid 直锚 miss 时是**全子树遍历惩罚**（跨进程 COM ~5-12ms/节点，真机实测弹窗场景两轮 ~450 节点 ≈1.6s）——加速只在命中时兑现，miss 时是负资产，先行与"建议性加速锚"定位自相矛盾。rid 兜底仍保留 identical 换位救回能力（命中仍须叶子层 sig 校验）。无 path+sig 的捕获 spec（截图/触发器）不受影响，rid 仍是其唯一通道。
 
 ### 3.3 pixels 路线：窗口标题 + 录制时 rect + 窗口相对动作点（2026-12-19 拍板定稿）
 
@@ -102,7 +103,7 @@ spec:v3|route=pixels|title=<窗口标题>|winrect=<l,t,w,h>|at=<rx,ry>|frame=<�
 
 ```
 阶段① route 字段落地：StepNode.Route + spec:v3 解析（不做旧格式兼容，旧格式显式报"过期请重录"）
-阶段② structure 收口：rid 入校验链（先 rid 后 path+sig），三态语义不变
+阶段② structure 收口：rid 入校验链（path+sig 先行、rid miss 兜底——2026-12-19 排序契约修订），三态语义不变
 阶段③ pixels 路线：标题锚点+rect 尺寸校验+前台化与遮挡预检 + 相对坐标换算 + 拒跑分支
 阶段④ pixels 触发器：帧差基线指纹 + 阈值/去抖 + 编辑弹窗
 每阶段：纯逻辑单测先写（RED）→ 实现（GREEN）→ 真机回放验证 → git commit checkpoint
