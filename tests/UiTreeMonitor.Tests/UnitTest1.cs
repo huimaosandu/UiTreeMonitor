@@ -876,6 +876,35 @@ public class RecordingTaskTests
     }
 
     [Fact]
+    public void DetailText_RunResultPreferred_OverConfigText()
+    {
+        // 灰字列与日志一致性契约：跑过（RunResult 非空）显示真实结果，没跑过显示中性配置提示。
+        // 条件/变量/计算/读值/触发器与截图同一规则（2026-12-19 一致性审计）。
+        Assert.Equal("存入变量 {who}",
+            new StepNode { Kind = StepKinds.SetVar, VarName = "who" }.DetailText);
+        Assert.Equal("who = lfy",
+            new StepNode { Kind = StepKinds.SetVar, VarName = "who", RunResult = "who = lfy" }.DetailText);
+        Assert.Equal("子步骤 2 个（不满足=整段跳过）",
+            new StepNode { Kind = StepKinds.Condition, Children = { new(), new() } }.DetailText);
+        Assert.Equal("baseNum 7 → 满足",
+            new StepNode { Kind = StepKinds.Condition, RunResult = "baseNum 7 → 满足" }.DetailText);
+        Assert.Equal("表达式：{baseNum} * 2",
+            new StepNode { Kind = StepKinds.Calc, CalcExpression = "{baseNum} * 2" }.DetailText);
+        Assert.Equal("doubled = 14",
+            new StepNode { Kind = StepKinds.Calc, CalcExpression = "{baseNum} * 2", VarName = "doubled", RunResult = "doubled = 14" }.DetailText);
+        Assert.Equal("who = (空)",
+            new StepNode { Kind = StepKinds.ReadValue, VarName = "who", RunResult = "who = (空)" }.DetailText);
+        var trig = new StepNode
+        {
+            Kind = StepKinds.Trigger,
+            Trigger = new ElementTriggerSpec { ElementName = "状态栏", TimeoutSec = 10 },
+        };
+        Assert.Equal("超时 10s（纯等待点）", trig.DetailText);
+        trig.RunResult = "已触发：Name = '完成'，执行子步骤 1 个";
+        Assert.Equal("已触发：Name = '完成'，执行子步骤 1 个", trig.DetailText);
+    }
+
+    [Fact]
     public void NotifyAndPrompt_JsonRoundTrip_PreservesConfig()
     {
         // 通知 + 弹窗两类新步骤：全部配置字段 camelCase JSON 往返；RunResult 运行态不入文件

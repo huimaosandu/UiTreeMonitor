@@ -224,19 +224,24 @@ public sealed class StepNode
         : ms >= 1_000 && ms % 1_000 == 0 ? $"{ms / 1_000}s"
         : $"{ms}ms";
 
-    /// <summary>次文本（结果/参数摘要）。</summary>
+    /// <summary>次文本（结果/参数摘要）。
+    /// ★ 灰字列与日志一致性契约：跑过的步骤显示真实运行结果（RunResult/Action.Result），
+    /// 没跑过才显示中性配置提示——运行结果只进日志不回写节点的缺陷已两度出现（截图 520d3b0、本批五类）。</summary>
     [JsonIgnore]
     public string DetailText => Kind == StepKinds.Action
         ? Action?.Result ?? (Action?.Parameters is { Length: > 0 } ? string.Join(", ", Action.Parameters) : "")
         : Kind == StepKinds.Trigger && Trigger is not null
-            ? $"超时 {Trigger.TimeoutSec}s" + (Children.Count > 0 ? $"，子步骤 {Children.Count} 个" : "（纯等待点）")
+            ? RunOr($"超时 {Trigger.TimeoutSec}s" + (Children.Count > 0 ? $"，子步骤 {Children.Count} 个" : "（纯等待点）"))
             : Kind == StepKinds.Loop ? $"子步骤 {Children.Count} 个"
-            : Kind == StepKinds.Screenshot ? (RunResult.Length > 0 ? RunResult : $"保存目录 {ScreenshotDir}")
+            : Kind == StepKinds.Screenshot ? RunOr($"保存目录 {ScreenshotDir}")
             : Kind is StepKinds.Notification or StepKinds.Prompt ? RunResult
-            : Kind == StepKinds.Condition ? $"子步骤 {Children.Count} 个（不满足=整段跳过）"
-            : Kind == StepKinds.SetVar ? $"存入变量 {{{VarName}}}"
-            : Kind == StepKinds.Calc ? $"表达式：{CalcExpression}"
-            : Kind == StepKinds.ReadValue ? $"存入变量 {{{VarName}}}" : "";
+            : Kind == StepKinds.Condition ? RunOr($"子步骤 {Children.Count} 个（不满足=整段跳过）")
+            : Kind == StepKinds.SetVar ? RunOr($"存入变量 {{{VarName}}}")
+            : Kind == StepKinds.Calc ? RunOr($"表达式：{CalcExpression}")
+            : Kind == StepKinds.ReadValue ? RunOr($"存入变量 {{{VarName}}}") : "";
+
+    /// <summary>RunResult 非空=跑过 → 显示真实结果；空=没跑过 → 配置提示。</summary>
+    private string RunOr(string fallback) => RunResult.Length > 0 ? RunResult : fallback;
 
     private static string CondText(string c) => c switch
     {

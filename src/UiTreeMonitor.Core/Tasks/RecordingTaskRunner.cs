@@ -338,6 +338,7 @@ public sealed class RecordingTaskRunner : IDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            node.RunResult = $"失败: {ex.Message}"; // 灰字列与日志一致（取消路径在 throw 前已写"用户取消了弹窗"）
             throw new InvalidOperationException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
         }
     }
@@ -702,6 +703,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 if (met)
                 {
                     SetLastVars(true, value); // 内置变量：触发时读到值进 last
+                    node.RunResult = $"已触发：{t.Property} = '{value}'，执行子步骤 {node.Children.Count} 个"; // 灰字列与日志一致
                     AppLog.Write("TASK", $"Trigger MET: '{t.ElementName}' {t.Property} = '{value}' → 执行子步骤 {node.Children.Count} 个");
                     foreach (var child in node.Children)
                         ExecuteNode(child, flat, ref index, round: round);
@@ -712,7 +714,10 @@ public sealed class RecordingTaskRunner : IDisposable
             }
 
             if (deadline is not null && DateTime.Now > deadline)
+            {
+                node.RunResult = $"等待超时（{t.TimeoutSec}s）：{t.Property} {t.Condition} '{t.ExpectedValue}'";
                 throw new InvalidOperationException($"触发器等待超时（{t.TimeoutSec}s）：'{t.ElementName}' {t.Property} {t.Condition} {t.ExpectedValue}");
+            }
             Sleep(Math.Max(100, t.PollIntervalMs));
         }
     }
