@@ -184,6 +184,9 @@ public sealed class MonitorTask : IDisposable
                                 MLog($"直读校验失败: {(fresh is not null ? "叶身份不符" : reason)} → 清锚重锚");
                             liveEl = null;
                             liveIndexPath = null;
+                            // 结构漂移到需要全树重锚 = 同一棵树的截图目标锚定物同源失效，一并作废下次重锚
+                            shotIndexPath = null;
+                            _shotLiveEl = null;
                             Thread.Sleep(Math.Min(200, _config.Timer.IntervalMs));
                             continue;
                         }
@@ -373,6 +376,8 @@ public sealed class MonitorTask : IDisposable
     // ==== 日志与定位诊断 ====
     // 独立/同步两种模式共用（同步模式无 Run 循环，诊断同样必须落到日志）。
 
+    private UIAutomationClient.IUIAutomationElement? _shotLiveEl; // 同步截图目标缓存 live 元素（watch 式：截拍只读矩形，COM 下行只在缓存 miss 时一次；仅监控 STA 线程触碰）
+
     private bool _firstMatchLogged;  // 首次定位成功诊断（每任务一次）
     private bool _degradedLogged;    // 首次定位降级诊断（每任务一次）
 
@@ -381,7 +386,8 @@ public sealed class MonitorTask : IDisposable
 
     /// <summary>同步截图槽：监控线程内、该拍值读出后立即截目标元素区域（PrintWindow 离屏，遮挡免疫）。
     /// 图与该拍监控值同一时刻（零相位差）——监控/截图数据一致性由此保证，不再靠两个线程的时间戳对表。
-    /// 截图目标可与监控元素不同（shotPath=独立锚定的子索引路径），未锚定/未配置回退监控元素矩形。
+    /// 截图目标可与监控元素不同（shotPath=独立锚定的子索引路径，live 元素同 watch 式缓存：
+    /// 截拍只读矩形+PrintWindow，COM 下行只在缓存 miss 时一次），未锚定/未配置回退监控元素矩形。
     /// 失败只记日志，不判采样失败（两个产物两个结果）。</summary>
     private void SyncScreenshot(TargetWindowInfo target, long beat, string? monitorRect, int[]? shotPath)
     {
@@ -391,9 +397,27 @@ public sealed class MonitorTask : IDisposable
         string? rectStr = monitorRect;
         if (shotPath is not null)
         {
-            var (el, reason) = Uia.LiveElementReader.FindByIndexPath(target.Handle, shotPath);
-            if (el is null) { MLog($"同步截图目标定位失败: {reason} → 本拍跳过"); return; }
-            rectStr = Uia.LiveElementReader.ReadRect(el);
+            if (_shotLiveEl is null)
+            {
+                // 缓存 miss 才走一次 COM 下行（新建 CUIAutomation+逐层下行实测 ~120ms，超过数据变化
+                // 周期会把截图推到下一拍——E2E 六张图全部精确=下一拍值的根因）；命中后每拍只 ReadRect
+                var (el, reason) = Uia.LiveElementReader.FindByIndexPath(target.Handle, shotPath);
+                if (el is null || !Uia.LiveElementReader.IdentityMatches(
+                        el, _config.SyncScreenshotElementControlType, _config.SyncScreenshotElementAutomationId))
+                {
+                    MLog($"同步截图目标定位失败: {(el is null ? reason : "叶身份不符")} → 本拍跳过");
+                    return;
+                }
+                _shotLiveEl = el;
+            }
+            rectStr = Uia.LiveElementReader.ReadRect(_shotLiveEl);
+            if (rectStr is null)
+            {
+                // 读矩形失败≠路径失效：元素可能已销毁/重建——弃缓存保路径，下个截图拍重取（fail-closed 不猜）
+                MLog("同步截图矩形读取失败 → 弃缓存元素，下个截图拍按路径重取");
+                _shotLiveEl = null;
+                return;
+            }
         }
         if (rectStr is null) { MLog($"同步截图跳过（第 {beat} 拍）: live 矩形无效"); return; }
         try
