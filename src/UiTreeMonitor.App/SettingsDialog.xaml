@@ -34,8 +34,12 @@
         <StackPanel x:Name="PnlInputOptions" Margin="20,0,0,4" IsEnabled="False">
             <CheckBox x:Name="CkRecordMouseLeft" Content="鼠标左键点击 / 长按拖动" Margin="0,0,0,4"
                       ToolTip="捕获左键点击与左键拖动（记录起点+终点坐标）"/>
+            <CheckBox x:Name="CkRecordMouseDouble" Content="鼠标双击（判定为独立的双击步骤）" Margin="0,0,0,4"
+                      ToolTip="按系统双击设置（时间窗+距离窗）判定双击，录制为单击+双击两条步骤；回放=同坐标快速两次点击。不勾选时双击录为两次单击"/>
             <CheckBox x:Name="CkRecordMouseRight" Content="鼠标右键点击 / 右键拖动" Margin="0,0,0,4"
                       ToolTip="捕获右键点击与右键拖动"/>
+            <CheckBox x:Name="CkRecordMouseWheel" Content="鼠标滚轮（纵向/横向）" Margin="0,0,0,4"
+                      ToolTip="捕获滚轮滚动（含滚动量），回放按记录时的坐标与滚动量模拟"/>
             <CheckBox x:Name="CkRecordKeyboard" Content="键盘按键（含 Ctrl/Shift/Alt 组合）" Margin="0,0,0,4"
                       ToolTip="捕获键盘按键与组合键"/>
         </StackPanel>

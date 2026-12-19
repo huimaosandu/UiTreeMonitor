@@ -210,6 +210,29 @@ public sealed class ActionReplayer : IDisposable
                 var coords = (record.Parameters ?? Array.Empty<object?>())
                     .Select(p => p?.ToString() ?? "").ToList();
 
+                // 双击：一个坐标参数（回放=同坐标快速两次点击，目标合成 DBLCLK）
+                if (record.MethodName == InputSimulator.DoubleClickMethod)
+                {
+                    if (coords.Count >= 1 && TryParseCoord(coords[0], out var dx, out var dy))
+                    {
+                        InputSimulator.MouseDoubleClick(dx, dy);
+                        return new ActionResult { Success = true };
+                    }
+                    return new ActionResult { Success = false, Error = $"双击坐标无效: {string.Join(" | ", coords)}" };
+                }
+
+                // 滚轮：坐标 + delta（±120 倍数）+ 可选 "H"（横向）三个参数
+                if (record.MethodName == InputSimulator.WheelMethod)
+                {
+                    if (coords.Count >= 2 && TryParseCoord(coords[0], out var wx, out var wy)
+                        && int.TryParse(coords[1].Trim(), out var wdelta))
+                    {
+                        InputSimulator.MouseWheel(wx, wy, wdelta, horizontal: coords.Count >= 3 && coords[2].Trim() == "H");
+                        return new ActionResult { Success = true, ReturnValue = $"滚轮 {wdelta:+0;-0}" };
+                    }
+                    return new ActionResult { Success = false, Error = $"滚轮参数无效: {string.Join(" | ", coords)}" };
+                }
+
                 // 拖动：两个坐标参数（起点、终点）
                 if (record.MethodName is InputSimulator.DragMethod or InputSimulator.RightDragMethod)
                 {

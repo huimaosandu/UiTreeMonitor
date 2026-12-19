@@ -449,11 +449,12 @@ public partial class MainWindow : Window
         RecordingPanel.GetCurrentA11yElement = () => _detailsA11yElement;
         // ★ 注入目标窗口信息（自动录制：监听挂到目标窗口子树 + 按进程过滤，不再全桌面监听）
         RecordingPanel.GetTargetWindowInfo = () => _currentTarget;
-        // ★ 注入录制捕获选项（设置持久化：uia=UIA 语义事件默认 / input=鼠标键盘动作）
+        // ★ 注入录制捕获选项（设置持久化：uia=UIA 语义事件默认 / input=鼠标键盘动作，含双击/滚轮细项）
         RecordingPanel.GetCaptureOptions = () => new Core.Uia.CaptureOptions(
             _settings.RecordMode,
             _settings.RecordMouseLeft, _settings.RecordMouseRight,
-            _settings.RecordKeyboard);
+            _settings.RecordKeyboard,
+            _settings.RecordMouseDouble, _settings.RecordMouseWheel);
         // ★ 注入触发器目标捕获通道（右键"插入触发器"用）：启动/停止随鼠标捕获（蓝框+烧杯）
         RecordingPanel.StartTriggerCapture = () =>
         {
@@ -2994,18 +2995,20 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>设置弹窗：截取字符 + 自动录制模式，保存后立即生效。</summary>
+    /// <summary>设置弹窗：截取字符 + 自动录制模式（含双击/滚轮细项），保存后立即生效。</summary>
     private void BtnSettings_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new SettingsDialog(_settings.ExtractMarker,
             _settings.RecordMode,
             _settings.RecordMouseLeft, _settings.RecordMouseRight,
-            _settings.RecordKeyboard)
+            _settings.RecordKeyboard,
+            _settings.RecordMouseDouble, _settings.RecordMouseWheel)
         { Owner = this };
         if (dlg.ShowDialog() != true || dlg.ExtractMarker is null || dlg.RecordMode is null || dlg.InputOptions is null) return;
         _settings.ExtractMarker = dlg.ExtractMarker;
         _settings.RecordMode = dlg.RecordMode;
-        (_settings.RecordMouseLeft, _settings.RecordMouseRight, _settings.RecordKeyboard) = dlg.InputOptions.Value;
+        (_settings.RecordMouseLeft, _settings.RecordMouseDouble, _settings.RecordMouseRight,
+         _settings.RecordMouseWheel, _settings.RecordKeyboard) = dlg.InputOptions.Value;
         _settings.Save(SettingsFilePath);
         var modeText = _settings.RecordMode == "input" ? "鼠标键盘动作（坐标回放）" : "UIA 事件（语义回放）";
         TxtStatus.Text = $"设置已保存：截取字符 = {_settings.ExtractMarker}；录制模式 = {modeText}（下次开始录制生效）";

@@ -14,6 +14,8 @@ public static class InputSimulator
     public const string KeyboardPattern = "Input_Keyboard";
     public const string LeftClickMethod = "LeftClick";
     public const string RightClickMethod = "RightClick";
+    public const string DoubleClickMethod = "DoubleClick";
+    public const string WheelMethod = "Wheel";
     public const string DragMethod = "Drag";
     public const string RightDragMethod = "RightDrag";
 
@@ -124,7 +126,9 @@ public static class InputSimulator
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002, MOUSEEVENTF_LEFTUP = 0x0004;
     private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008, MOUSEEVENTF_RIGHTUP = 0x0010;
+    private const uint MOUSEEVENTF_WHEEL = 0x0800, MOUSEEVENTF_HWHEEL = 0x1000;
     private const int ClickDelayMs = 40; // 移动到点击 / 键按下到抬起的间隔
+    private const int DoubleClickGapMs = 60; // 双击两次点击的间隔（刻意小于系统双击时间窗，默认 500ms）
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
@@ -143,6 +147,29 @@ public static class InputSimulator
         Send(Mouse(INPUT_MOUSE, new INPUTUNION { mi = new MOUSEINPUT { dwFlags = down } }));
         Thread.Sleep(ClickDelayMs);
         Send(Mouse(INPUT_MOUSE, new INPUTUNION { mi = new MOUSEINPUT { dwFlags = up } }));
+    }
+
+    /// <summary>模拟鼠标双击（同坐标连续两次点击，间隔刻意小于系统双击时间窗——
+    /// 目标窗口据此合成 WM_LBUTTONDBLCLK）。</summary>
+    public static void MouseDoubleClick(int x, int y)
+    {
+        MouseClick(x, y);
+        Thread.Sleep(DoubleClickGapMs);
+        MouseClick(x, y);
+    }
+
+    /// <summary>模拟滚轮滚动（移动到坐标后发一条 MOUSEEVENTF_WHEEL/HWHEEL；
+    /// delta=±120 的倍数，正值=向上/向右；horizontal=true 为横向滚轮）。</summary>
+    public static void MouseWheel(int x, int y, int delta, bool horizontal = false)
+    {
+        SetCursorPos(x, y);
+        Thread.Sleep(ClickDelayMs);
+        Send(Mouse(INPUT_MOUSE, new INPUTUNION { mi = new MOUSEINPUT
+        {
+            mouseData = unchecked((uint)delta),
+            dwFlags = horizontal ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL,
+        } }));
+        Thread.Sleep(ClickDelayMs);
     }
 
     /// <summary>模拟鼠标拖动（移到起点 → 按下 → 直线渐移到终点 → 抬起；right=true 为右键拖）。

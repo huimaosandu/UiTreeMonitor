@@ -250,10 +250,11 @@ public partial class RecordingPanel : UserControl
             _uiaSemanticMode = false;
             StopUiaListenerQuiet();
             var caps = new List<string>();
-            if (opt.MouseLeft) caps.Add("左键");
+            if (opt.MouseLeft) caps.Add(opt.MouseDouble ? "左键/双击" : "左键");
             if (opt.MouseRight) caps.Add("右键");
+            if (opt.MouseWheel) caps.Add("滚轮");
             if (opt.Keyboard) caps.Add("键盘");
-            AppLog.Write("RECORD", $"StartAutoRecording: mode=input (left={opt.MouseLeft}, right={opt.MouseRight}, keys={opt.Keyboard})");
+            AppLog.Write("RECORD", $"StartAutoRecording: mode=input (left={opt.MouseLeft}, dbl={opt.MouseDouble}, right={opt.MouseRight}, wheel={opt.MouseWheel}, keys={opt.Keyboard})");
             if (caps.Count > 0)
                 StartInputHook(opt);
             else
@@ -275,7 +276,8 @@ public partial class RecordingPanel : UserControl
         _listenerPid = 0;
     }
 
-    /// <summary>启动低级输入钩子（按设置开关过滤左右键/键盘）。</summary>
+    /// <summary>启动低级输入钩子（按设置开关过滤左右键/键盘）。
+    /// ★ 双击/滚轮仅输入（坐标）模式开启：UIA 语义模式无对应可回放语义（双击=两次独立语义点击，滚轮不录）。</summary>
     private void StartInputHook(CaptureOptions opt)
     {
         StopInputHook();
@@ -284,6 +286,8 @@ public partial class RecordingPanel : UserControl
             CaptureMouseLeft = opt.MouseLeft,
             CaptureMouseRight = opt.MouseRight,
             CaptureKeyboard = opt.Keyboard,
+            CaptureMouseDouble = opt.MouseDouble && !opt.IsUiaMode,
+            CaptureWheel = opt.MouseWheel && !opt.IsUiaMode,
         };
         _inputHook.ActionCaptured += OnInputAction;
         _inputHook.Start();
@@ -579,6 +583,27 @@ public partial class RecordingPanel : UserControl
                         Success = true,
                         Result = $"{procName} {ctrlType} ({input.X},{input.Y})",
                     },
+                    InputActionKind.MouseDoubleClick => new ActionRecord
+                    {
+                        Timestamp = input.Timestamp,
+                        ElementName = elemName,
+                        PatternName = InputSimulator.MousePattern,
+                        MethodName = InputSimulator.DoubleClickMethod,
+                        Parameters = new object?[] { $"{input.X},{input.Y}" },
+                        Success = true,
+                        Result = $"{procName} {ctrlType} 双击 ({input.X},{input.Y})",
+                    },
+                    InputActionKind.MouseWheel => new ActionRecord
+                    {
+                        Timestamp = input.Timestamp,
+                        ElementName = elemName,
+                        PatternName = InputSimulator.MousePattern,
+                        MethodName = InputSimulator.WheelMethod,
+                        // 参数：坐标 + delta（±120 倍数）+ "H"（横向滚轮标记，纵向为空串）
+                        Parameters = new object?[] { $"{input.X},{input.Y}", input.Delta.ToString(), input.Horizontal ? "H" : "" },
+                        Success = true,
+                        Result = $"{procName} {ctrlType} {(input.Horizontal ? "横向" : "")}滚轮 {input.Delta:+0;-0} @({input.X},{input.Y})",
+                    },
                     InputActionKind.MouseLeftDrag or InputActionKind.MouseRightDrag => new ActionRecord
                     {
                         Timestamp = input.Timestamp,
@@ -743,8 +768,8 @@ public partial class RecordingPanel : UserControl
                 return; // 无 RangeValuePattern 的拖动：探针日志已注明（drag-no-rangevalue），不录
 
             default:
-                // 右键点击/右键拖动：右键菜单无 UIA 可回放语义，UIA 模式不录
-                AppLog.Write("RECORD", $"UIA mode: {input.Kind} @({input.X},{input.Y}) 无语义等价（右键菜单），不记录");
+                // 右键点击/右键拖动/双击/滚轮：无 UIA 可回放语义（双击已由两次独立语义点击覆盖），UIA 模式不录
+                AppLog.Write("RECORD", $"UIA mode: {input.Kind} @({input.X},{input.Y}) 无语义等价，不记录");
                 return;
         }
     }

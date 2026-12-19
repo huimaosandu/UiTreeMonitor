@@ -12,20 +12,23 @@ public partial class SettingsDialog : Window
     /// <summary>确认后的录制模式（"uia"/"input"，已规范；点取消为 null）。</summary>
     public string? RecordMode { get; private set; }
 
-    /// <summary>确认后的鼠标键盘细项（MouseLeft/MouseRight/Keyboard；点取消为 null）。</summary>
-    public (bool MouseLeft, bool MouseRight, bool Keyboard)? InputOptions { get; private set; }
+    /// <summary>确认后的鼠标键盘细项（MouseLeft/MouseDouble/MouseRight/MouseWheel/Keyboard；点取消为 null）。</summary>
+    public (bool MouseLeft, bool MouseDouble, bool MouseRight, bool MouseWheel, bool Keyboard)? InputOptions { get; private set; }
 
     public SettingsDialog(string currentMarker,
         string recordMode = "uia",
         bool recordMouseLeft = true, bool recordMouseRight = true,
-        bool recordKeyboard = true)
+        bool recordKeyboard = true,
+        bool recordMouseDouble = true, bool recordMouseWheel = true)
     {
         InitializeComponent();
         TxtExtractMarker.Text = currentMarker;
         var mode = AppSettings.NormalizeRecordMode(recordMode);
         (mode == "uia" ? RbModeUia : RbModeInput).IsChecked = true;
         CkRecordMouseLeft.IsChecked = recordMouseLeft;
+        CkRecordMouseDouble.IsChecked = recordMouseDouble;
         CkRecordMouseRight.IsChecked = recordMouseRight;
+        CkRecordMouseWheel.IsChecked = recordMouseWheel;
         CkRecordKeyboard.IsChecked = recordKeyboard;
     }
 
@@ -39,7 +42,9 @@ public partial class SettingsDialog : Window
         RecordMode = RbModeInput.IsChecked == true ? "input" : "uia";
         InputOptions = (
             CkRecordMouseLeft.IsChecked == true,
+            CkRecordMouseDouble.IsChecked == true,
             CkRecordMouseRight.IsChecked == true,
+            CkRecordMouseWheel.IsChecked == true,
             CkRecordKeyboard.IsChecked == true);
         DialogResult = true;
         Close();

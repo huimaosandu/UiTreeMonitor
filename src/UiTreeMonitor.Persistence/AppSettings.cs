@@ -14,10 +14,12 @@ public sealed class AppSettings
     // ==== 自动录制模式（设置弹窗选择） ====
     /// <summary>录制模式："uia"=UIA 语义事件（默认，可回放 Invoke/SetValue/Select 等）；"input"=鼠标键盘动作（坐标回放）。非法值回落 uia。</summary>
     public string RecordMode { get; set; } = "uia";
-    // input 模式细项（左右键捕获已含长按拖动）
+    // input 模式细项（左右键捕获已含长按拖动；双击判定/滚轮仅 input 模式生效）
     public bool RecordMouseLeft { get; set; } = true;
     public bool RecordMouseRight { get; set; } = true;
     public bool RecordKeyboard { get; set; } = true;
+    public bool RecordMouseDouble { get; set; } = true;
+    public bool RecordMouseWheel { get; set; } = true;
 
     /// <summary>规范录制模式：非 "input" 一律回落 "uia"。</summary>
     public static string NormalizeRecordMode(string? mode)
