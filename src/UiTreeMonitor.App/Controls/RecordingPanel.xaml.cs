@@ -1933,15 +1933,24 @@ public partial class RecordingPanel : UserControl
     /// <summary>日志栏缓冲上限：超过先砍前半，避免长任务把 TextBox 撑爆（完整内容在 logs\ 文件里）。</summary>
     private const int RunLogMaxChars = 64 * 1024;
 
+    /// <summary>日志栏默认高度；收起前记住分割条拖出的高度，再开时恢复（尊重用户调好的尺寸）。</summary>
+    private double _logRowHeight = 180;
+
     private void BtnToggleLog_Click(object sender, RoutedEventArgs e)
     {
         if (LogPanel.Visibility == Visibility.Visible)
         {
+            // 拖动分割条改的是 LogRow 的绝对高度：收起前存下，行高压 0（否则分割条消失行还占着）
+            if (LogRow.Height.IsAbsolute && LogRow.Height.Value > 0) _logRowHeight = LogRow.Height.Value;
+            LogRow.Height = new GridLength(0);
+            LogSplitter.Visibility = Visibility.Collapsed;
             LogPanel.Visibility = Visibility.Collapsed;
             BtnToggleLog.Content = "查看日志";
             AppLog.EntryWritten -= OnRunLogEntry;
             return;
         }
+        LogRow.Height = new GridLength(_logRowHeight);
+        LogSplitter.Visibility = Visibility.Visible;
         LogPanel.Visibility = Visibility.Visible;
         BtnToggleLog.Content = "隐藏日志";
         AppLog.EntryWritten += OnRunLogEntry;

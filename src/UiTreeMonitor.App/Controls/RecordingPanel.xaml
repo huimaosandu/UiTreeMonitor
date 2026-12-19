@@ -38,6 +38,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition x:Name="LogRow" Height="180"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
@@ -163,8 +164,15 @@
             </TreeView.ContextMenu>
         </TreeView>
 
+        <!-- 日志栏与步骤树的拖动分割条（开日志栏时显示；拖动调整高度，树行 * 自动吸收） -->
+        <GridSplitter Grid.Row="4" x:Name="LogSplitter" Visibility="Collapsed"
+                      HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Height="5"
+                      Background="#CCCCCC" ResizeBehavior="PreviousAndNext"
+                      ShowsPreview="False" ResizeDirection="Rows"
+                      ToolTip="拖动调整日志栏高度"/>
+
         <!-- 运行日志实时栏（"查看日志"按钮开合；AppLog 每条日志内存投递，与日志文件同内容） -->
-        <TextBox Grid.Row="4" x:Name="LogPanel" Visibility="Collapsed" Height="180"
+        <TextBox Grid.Row="5" x:Name="LogPanel" Visibility="Collapsed"
                  IsReadOnly="True" IsReadOnlyCaretVisible="True"
                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                  TextWrapping="NoWrap" FontFamily="Consolas" FontSize="11"
@@ -172,7 +180,7 @@
                  ToolTip="实时运行日志（UI/录制/任务执行，与 logs\ 目录文件同内容）；排查定位问题用"/>
 
         <!-- 状态栏 -->
-        <StackPanel Grid.Row="5" Orientation="Horizontal">
+        <StackPanel Grid.Row="6" Orientation="Horizontal">
             <TextBlock x:Name="TxtStatus" Text="就绪" Foreground="#666666" FontSize="11"/>
         </StackPanel>
     </Grid>
