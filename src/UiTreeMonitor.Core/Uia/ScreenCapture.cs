@@ -76,8 +76,9 @@ public static class ScreenCapture
                 return (false, $"截图区域无效（{elementRect.Width}x{elementRect.Height}）");
             if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var win))
                 return (false, "目标窗口句柄无效（GetWindowRect 失败）");
-            if (IsIconic(hwnd))
-                return (false, "目标窗口已最小化，无法取窗口内容");
+            var iconicMsg = MinimizedReason(hwnd);
+            if (iconicMsg != null)
+                return (false, iconicMsg);
 
             var winRect = Rectangle.FromLTRB(win.Left, win.Top, win.Right, win.Bottom);
             var crop = new Rectangle(elementRect.X - winRect.X, elementRect.Y - winRect.Y, elementRect.Width, elementRect.Height);
@@ -120,8 +121,25 @@ public static class ScreenCapture
 
     private const uint PwRenderFullContent = 0x2; // PW_RENDERFULLCONTENT：含 DX/GPU 直出内容（Win8.1+）
 
+    /// <summary>目标元素所在顶层窗已最小化时返回原因文案（null=未最小化）。
+    /// 传入句柄常是子窗口句柄（UIA NativeWindowHandle 多为元素自身/子窗）：子窗的 IsIconic 恒为 false
+    /// （只有顶层窗会"iconic"），必须上溯 GA_ROOT 检查——漏检时 PrintWindow 对最小化窗口必然失败
+    /// （窗口无渲染表面，与离屏渲染能力无关），报错还误写成"拒绝离屏渲染"（2026-12-19 复盘）。</summary>
+    public static string? MinimizedReason(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return null;
+        var root = GetAncestor(hwnd, GaRoot);
+        if (root == IntPtr.Zero) root = hwnd;
+        return IsIconic(root) ? "目标元素所在窗口已最小化（最小化窗口没有可渲染内容），请恢复该窗口后重跑" : null;
+    }
+
+    private const uint GaRoot = 2; // GA_ROOT
+
     [DllImport("user32.dll")]
     private static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);

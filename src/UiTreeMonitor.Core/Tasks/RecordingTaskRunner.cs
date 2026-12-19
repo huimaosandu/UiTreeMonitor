@@ -635,6 +635,13 @@ public sealed class RecordingTaskRunner : IDisposable
                     $"截图目标元素未找到: {node.ScreenshotName}" + (note.Length > 0 ? $"（{note}）" : ""));
             }
 
+            // ★ 最小化预检放在高亮前：白等 1.5s 再失败毫无价值；检查必须上溯顶层窗
+            //   （NativeWindowHandle 常为子窗句柄，子窗 IsIconic 恒 false，见 ScreenCapture.MinimizedReason）
+            var hwnd = TryNativeWindow(el);
+            var iconic = ScreenCapture.MinimizedReason(hwnd);
+            if (iconic != null)
+                throw new InvalidOperationException(iconic);
+
             // ★ 用户交互感知：高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
             //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
             _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
@@ -644,7 +651,7 @@ public sealed class RecordingTaskRunner : IDisposable
 
             // 捕获路线：有窗口句柄走窗口内容离屏捕获（遮挡/非前台都能拍到目标本身，置前不再必要，
             // 全黑帧判失败不退回屏幕拷贝）；拿不到句柄才用屏幕区域拷贝（拍到的是屏幕真像素）。
-            var hwnd = TryNativeWindow(el);
+            // 注意"非前台可拍"只对遮挡成立——窗口最小化时无内容可拍（MinimizedReason 已在高亮前拦下）。
             var (shotOk, shotFile) = hwnd != IntPtr.Zero
                 ? ScreenCapture.CaptureWindow(hwnd, el.BoundingRectangle, dir, fileName: file)
                 : ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
