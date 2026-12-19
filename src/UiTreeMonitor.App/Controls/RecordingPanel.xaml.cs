@@ -48,6 +48,7 @@ public partial class RecordingPanel : UserControl
     private StepVm? _contextVm;         // 右键命中的行（"复制结果"用它，未命中则回落到 _selectedVm）
     private bool _triggerPickSolo;      // 触发器捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获
     private bool _screenshotPickSolo;   // 截图捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获并恢复烧杯
+    private bool _monitorPickSolo;      // 监控采样捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获
     /// <summary>任务变量声明表（无打开任务时的编辑缓冲；"保存为新任务"时随任务落盘）。</summary>
     private readonly List<TaskVariable> _sessionVariables = new();
     private StepNode? _insertAnchor;    // "插入动作"录制锚点：新录动作依次插到该节点之后（null=根级末尾追加）
@@ -131,6 +132,20 @@ public partial class RecordingPanel : UserControl
 
     /// <summary>停止截图目标捕获（MainWindow 注入：恢复烧杯图标；右键插入且未录制时用）。</summary>
     public Action? StopScreenshotCapture { get; set; }
+
+    /// <summary>启动监控采样步骤目标捕获（MainWindow 注入）：与触发器共用蓝框烧杯——
+    /// 录制中裸点烧杯默认=监控采样步骤（工单②"同根同源"），触发器走右键显式入口。</summary>
+    public Func<bool>? StartMonitorCapture { get; set; }
+
+    /// <summary>停止监控采样目标捕获（MainWindow 注入；右键插入且未录制时用）。</summary>
+    public Action? StopMonitorCapture { get; set; }
+
+    /// <summary>监控采样步骤的回放执行通道（MainWindow 注入：注册真实监控任务、等待到期、返回摘要）。
+    /// null=执行监控步骤时 fail-closed 报错（Core Runner 同款契约）。</summary>
+    public Func<MonitorStepSpec, System.Threading.CancellationToken, string>? MonitorStepRun { get; set; }
+
+    /// <summary>截取标记（MainWindow 注入：设置里的全局 ExtractMarker，提取规则提示文案用）。</summary>
+    public Func<string>? GetExtractMarker { get; set; }
 
     public RecordingPanel()
     {
@@ -1647,7 +1662,8 @@ public partial class RecordingPanel : UserControl
             // 通知发后即忘：BeginInvoke 不阻塞回放线程；弹窗必须等用户应答：Invoke 同步阻塞
             Notify = (t, x, sec) => Dispatcher.BeginInvoke(() => ShowNotify?.Invoke(t, x, sec)),
             Prompt = n => Dispatcher.Invoke(() => ShowPrompt?.Invoke(n) ?? Core.Tasks.PromptAnswer.Cancel()),
-        });
+        },
+        MonitorStepRun); // 监控采样步骤执行通道（MainWindow 注入；null=回放监控步骤 fail-closed 报错）
         _playRunner.StateChanged += snap => Dispatcher.BeginInvoke(() =>
         {
             // ★ 颜色标注：当前步骤黄、已执行完绿、失败红（按 NodeId 找行，循环回绕也不会错）
@@ -2318,6 +2334,9 @@ public partial class RecordingPanel : UserControl
     /// <summary>步骤编辑弹窗：position=步骤树序号（标题标识编辑哪一步）；isNew=插入流程（标题用"新增"）。</summary>
     private bool EditNodeDialog(StepNode node, string position = "", bool isNew = false)
     {
+        // 监控采样步骤：专用配置窗（复用"添加监控任务"弹窗，改目标=删除后重新插入捕获）
+        if (node.Kind == StepKinds.Monitor)
+            return node.Monitor is not null && EditMonitorDialog(node);
         // 触发器/截图：目标元素来自已保存配置（重配置元素=删除后重新插入捕获）；读值经 ResolveElement 实时解析
         string spec = node.Kind == StepKinds.Screenshot ? node.ScreenshotSpec : node.Trigger?.ElementSpec ?? "";
         string name = node.Kind == StepKinds.Screenshot ? node.ScreenshotName : node.Trigger?.ElementName ?? "";
@@ -2326,6 +2345,23 @@ public partial class RecordingPanel : UserControl
             CurrentVariables(), position, isNew)
         { Owner = Window.GetWindow(this) };
         return dlg.ShowDialog() == true;
+    }
+
+    /// <summary>监控采样步骤编辑弹窗（AddMonitorDialog 步骤模式反填）：确认后把 属性/间隔/时长/提取规则 写回步骤。
+    /// 目标元素已固化——属性下拉只含原属性，重选目标=删除后重新插入。</summary>
+    private bool EditMonitorDialog(StepNode node)
+    {
+        var m = node.Monitor!;
+        var dlg = new AddMonitorDialog(m.Property, "", GetExtractMarker?.Invoke(), null,
+            stepMode: true, prefill: m)
+        { Owner = Window.GetWindow(this) };
+        if (dlg.ShowDialog() != true || !dlg.Confirmed) return false;
+        m.Property = dlg.MonitorProperty;
+        m.IntervalMs = dlg.IntervalMs;
+        m.DurationSec = dlg.DurationSec;
+        m.Extractors = dlg.Extractors.ToList();
+        m.TaskName = dlg.TaskName;
+        return true;
     }
 
     /// <summary>烧杯捕获完成（MainWindow OnSnapshotAddTarget 调用，UI 线程）：弹触发器编辑。
@@ -2362,6 +2398,40 @@ public partial class RecordingPanel : UserControl
         }
     }
 
+    /// <summary>监控采样目标捕获完成（MainWindow OnSnapshotAddTarget 监控分叉调用，UI 线程）：
+    /// monitor=null=用户取消配置。确认后按"上方插入"规则加入步骤树（录制不中断）。</summary>
+    internal void OnMonitorElementCaptured(string spec, string elementName, MonitorStepSpec? monitor)
+    {
+        try
+        {
+            if (monitor is null)
+            {
+                TxtStatus.Text = "已取消监控采样步骤插入";
+                return;
+            }
+            var node = new StepNode
+            {
+                Kind = StepKinds.Monitor,
+                Route = StepRoutes.FromSpec(spec), // spec v3：路线录制时固化
+                Monitor = monitor,
+            };
+            var (list, index) = ResolveInsertPosition();
+            list.Insert(index, node);
+            RefreshTree();
+            RefreshUI();
+            TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
+        }
+        finally
+        {
+            // 右键插入发起的捕获（非录制中）：完成后停止静默捕获；录制中点烧杯则录制继续不受影响
+            if (_monitorPickSolo)
+            {
+                _monitorPickSolo = false;
+                StopMonitorCapture?.Invoke();
+            }
+        }
+    }
+
     private void MenuInsertLoop_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Loop);
     private void MenuInsertDelay_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Delay);
     private void MenuInsertTimer_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Timer);
@@ -2391,6 +2461,19 @@ public partial class RecordingPanel : UserControl
         }
         _triggerPickSolo = !_isRecording; // 录制中静默捕获本就在跑（用完不停）；未录制则为插入而启动（完成即停）
         TxtStatus.Text = "⚗ 触发器：把鼠标移到要监控的元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
+    }
+
+    /// <summary>插入监控采样步骤：启动随鼠标捕获，点烧杯 → 弹配置（属性/间隔/时长）→ 上方插入。
+    /// 回放时注册真实监控任务采样落盘（与任务管理页监控同根同源，工单②）。</summary>
+    private void MenuInsertMonitor_Click(object sender, RoutedEventArgs e)
+    {
+        if (StartMonitorCapture?.Invoke() != true)
+        {
+            TxtStatus.Text = "无法启动捕获（正常\"随鼠标捕获\"进行中？先停止它再插入监控采样步骤）";
+            return;
+        }
+        _monitorPickSolo = !_isRecording; // 录制中静默捕获本就在跑（用完不停）；未录制则为插入而启动（完成即停）
+        TxtStatus.Text = "📈 监控采样：把鼠标移到目标元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
     }
 
     /// <summary>插入截图步骤：启动随鼠标捕获（蓝框右上角=剪刀按钮），点剪刀→选保存目录→试截一张→上方插入。</summary>

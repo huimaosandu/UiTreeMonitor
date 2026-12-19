@@ -21,6 +21,7 @@ public static class StepKinds
     public const string Calc = "calc";             // 计算：算术表达式（可引用 {变量}）求值，结果存入任务变量
     public const string Condition = "condition";   // 条件判断：左值 条件 右值（可引用 {变量}），满足才执行子步骤
     public const string SetVar = "setvar";         // 设置变量：字面值（可引用 {变量}）直接存入（UI 入口已移除——声明走任务级变量列表；引擎保留=旧任务仍可运行）
+    public const string Monitor = "monitor";       // 监控采样：按间隔持续采样元素属性一段时间，数据落盘（与任务管理页监控同根同源——烧杯捕获即插入本步骤）
 }
 
 /// <summary>条件判断的比较运算符（存储值即为 JSON 值；变量/表达式求值后比较，
@@ -136,6 +137,34 @@ public sealed class ReadValueSpec
     };
 }
 
+/// <summary>监控采样步骤配置（与任务管理页监控任务同根同源：烧杯捕获 → 配置 → 回放时注册真实监控任务，
+/// 数据落同一数据根目录、可在任务列表查看/导出）。</summary>
+public sealed class MonitorStepSpec
+{
+    /// <summary>目标元素定位（spec:v2|…，烧杯捕获；回放端解析出 进程/路径/属性约束 建 MonitorTarget）。</summary>
+    public string ElementSpec { get; set; } = "";
+    /// <summary>元素显示名（捕获时快照，仅展示用）。</summary>
+    public string ElementName { get; set; } = "";
+    /// <summary>监控目标属性（Properties 属性名或 Pattern 子属性路径，如 ValuePattern.Value）。</summary>
+    public string Property { get; set; } = "ValuePattern.Value";
+    /// <summary>采样间隔毫秒（最小 100）。</summary>
+    public int IntervalMs { get; set; } = 500;
+    /// <summary>监控时长秒（回放端 fail-closed：必须 &gt; 0——回放步骤不允许无限期占用）。</summary>
+    public int DurationSec { get; set; } = 60;
+    /// <summary>值提取规则（锚点正则 / re:正则），空=记录原始值。</summary>
+    public List<string> Extractors { get; set; } = new();
+    /// <summary>生成的监控任务名（重名时回放端自动加序号）。</summary>
+    public string TaskName { get; set; } = "";
+
+    /// <summary>深拷贝（同 ElementTriggerSpec.Clone 的新增字段纪律：漏字段=保存即静默丢配置）。</summary>
+    public MonitorStepSpec Clone() => new()
+    {
+        ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
+        IntervalMs = IntervalMs, DurationSec = DurationSec,
+        Extractors = new List<string>(Extractors), TaskName = TaskName,
+    };
+}
+
 /// <summary>树形步骤节点（loop/trigger/condition 可含子步骤=多层嵌套）。</summary>
 public sealed class StepNode
 {
@@ -167,6 +196,7 @@ public sealed class StepNode
     public string PromptText { get; set; } = "";         // Kind=prompt 弹窗说明文字
     public string PromptDefault { get; set; } = "";      // Kind=prompt 输入框默认值（text/number 模式）
     public ReadValueSpec? ReadValueTarget { get; set; }  // Kind=readvalue 读值目标（spec+属性）
+    public MonitorStepSpec? Monitor { get; set; }        // Kind=monitor 监控采样配置（spec+属性+间隔+时长+提取规则）
     public string VarName { get; set; } = "";            // Kind=readvalue/calc/setvar/prompt 存入的任务变量名（运行期字典）
     public string VarValue { get; set; } = "";           // Kind=setvar 存入的值（字面文本，可引用 {变量}；算术用 calc）
     public string CalcExpression { get; set; } = "";     // Kind=calc 算术表达式，可引用 {变量}
@@ -190,6 +220,7 @@ public sealed class StepNode
         NotifyTitle = NotifyTitle, NotifyText = NotifyText, NotifyDurationSec = NotifyDurationSec,
         PromptMode = PromptMode, PromptTitle = PromptTitle, PromptText = PromptText, PromptDefault = PromptDefault,
         ReadValueTarget = ReadValueTarget?.Clone(),
+        Monitor = Monitor?.Clone(),
         VarName = VarName, VarValue = VarValue, CalcExpression = CalcExpression,
         ConditionLeft = ConditionLeft, ConditionOp = ConditionOp, ConditionRight = ConditionRight,
         Children = Children.ConvertAll(c => c.Clone()),
@@ -219,6 +250,9 @@ public sealed class StepNode
             : $"🔔 通知 {Brief(NotifyText)}",
         StepKinds.ReadValue => string.IsNullOrEmpty(VarName) ? "📥 读值（未配置）"
             : $"📥 读值 {ReadValueTarget?.ElementName ?? "(元素)"}.{ReadValueTarget?.Property ?? "Value"} → {{{VarName}}}",
+        StepKinds.Monitor => Monitor is null || string.IsNullOrEmpty(Monitor.ElementSpec)
+            ? "📈 监控采样（未配置）"
+            : $"📈 监控采样 {Brief(Monitor.ElementName)} 的 {Monitor.Property}（每 {Monitor.IntervalMs}ms × {FormatDuration(Monitor.DurationSec * 1000)}）",
         StepKinds.Calc => string.IsNullOrEmpty(VarName) ? "🧮 计算（未配置）"
             : $"🧮 计算 {{{VarName}}} = {Brief(CalcExpression, 40)}",
         StepKinds.Condition => $"🔀 条件 {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（满足才执行 {Children.Count} 个子步骤）",
@@ -285,6 +319,8 @@ public sealed class StepNode
             : Kind == StepKinds.SetVar ? RunOr($"存入变量 {{{VarName}}}")
             : Kind == StepKinds.Calc ? RunOr($"表达式：{CalcExpression}")
             : Kind == StepKinds.ReadValue ? RunOr($"存入变量 {{{VarName}}}")
+            : Kind == StepKinds.Monitor ? RunOr(
+                Monitor is null ? "未配置" : $"采样 {Monitor.DurationSec}s，数据落 {Monitor.TaskName}")
             : Kind is StepKinds.Delay or StepKinds.Timer ? RunResult : "";
 
     /// <summary>RunResult 非空=跑过 → 显示真实结果；空=没跑过 → 配置提示。</summary>

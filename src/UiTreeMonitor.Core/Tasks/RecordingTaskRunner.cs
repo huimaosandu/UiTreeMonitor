@@ -59,6 +59,9 @@ public sealed class RecordingTaskRunner : IDisposable
     private Thread? _thread;
     private volatile TaskRunSnapshot _snapshot = new() { State = RecTaskRunState.Pending };
     private readonly ActionReplayer _replayer = new();
+    /// <summary>监控采样步骤的执行通道（App 注入：注册真实监控任务并等待到期，返回结果摘要）。
+    /// 第二参=回放取消令牌：执行器阻塞等待期间据此响应"停止回放"。null=纯引擎环境（无调度器可注册），监控步骤 fail-closed 拒跑。</summary>
+    private readonly Func<MonitorStepSpec, CancellationToken, string>? _monitorExecutor;
     /// <summary>最近一次元素解析的附注（weak 定位原因）；空串=正常定位。</summary>
     private string _resolveNote = "";
     /// <summary>任务变量（readvalue/calc/prompt-input 步骤写入；动作参数与条件两侧经 {名} 引用）。
@@ -77,11 +80,12 @@ public sealed class RecordingTaskRunner : IDisposable
     public event Action<TaskRunSnapshot>? StateChanged;
 
     public RecordingTaskRunner(RecordingTask task, Func<string, A11yElement?> elementResolver,
-        PlaybackUi? ui = null)
+        PlaybackUi? ui = null, Func<MonitorStepSpec, CancellationToken, string>? monitorExecutor = null)
     {
         Task = task;
         _elementResolver = elementResolver;
         _ui = ui;
+        _monitorExecutor = monitorExecutor;
     }
 
     public void Start()
@@ -253,6 +257,11 @@ public sealed class RecordingTaskRunner : IDisposable
             case StepKinds.Screenshot:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
                 result = ExecuteScreenshot(node);
+                break;
+
+            case StepKinds.Monitor:
+                Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
+                result = ExecuteMonitorStep(node);
                 break;
 
             case StepKinds.Notification:
@@ -697,8 +706,25 @@ public sealed class RecordingTaskRunner : IDisposable
         return $"已保存 {shotFile}";
     }
 
-    private string ExecuteTrigger(StepNode node, List<StepNode> flat, ref int index, int round)
+    /// <summary>监控采样步骤：交给注入的执行通道（App 注册真实监控任务并等待到期，数据落盘同任务管理线）。
+    /// fail-closed：未配置 / 时长 ≤ 0（回放不允许无限期占用）/ 无执行通道（纯引擎环境）都立即失败且错误可读。</summary>
+    private string ExecuteMonitorStep(StepNode node)
     {
+        var m = node.Monitor;
+        if (m is null || string.IsNullOrEmpty(m.ElementSpec))
+            throw new InvalidOperationException("监控采样步骤未配置目标元素（重新插入或编辑该步骤）");
+        if (m.DurationSec <= 0)
+            throw new InvalidOperationException("监控采样步骤的时长必须大于 0 秒（回放中不允许无限期监控）");
+        if (_monitorExecutor is null)
+            throw new InvalidOperationException("当前环境不支持回放监控步骤（无监控调度通道）");
+
+        AppLog.Write("TASK", $"Monitor step: '{m.ElementName}' {m.Property} 每 {m.IntervalMs}ms × {m.DurationSec}s (提取规则 {m.Extractors.Count} 条)");
+        var summary = _monitorExecutor(m, _cts.Token);
+        SetLastVars(true, summary); // 内置变量：采样摘要进 last
+        return summary;
+    }
+
+    private string ExecuteTrigger(StepNode node, List<StepNode> flat, ref int index, int round)    {
         var t = node.Trigger;
         if (t is null || string.IsNullOrEmpty(t.ElementSpec))
             throw new InvalidOperationException("触发器未配置目标元素");

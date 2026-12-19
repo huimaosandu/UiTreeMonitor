@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using UiTreeMonitor.Core.Filters;
+using UiTreeMonitor.Core.Models;
 using UiTreeMonitor.Persistence;
 
 namespace UiTreeMonitor.App;
@@ -80,6 +81,7 @@ public partial class AddMonitorDialog : Window
     private readonly Func<string, bool>? _nameExists; // 重名校验（弹窗内提示，不关弹窗）
     private readonly string _monitorProperty; // 下拉初始选中项（兜底：下拉无此项时用）
     private readonly bool _viewMode; // 只读查看模式（任务右键"查看监控配置"）：禁全部编辑与确定添加
+    private readonly bool _stepMode; // 步骤模式（插入/编辑监控采样步骤）：文案改"确定插入"，时长≤0 拦截（回放必须限时）
 
     public string TaskName { get; private set; } = "";
     /// <summary>监控目标：下拉选择（Properties 属性名 / Pattern.子属性 路径）。</summary>
@@ -98,7 +100,8 @@ public partial class AddMonitorDialog : Window
     public AddMonitorDialog(string monitorProperty, string processName, string? defaultMarker = null,
         string? sampleValue = null, Func<string, bool>? nameExists = null,
         IReadOnlyList<TargetOption>? targetOptions = null,
-        TaskListItem? viewItem = null, SavePolicy? savePolicy = null)
+        TaskListItem? viewItem = null, SavePolicy? savePolicy = null,
+        bool stepMode = false, MonitorStepSpec? prefill = null)
     {
         InitializeComponent();
         // 打开即完整显示全部内容（超出屏幕时仍可滚动/拉伸：MaxHeight 限制 + 用户拖动后自动转手动尺寸）
@@ -138,6 +141,34 @@ public partial class AddMonitorDialog : Window
         _viewMode = viewItem is not null;
         if (viewItem is not null)
             PrefillForView(viewItem, savePolicy);
+
+        // 步骤模式（工单②"监控并入录制回放"）：插入/编辑监控采样步骤复用本窗——文案改"确定插入"，
+        // 时长≤0 拦截在 BtnOK_Click（回放步骤不允许无限期占用，与 Runner 侧 fail-closed 同契约）
+        _stepMode = stepMode;
+        if (stepMode)
+        {
+            Title = "插入监控采样步骤";
+            BtnOK.Content = "确定插入";
+        }
+        if (prefill is not null)
+            PrefillForEdit(prefill);
+    }
+
+    /// <summary>编辑已有监控采样步骤：反填 任务名/间隔/时长/提取规则（目标元素已固化，属性下拉仅含原属性）。</summary>
+    private void PrefillForEdit(MonitorStepSpec m)
+    {
+        TxtTaskName.Text = m.TaskName;
+        TxtIntervalValue.Text = m.IntervalMs.ToString();
+        CmbIntervalUnit.SelectedIndex = 0;
+        TxtDurationValue.Text = m.DurationSec.ToString();
+        CmbDurationUnit.SelectedIndex = 0;
+        // 提取规则：编译后的正则以 re: 形式回填（与只读查看同款）；无规则=保留构造时的示例原文行
+        if (m.Extractors.Count > 0)
+        {
+            _rules.Clear();
+            foreach (var rx in m.Extractors)
+                _rules.Add(new ExtractRuleItem(_marker, $"re:{rx}"));
+        }
     }
 
     /// <summary>
@@ -319,6 +350,14 @@ public partial class AddMonitorDialog : Window
         // 监控时长：数字 × 单位（0=无限）
         if (!double.TryParse(TxtDurationValue.Text.Trim(), out var dv)) dv = 0;
         DurationSec = (int)Math.Max(0, dv * UnitFactor(CmbDurationUnit));
+
+        // 步骤模式：回放监控必须限时（回放步骤不允许无限期占用；Runner ExecuteMonitorStep fail-closed 同契约）
+        if (_stepMode && DurationSec <= 0)
+        {
+            MessageBox.Show(this, "回放中的监控采样步骤必须限时（时长 > 0）。\n请填写监控时长后重新点击\"确定插入\"。",
+                "监控时长无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
 
         // 值提取规则：编译为锚点正则（无效行剔除，保持顺序，去重）
         Extractors = _rules.Select(r => r.Rule)

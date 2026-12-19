@@ -147,6 +147,8 @@ public partial class MainWindow : Window
     private MouseCaptureResult? _lastHoverResult; // 当前悬停选中的元素（烧杯按钮回调用）
     private bool _screenshotPicking;  // 截图目标拾取中（蓝框右上角已临时切换为剪刀）：烧杯回调走截图分叉
     private bool _screenshotPickSolo; // 截图拾取由右键插入发起且为此单独启动了静默捕获：完成后停止并恢复烧杯图标
+    private bool _triggerPicking;     // 触发器目标拾取中（右键"插入触发器"显式发起）：烧杯回调走触发器分叉
+                                      // （监控采样步骤=录制中裸烧杯的默认语义，无需拾取标志）
     private TreeNodeViewModel? _selectedNode; // 当前树选中节点（Details 面板联动）
 
     // ========== 结构树关键词检索 ==========
@@ -464,6 +466,8 @@ public partial class MainWindow : Window
                 _screenshotPickSolo = false;
                 try { HollowHighlightDriver.GetDefaultInstance().SetSnapshotIcon("\uF3A6"); } catch { /* 忽略 */ }
             }
+            // ★ 工单②：录制中裸点烧杯默认=监控采样步骤，触发器改为仅右键显式入口（优先级：截图>触发器>监控）
+            _triggerPicking = true;
             return true;
         };
         RecordingPanel.StopTriggerCapture = StopSilentCapture;
@@ -488,6 +492,29 @@ public partial class MainWindow : Window
             try { HollowHighlightDriver.GetDefaultInstance().SetSnapshotIcon("\uF3A6"); } catch { /* 忽略 */ }
             if (solo) StopSilentCapture();     // 仅为截图启动的捕获（非录制中）用完即停
         };
+        // ★ 注入监控采样步骤捕获通道（右键"插入监控采样"用）：与触发器共用蓝框烧杯——
+        //   录制中裸点烧杯默认=监控采样步骤（工单②"同根同源"），触发器改为仅右键显式入口
+        RecordingPanel.StartMonitorCapture = () =>
+        {
+            if (_capturing) return false;      // 正常"随鼠标捕获"占用中（其烧杯走添加监控路径）
+            if (!_silentCapturing) StartSilentCapture();
+            // 后发起者优先（共用蓝框烧杯）：退出触发器/截图拾取并还原烧杯图标
+            _triggerPicking = false;
+            if (_screenshotPicking)
+            {
+                _screenshotPicking = false;
+                _screenshotPickSolo = false;
+                try { HollowHighlightDriver.GetDefaultInstance().SetSnapshotIcon(""); } catch { /* 忽略 */ }
+            }
+            return true;
+        };
+        RecordingPanel.StopMonitorCapture = () =>
+        {
+            StopSilentCapture();               // 右键插入且未录制时用完即停（录制中 solo=false 不会走到这）
+        };
+        // ★ 注入监控采样步骤回放执行通道：注册真实监控任务（同"添加监控任务"管线）→ 等到期 → 返回摘要
+        RecordingPanel.MonitorStepRun = RunMonitorStepTask;
+        RecordingPanel.GetExtractMarker = () => _settings.ExtractMarker;
         RecordingPanel.RecordingStateChanged += (recording) =>
         {
             var isAuto = ((System.Windows.Controls.RadioButton)RecordingPanel.RbModeAuto).IsChecked == true;
@@ -809,6 +836,7 @@ public partial class MainWindow : Window
         // 防御：截图拾取挂起时被停止（如停止录制）——清除拾取标志并确保烧杯图标还原（同值 SetIcon 短路，无副作用）
         _screenshotPicking = false;
         _screenshotPickSolo = false;
+        _triggerPicking = false;
         try { HollowHighlightDriver.GetDefaultInstance().SetSnapshotIcon("\uF3A6"); } catch { /* 忽略 */ }
         Log("静默捕获已停止");
     }
@@ -821,7 +849,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnSnapshotAddTarget()
     {
-        // ★ 静默分支：烧杯=触发器目标选定（录制中随时可点；右键插入触发器也经此路径）
+        // ★ 静默分支：烧杯=步骤目标选定（录制中随时可点）。分叉优先级：截图（剪刀）→ 触发器（右键
+        //   "插入触发器"显式发起）→ 监控采样步骤（默认语义，工单②"同根同源"）。
         //   _capturing（顶部按钮发起的正常捕获）优先级更高：其烧杯永远走下方"添加监控任务"路径，
         //   避免两模式并存时点烧杯语义错乱（互斥守卫正常时不会并存，此处为防御）
         if (_silentCapturing && !_capturing)
@@ -859,22 +888,70 @@ public partial class MainWindow : Window
                 }
                 return;
             }
-            var r = _lastHoverResult;
-            _detailsLocked = true; // 锁定 Details（弹窗期间不跟随刷新）
-            if (r is null || !r.IsValid)
+            // ★ 触发器分叉：仅右键"插入触发器"显式入口（工单②起录制中裸烧杯默认=监控采样步骤）
+            if (_triggerPicking)
             {
-                TxtStatus.Text = "未选中有效元素，未创建触发器";
+                _triggerPicking = false;
+                var r = _lastHoverResult;
+                _detailsLocked = true; // 锁定 Details（弹窗期间不跟随刷新）
+                if (r is null || !r.IsValid)
+                {
+                    TxtStatus.Text = "未选中有效元素，未创建触发器";
+                    return;
+                }
+                // 弹窗期间暂停悬停处理（蓝框不跟随到弹窗上），关闭后恢复——静默捕获不停（录制可继续）
+                _mouseCapture.ResultProduced -= OnCaptureResult;
+                try { HollowHighlightDriver.GetDefaultInstance().Clear(); } catch { /* 忽略 */ }
+                try
+                {
+                    var spec = BuildSpecFromCapture(r);
+                    var name = string.IsNullOrEmpty(r.Name) ? $"{r.ControlType}（pid {r.ProcessId}）" : r.Name!;
+                    Log($"[TRIGGER-PICK] beaker on '{name}' → spec={Trunc(spec, 80)}");
+                    RecordingPanel.OnTriggerElementCaptured(spec, name);
+                }
+                finally
+                {
+                    _mouseCapture.ResultProduced += OnCaptureResult;
+                }
                 return;
             }
-            // 弹窗期间暂停悬停处理（蓝框不跟随到弹窗上），关闭后恢复——静默捕获不停（录制可继续）
+
+            // ★ 监控分叉（默认语义）：右键"插入监控采样"拾取中，或录制中裸点烧杯（与任务管理页监控
+            //   同根同源，工单②）= 监控采样步骤目标选定：弹配置 → 插入步骤树（录制不中断）
+            var mr = _lastHoverResult;
+            _detailsLocked = true;
+            if (mr is null || !mr.IsValid)
+            {
+                TxtStatus.Text = "未选中有效元素，未插入监控采样步骤";
+                return;
+            }
+            // 弹窗期间暂停悬停处理，关闭后恢复——静默捕获不停（录制可继续）
             _mouseCapture.ResultProduced -= OnCaptureResult;
             try { HollowHighlightDriver.GetDefaultInstance().Clear(); } catch { /* 忽略 */ }
             try
             {
-                var spec = BuildSpecFromCapture(r);
-                var name = string.IsNullOrEmpty(r.Name) ? $"{r.ControlType}（pid {r.ProcessId}）" : r.Name!;
-                Log($"[TRIGGER-PICK] beaker on '{name}' → spec={Trunc(spec, 80)}");
-                RecordingPanel.OnTriggerElementCaptured(spec, name);
+                var spec = BuildSpecFromCapture(mr);
+                var name = string.IsNullOrEmpty(mr.Name) ? $"{mr.ControlType}（pid {mr.ProcessId}）" : mr.Name!;
+                Log($"[MONITOR-PICK] beaker on '{name}' → spec={Trunc(spec, 80)}");
+                // 默认选值属性（与"添加监控任务"同款）：数值可画图，更符合监控语义；无 Value 时回退 Name
+                // （局部名带 pick 前缀：本方法外层作用域已有同名 options/defaultProp/dlg，CS0136）
+                var pickOptions = GetTargetOptionsFromDetails();
+                var pickDefaultProp = pickOptions.Any(o => o.Name == "ValuePattern.Value") ? "ValuePattern.Value" : "Name";
+                var pickDlg = new AddMonitorDialog(pickDefaultProp, mr.ProcessName ?? "", _settings.ExtractMarker, mr.Name,
+                    nameExists: TaskNameExists, targetOptions: pickOptions, stepMode: true) { Owner = this };
+                var monitor = pickDlg.ShowDialog() == true && pickDlg.Confirmed
+                    ? new Core.Models.MonitorStepSpec
+                    {
+                        ElementSpec = spec,
+                        ElementName = name,
+                        Property = pickDlg.MonitorProperty,
+                        IntervalMs = pickDlg.IntervalMs,
+                        DurationSec = pickDlg.DurationSec,
+                        Extractors = pickDlg.Extractors.ToList(),
+                        TaskName = pickDlg.TaskName,
+                    }
+                    : null;
+                RecordingPanel.OnMonitorElementCaptured(spec, name, monitor);
             }
             finally
             {
@@ -896,9 +973,13 @@ public partial class MainWindow : Window
         // ★ 点烧杯即定位：结构树展开到当前捕获元素并高亮（悬停期间可能未高亮，如首悬停触发了重抓树）
         TryHighlightCaptureResult(result);
 
-        // ★ 烧杯按钮也弹出"添加监控"对话框（与右键菜单统一体验）；传入当前值作提取规则示例
-        var dlg = new AddMonitorDialog("Name", result.ProcessName ?? "", _settings.ExtractMarker, result.Name,
-            nameExists: TaskNameExists, targetOptions: GetTargetOptionsFromDetails());
+        // ★ 烧杯按钮也弹出"添加监控"对话框（与右键菜单统一体验）；传入当前值作提取规则示例。
+        // 默认监控目标选 Value（捕获后默认选值属性）：数值可画图，比 Name 更符合监控语义；
+        // 元素无 ValuePattern.Value 时回退 Name
+        var options = GetTargetOptionsFromDetails();
+        var defaultProp = options.Any(o => o.Name == "ValuePattern.Value") ? "ValuePattern.Value" : "Name";
+        var dlg = new AddMonitorDialog(defaultProp, result.ProcessName ?? "", _settings.ExtractMarker, result.Name,
+            nameExists: TaskNameExists, targetOptions: options);
         dlg.Owner = this;
         if (dlg.ShowDialog() != true || !dlg.Confirmed) return;
 
@@ -1496,6 +1577,11 @@ public partial class MainWindow : Window
             },
             Properties = new[] { monitorProp },
             Timer = new TimerSpec { IntervalMs = intervalMs },
+            // 限时任务：时长写入任务配置（TimeBox 到期 → 任务自身 Complete/状态一致）；
+            // 此前时长只存 UI 列表字段、由 DispatcherTimer 代管 RequestStop——任务实际走 Stopped 而 UI 谎报 Completed
+            TimeBox = durationSec > 0
+                ? new TimeBoxSpec { Boxes = new ITimeBoxSpec[] { new DurationTimeBoxSpec { Seconds = durationSec } } }
+                : new TimeBoxSpec(),
             OutputDirectory = TodayDataDir,
             // 值提取规则（@@标记对 / re:正则）：空=记录原始值
             Extractors = extractors ?? Array.Empty<string>(),
@@ -1533,6 +1619,94 @@ public partial class MainWindow : Window
             ? $"已添加监控任务 [{taskName}]，每 {intervalMs}ms 采样一次" +
               $"{(durationSec > 0 ? $"，共 {durationSec} 秒" : "")}；数据{saveDesc} → {TodayDataDir}"
             : $"已创建监控任务 [{taskName}]（未启动），右键任务行 →「启动采集」开始采样；数据{saveDesc} → {TodayDataDir}";
+    }
+
+    /// <summary>回放监控任务名唯一化：与任务列表重名时追加序号（添加监控弹窗内重名校验的回放侧对等物）。</summary>
+    private string UniqueMonitorTaskName(string baseName)
+    {
+        if (!TaskNameExists(baseName)) return baseName;
+        for (var i = 2; ; i++)
+            if (!TaskNameExists($"{baseName}({i})")) return $"{baseName}({i})";
+    }
+
+    /// <summary>回放监控采样步骤的执行通道（RecordingPanel.MonitorStepRun 注入 Runner）：按步骤配置注册
+    /// 真实监控任务——与"添加监控任务"同一 Register/落盘/任务列表线（任务保留在列表，可查看/导出，
+    /// 即用户口径的"同根同源"；步骤本身是单个原子步骤，采样循环在任务内部，不展开为循环体）。
+    /// 阻塞等任务到期（时长在 TimeBox——到期任务自身 Completed，UI 不代管）→ 返回摘要。
+    /// 回放停止（token 取消）→ 停掉监控任务并抛 OperationCanceledException（Runner 记为取消，不误报失败）。</summary>
+    private string RunMonitorStepTask(Core.Models.MonitorStepSpec m, System.Threading.CancellationToken ct)
+    {
+        var f = SpecV2.Parse(m.ElementSpec);
+        // fail-closed：结构路径与属性约束全空 = 回放端无从定位（捕获侧保证 spec 有效，这里防御空 spec）
+        if (!f.HasPathSig && string.IsNullOrEmpty(f.Name) && string.IsNullOrEmpty(f.AutomationId))
+            throw new InvalidOperationException($"监控采样步骤的目标定位无效：{Trunc(m.ElementSpec, 80)}");
+
+        var interval = Math.Max(100, m.IntervalMs);
+        var baseName = string.IsNullOrWhiteSpace(m.TaskName)
+            ? $"回放-{m.ElementName}-{m.Property.Replace('.', '-')}" : m.TaskName.Trim();
+        var name = Dispatcher.Invoke(() => UniqueMonitorTaskName(baseName));
+
+        var config = new MonitorTaskConfig
+        {
+            Name = name,
+            Target = new MonitorTarget
+            {
+                Kind = TargetKind.Process,
+                Value = f.Proc,
+                // spec 内的结构路径（层级序号）+ 属性约束：与"添加监控任务"同一套定位兜底链
+                ElementPath = f.Path is { Length: > 0 } ? string.Join("/", f.Path) : null,
+                ElementName = string.IsNullOrEmpty(f.Name) ? null : f.Name,
+                ElementAutomationId = string.IsNullOrEmpty(f.AutomationId) ? null : f.AutomationId,
+                ElementControlType = string.IsNullOrEmpty(f.ControlType) ? null : f.ControlType,
+            },
+            Properties = new[] { m.Property },
+            Timer = new TimerSpec { IntervalMs = interval },
+            // 时长进 TimeBox：到期任务自身 Complete（与"添加监控任务"到期修复后同一契约，UI 不代管到期）
+            TimeBox = new TimeBoxSpec { Boxes = new ITimeBoxSpec[] { new DurationTimeBoxSpec { Seconds = m.DurationSec } } },
+            OutputDirectory = TodayDataDir,
+            Extractors = m.Extractors.ToArray(),
+            // 定时触发：立即首采 + 每隔 intervalMs 重复（ImmediateTriggerSpec 只触发一次，任务会停在首次采样后空转）
+            Trigger = new ScheduleTriggerSpec { Repeat = true, RepeatIntervalMs = interval },
+        };
+
+        // 注册落盘策略：默认 每10点 或 每5秒（先到先写）批量写 CSV——回放生成的数据与手动任务同一落盘线
+        _saver.SetPolicy(config.Id, name, new SavePolicy(10, 5),
+            monitorTarget: m.Property, valueCount: m.Extractors.Count > 0 ? m.Extractors.Count : 1);
+        _scheduler.Register(config, start: true);
+        Log($"[REC-MONITOR] 回放注册监控任务 [{name}]：{m.Property} 每 {interval}ms × {m.DurationSec}s → {TodayDataDir}");
+
+        var item = new TaskListItem
+        {
+            Config = config,
+            MonitorProperty = m.Property,
+            TargetProcessName = f.Proc,
+            IntervalMs = interval,
+            DurationSec = m.DurationSec,
+            State = "Running",
+        };
+        // 任务列表/刷新定时器/UI 状态都在 UI 线程维护（本方法跑在回放 STA 线程）
+        Dispatcher.Invoke(() => { _taskItems.Add(item); StartValueRefreshTimer(item); });
+
+        // 阻塞等待终态：到期=Completed；出错=Error；意外停止=Stopped（如用户手动停了回放生成的任务）
+        var host = _scheduler.GetHost(config.Id)
+            ?? throw new InvalidOperationException($"监控任务 [{name}] 注册后未找到运行宿主");
+        while (true)
+        {
+            var state = host.State;
+            if (state is TaskRunState.Completed or TaskRunState.Stopped or TaskRunState.Error) break;
+            if (ct.IsCancellationRequested)
+            {
+                _scheduler.RequestStop(config.Id);
+                ct.ThrowIfCancellationRequested(); // OperationCanceledException → Runner 记为取消
+            }
+            System.Threading.Thread.Sleep(200);
+        }
+        if (host.State == TaskRunState.Error)
+            throw new InvalidOperationException($"监控任务 [{name}] 运行出错（详见日志）");
+
+        var summary = $"监控采样完成 [{name}]：共 {host.Records.Count} 点（{m.DurationSec}s × {interval}ms），数据落 {TodayDataDir}";
+        Log($"[REC-MONITOR] {summary}");
+        return summary;
     }
 
     private void PropertiesGrid_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -2128,28 +2302,13 @@ public partial class MainWindow : Window
             {
                 item.State = s.ToString();
                 if (s is TaskRunState.Stopped or TaskRunState.Completed or TaskRunState.Error)
-                    _saver.FlushAll(); // 任务结束时立即写出该任务剩余数据
-            });
-            if (item.DurationSec > 0)
-            {
-                // 限时任务：从任务真正进入 Running（首次启动）起算，Idle（未启动）不计时
-                DateTime? startedAt = null;
-                var checkTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-                checkTimer.Tick += (_, _) =>
                 {
-                    if (string.Equals(item.State, "Idle", StringComparison.OrdinalIgnoreCase)) return; // 未启动：等待
-                    startedAt ??= DateTime.Now; // 首次启动时刻
-                    if (DateTime.Now - startedAt.Value >= TimeSpan.FromSeconds(item.DurationSec))
-                    {
-                        checkTimer.Stop();
-                        StopValueRefreshTimer(item.Config.Id);
-                        _scheduler.RequestStop(item.Config.Id);
-                        item.State = "Completed";
+                    _saver.FlushAll(); // 任务结束时立即写出该任务剩余数据
+                    StopValueRefreshTimer(item.Config.Id); // 终态后当前值不再变动
+                    if (s == TaskRunState.Completed && item.DurationSec > 0)
                         TxtStatus.Text = $"任务 [{item.Name}] 已完成（{item.DurationSec} 秒）";
-                    }
-                };
-                checkTimer.Start();
-            }
+                }
+            });
         }
         
         _configStore.Save(item.Config);
@@ -2474,7 +2633,7 @@ public partial class MainWindow : Window
             try
             {
                 _exporter.ExportAll(item.Name, item.Config.Id, item.Config, records,
-                    records.First().Timestamp, records.Last().Timestamp, chartSourcePath: null, targetDir: subDir);
+                    chartSourcePath: null, targetDir: subDir);
                 var ts = records.Select(r => r.Timestamp).ToList();
                 sb.AppendLine($"  [{item.Name}] 记录 {records.Count} 条 | {ts.Min():HH:mm:ss.fff} ~ {ts.Max():HH:mm:ss.fff} | 子目录 {SanitizeTaskName(item.Name)}\\");
             }
@@ -2559,7 +2718,7 @@ public partial class MainWindow : Window
                 try
                 {
                     _exporter.ExportAll(item.Config.Name, item.Config.Id, item.Config, records,
-                        DateTime.Now.AddSeconds(-60), DateTime.Now, chartSourcePath: null);
+                        chartSourcePath: null);
                 }
                 catch { /* 导出失败不阻止移除 */ }
             }
@@ -2613,7 +2772,7 @@ public partial class MainWindow : Window
         try
         {
             var files = _exporter.ExportAll(item.Config.Name, item.Config.Id, item.Config,
-                records, DateTime.Now.AddSeconds(-60), DateTime.Now, chartPath);
+                records, chartPath);
             TxtStatus.Text = $"已导出：{string.Join(" | ", files)}";
             MessageBox.Show($"报告已导出到：\n{string.Join("\n", files)}", "导出完成",
                 MessageBoxButton.OK, MessageBoxImage.Information);
@@ -2745,7 +2904,7 @@ public partial class MainWindow : Window
             try
             {
                 _exporter.ExportAll(item.Config.Name, item.Config.Id, item.Config, records,
-                    DateTime.Now.AddSeconds(-60), DateTime.Now, chartSourcePath: null);
+                    chartSourcePath: null);
                 exported++;
             }
             catch { /* 单任务导出失败不中断批量 */ }
