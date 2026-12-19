@@ -1643,7 +1643,10 @@ public partial class MainWindow : Window
         if (!f.HasPathSig && string.IsNullOrEmpty(f.Name) && string.IsNullOrEmpty(f.AutomationId))
             throw new InvalidOperationException($"监控采样步骤的目标定位无效：{Trunc(m.ElementSpec, 80)}");
 
-        var interval = Math.Max(100, m.IntervalMs);
+        // 完全信任录制配置，不再钳制下限（旧 Max(100,…) 会静默改写任务文件里的间隔——
+        // E2E 实测录制 50ms 被抬到 100ms，拍距问题实为配置改写非性能）。间隔小于每拍工作量时
+        // 会持续跳拍，由采集端现有"超过间隔"警告在任务日志暴露，数据不造假
+        var interval = m.IntervalMs;
         var baseName = string.IsNullOrWhiteSpace(m.TaskName)
             ? $"回放-{m.ElementName}-{m.Property.Replace('.', '-')}" : m.TaskName.Trim();
         var name = Dispatcher.Invoke(() => UniqueMonitorTaskName(baseName));
