@@ -30,7 +30,6 @@
                 <ComboBox x:Name="WindowCombo" Width="360" VerticalAlignment="Center" DockPanel.Dock="Left"/>
                 <Button x:Name="BtnRefreshWindows" Content="刷新窗口" Margin="8,0,0,0" Padding="10,4" Click="BtnRefreshWindows_Click" DockPanel.Dock="Left"/>
                 <Button x:Name="BtnCaptureTree" Content="抓取结构树" Margin="8,0,0,0" Padding="10,4" Click="BtnCaptureTree_Click" DockPanel.Dock="Left"/>
-                <Button x:Name="BtnMouseCapture" Content="随鼠标捕获" Margin="8,0,0,0" Padding="10,4" Click="BtnMouseCapture_Click" DockPanel.Dock="Left"/>
                 <TextBlock x:Name="TxtCaptureStatus" Text="" VerticalAlignment="Center" Margin="12,0,0,0"
                            Foreground="#666666" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
@@ -138,17 +137,11 @@
                                           IsReadOnly="True" HeadersVisibility="Column"
                                           GridLinesVisibility="Horizontal" RowHeight="24"
                                           FontSize="12" Background="White"
-                                          SelectionMode="Single" SelectionUnit="FullRow"
-                                          MouseRightButtonUp="PropertiesGrid_MouseRightButtonUp">
+                                          SelectionMode="Single" SelectionUnit="FullRow">
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="属性名" Binding="{Binding Name}" Width="120"/>
                                         <DataGridTextColumn Header="值" Binding="{Binding Value}" Width="*"/>
                                     </DataGrid.Columns>
-                                    <DataGrid.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="添加为监测目标" Click="MenuItem_AddAsTarget_Click"/>
-                                        </ContextMenu>
-                                    </DataGrid.ContextMenu>
                                 </DataGrid>
                             </Expander>
 
@@ -156,12 +149,7 @@
                             <Expander Header="Patterns" IsExpanded="True" Margin="0,2">
                                 <TreeView x:Name="PatternsTree" FontSize="12" Background="White"
                                           BorderThickness="1" BorderBrush="#DDDDDD"
-                                          MaxHeight="260" MouseRightButtonUp="PatternsTree_MouseRightButtonUp">
-                                    <TreeView.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="添加为监测目标" Click="MenuItem_AddAsTarget_Click"/>
-                                        </ContextMenu>
-                                    </TreeView.ContextMenu>
+                                          MaxHeight="260">
                                     <TreeView.Resources>
                                         <!-- Pattern 行：名字 + 首个属性值 + Actions 按钮 -->
                                         <HierarchicalDataTemplate DataType="{x:Type local:PatternItem}" ItemsSource="{Binding SubProperties}">
@@ -195,29 +183,8 @@
                 <TabControl x:Name="MainTabs" Margin="8">
                     <TabItem Header="任务管理">
                         <Grid Margin="4">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*" MinHeight="120"/>
-                                <RowDefinition Height="5"/>
-                                <RowDefinition Height="*" MinHeight="120"/>
-                            </Grid.RowDefinitions>
-
-                            <!-- 提示 + 操作按钮 -->
-                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-                                <TextBlock Text="右键任务行可单独操作；按钮作用于全部任务："
-                                           VerticalAlignment="Center" Foreground="#666666" Margin="0,0,16,0"/>
-                                <Button x:Name="BtnStartAllTasks" Content="启动所有任务" Padding="10,4" Margin="0,0,6,0" Click="BtnStartAllTasks_Click"
-                                        ToolTip="启动全部监控任务（未启动→启动；已停止→恢复；运行中跳过）"/>
-                                <Button x:Name="BtnStopAllTasks" Content="停止所有任务" Padding="10,4" Margin="0,0,6,0" Click="BtnStopAllTasks_Click"
-                                        ToolTip="停止全部监控任务"/>
-                                <Button x:Name="BtnRemoveAllTasks" Content="移除所有任务" Padding="10,4" Click="BtnRemoveAllTasks_Click"
-                                        ToolTip="移除全部监控任务（剩余采样数据自动落盘）"/>
-                            </StackPanel>
-
-                            <!-- 录制任务列表（脚本回放任务；右键启动/停止/查看状态）
-                                 ★ 与监控任务结构完全一致：无 Margin、Padding=8、ListView 直接填满 GroupBox
-                                 （原内层 Grid 双 Auto 行使 ListView 不拉伸、表格只占内容高度，视觉比监控任务小） -->
-                            <GroupBox Grid.Row="1" Padding="8">
+                            <!-- 录制任务列表（脚本回放任务；右键启动/停止/查看状态） -->
+                            <GroupBox Padding="8">
                                 <GroupBox.Header>
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="录制任务（脚本回放）" FontWeight="Bold" VerticalAlignment="Center"/>
@@ -257,68 +224,6 @@
                                             <GridViewColumn Header="进度" Width="70" DisplayMemberBinding="{Binding Progress}"/>
                                             <GridViewColumn Header="步骤数" Width="55" DisplayMemberBinding="{Binding StepCount}"/>
                                             <GridViewColumn Header="开始时间" Width="80" DisplayMemberBinding="{Binding StartedText}"/>
-                                        </GridView>
-                                    </ListView.View>
-                                </ListView>
-                            </GroupBox>
-
-                            <!-- 录制任务与监控任务默认等高：拖动中间分割线调整两者比例（行固定高防 splitter 漂移） -->
-                            <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch"
-                                          VerticalAlignment="Stretch" Background="#CCCCCC"
-                                          ResizeBehavior="PreviousAndNext" ShowsPreview="False" ResizeDirection="Rows"
-                                          ToolTip="拖动调整上下两个列表的高度比例"/>
-
-                            <!-- 监控任务列表（显示实时值；右键行操作；菜单挂 GroupBox=空白处右键也可添加任务） -->
-                            <GroupBox Header="监控任务" Grid.Row="3" Padding="8">
-                                <GroupBox.ContextMenu>
-                                    <ContextMenu Opened="TaskContextMenu_Opened">
-                                        <!-- 空白处右键即可添加（等同顶部"随鼠标捕获"按钮）：入口贴近列表 -->
-                                        <MenuItem Header="添加监控任务（随鼠标捕获）…" x:Name="MenuAddTaskByCapture"
-                                                  Click="MenuAddTaskByCapture_Click"
-                                                  ToolTip="悬停选中元素后点蓝框右上角烧杯，将其添加为监测目标（与顶部按钮一致）"/>
-                                        <Separator/>
-                                        <MenuItem Header="启动采集" x:Name="MenuStartTask" Click="MenuStartTask_Click"/>
-                                        <MenuItem Header="停止采集" x:Name="MenuStopTask" Click="MenuStopTask_Click"/>
-                                        <MenuItem Header="继续采集" x:Name="MenuResumeTask" Click="MenuResumeTask_Click"/>
-                                        <MenuItem Header="移除任务" Click="MenuRemoveTask_Click"/>
-                                        <MenuItem Header="查看监控配置" Click="MenuViewTask_Click"/>
-                                        <Separator/>
-                                        <MenuItem Header="生成数据图" Click="MenuExportTask_Click"/>
-                                        <MenuItem Header="同步启动选中（严格同刻采样）" x:Name="MenuSyncStart" Click="MenuSyncStart_Click"/>
-                                        <MenuItem Header="合并导出数据报告（多任务同一文件夹）" x:Name="MenuMergeReport" Click="MenuMergeReport_Click"/>
-                                    </ContextMenu>
-                                </GroupBox.ContextMenu>
-                                <ListView x:Name="TaskList" SelectionMode="Extended" Background="White"
-                                          MouseRightButtonUp="TaskList_MouseRightButtonUp">
-                                    <ListView.ItemContainerStyle>
-                                        <!-- 同步组任务整行淡色（SyncGroupRowBrush 为 null 时透明=普通任务）；内容拉伸对齐 -->
-                                        <Style TargetType="ListViewItem">
-                                            <Setter Property="Background"
-                                                    Value="{Binding SyncGroupRowBrush, TargetNullValue=Transparent}"/>
-                                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                        </Style>
-                                    </ListView.ItemContainerStyle>
-                                    <ListView.View>
-                                        <GridView>
-                                            <GridViewColumn Header="任务名" Width="120" DisplayMemberBinding="{Binding Name}"/>
-                                            <GridViewColumn Header="组" Width="76">
-                                                <GridViewColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <!-- 同步组标识：组色点 + "同步器N"（独立任务为空白） -->
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Ellipse Width="10" Height="10" Margin="0,0,5,0" VerticalAlignment="Center"
-                                                                     Fill="{Binding SyncGroupDotBrush, TargetNullValue=Transparent}"/>
-                                                            <TextBlock Text="{Binding SyncGroupTag}" VerticalAlignment="Center" FontSize="12"/>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </GridViewColumn.CellTemplate>
-                                            </GridViewColumn>
-                                            <GridViewColumn Header="监控目标" Width="130" DisplayMemberBinding="{Binding MonitorProperty}"/>
-                                            <GridViewColumn Header="当前值" Width="130" DisplayMemberBinding="{Binding CurrentValue}"/>
-                                            <GridViewColumn Header="采样数" Width="55" DisplayMemberBinding="{Binding SampleCount}"/>
-                                            <GridViewColumn Header="状态" Width="60" DisplayMemberBinding="{Binding State}"/>
-                                            <GridViewColumn Header="间隔" Width="55" DisplayMemberBinding="{Binding IntervalMs}"/>
-                                            <GridViewColumn Header="上次采样" Width="110" DisplayMemberBinding="{Binding LastSampleTime}"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>

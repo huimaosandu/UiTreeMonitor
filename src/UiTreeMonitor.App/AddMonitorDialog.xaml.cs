@@ -80,7 +80,6 @@ public partial class AddMonitorDialog : Window
     private string _marker = "@@"; // 当前截取标记（构造时按全局设置初始化）
     private readonly Func<string, bool>? _nameExists; // 重名校验（弹窗内提示，不关弹窗）
     private readonly string _monitorProperty; // 下拉初始选中项（兜底：下拉无此项时用）
-    private readonly bool _viewMode; // 只读查看模式（任务右键"查看监控配置"）：禁全部编辑与确定添加
     private readonly bool _stepMode; // 步骤模式（插入/编辑监控采样步骤）：文案改"确定插入"，时长≤0 拦截（回放必须限时）
 
     public string TaskName { get; private set; } = "";
@@ -100,7 +99,6 @@ public partial class AddMonitorDialog : Window
     public AddMonitorDialog(string monitorProperty, string processName, string? defaultMarker = null,
         string? sampleValue = null, Func<string, bool>? nameExists = null,
         IReadOnlyList<TargetOption>? targetOptions = null,
-        TaskListItem? viewItem = null, SavePolicy? savePolicy = null,
         bool stepMode = false, MonitorStepSpec? prefill = null)
     {
         InitializeComponent();
@@ -137,11 +135,6 @@ public partial class AddMonitorDialog : Window
         RbSaveByPoints.Checked += (_, _) => SetSaveModeEnabled(byPoints: true);
         RbSaveByTime.Checked += (_, _) => SetSaveModeEnabled(byPoints: false);
 
-        // 只读查看模式（任务右键"查看监控配置"）：回填任务实际参数，禁全部编辑与"确定添加"
-        _viewMode = viewItem is not null;
-        if (viewItem is not null)
-            PrefillForView(viewItem, savePolicy);
-
         // 步骤模式（工单②"监控并入录制回放"）：插入/编辑监控采样步骤复用本窗——文案改"确定插入"，
         // 时长≤0 拦截在 BtnOK_Click（回放步骤不允许无限期占用，与 Runner 侧 fail-closed 同契约）
         _stepMode = stepMode;
@@ -173,67 +166,11 @@ public partial class AddMonitorDialog : Window
     }
 
     /// <summary>
-    /// 查看任务配置（只读）：回填任务的实际参数（目标/间隔/时长/提取规则/保存策略），
-    /// 禁用全部输入与"确定添加"按钮——仅供查看，不创建新任务。
-    /// </summary>
-    private void PrefillForView(TaskListItem item, SavePolicy? savePolicy)
-    {
-        Title = $"监控配置（只读）- {item.Name}";
-        BtnOK.IsEnabled = false;
-        BtnOK.ToolTip = "查看模式：配置不可修改";
-        BtnCancel.Content = "关闭";
-
-        TxtTaskName.Text = item.Name;
-        // 目标下拉只保留该任务的监控属性；最近值只读参考
-        var opt = new TargetOption(item.MonitorProperty, item.CurrentValue);
-        CmbMonitorProperty.ItemsSource = new List<TargetOption> { opt };
-        CmbMonitorProperty.SelectedItem = opt;
-        TxtSampleValue.Text = item.CurrentValue;
-
-        // 间隔/时长：以基础单位（ms / s）回显
-        TxtIntervalValue.Text = item.IntervalMs.ToString();
-        CmbIntervalUnit.SelectedIndex = 0;
-        TxtDurationValue.Text = item.DurationSec.ToString();
-        CmbDurationUnit.SelectedIndex = 0;
-
-        // 值提取规则：任务保存的是编译后的正则，以 re: 形式只读展示；无规则=记录原始值
-        _rules.Clear();
-        if (item.Config.Extractors is { Count: > 0 })
-            foreach (var rx in item.Config.Extractors)
-                _rules.Add(new ExtractRuleItem(_marker, $"re:{rx}"));
-        else
-            _rules.Add(new ExtractRuleItem(_marker, item.CurrentValue));
-
-        // 保存策略回显（BatchPoints=int.MaxValue 表示按时间保存）
-        if (savePolicy is { } sp)
-        {
-            if (sp.BatchPoints != int.MaxValue)
-            {
-                RbSaveByPoints.IsChecked = true;
-                TxtSavePoints.Text = sp.BatchPoints.ToString();
-            }
-            else
-            {
-                RbSaveByTime.IsChecked = true;
-                TxtSaveSeconds.Text = Math.Max(1, sp.IntervalSec).ToString();
-                CmbSaveTimeUnit.SelectedIndex = sp.IntervalSec >= 3600 ? 2 : sp.IntervalSec >= 60 ? 1 : 0;
-            }
-        }
-
-        // 统一禁用全部编辑控件（只读展示）
-        foreach (var c in new Control[] { TxtTaskName, CmbMonitorProperty, TxtIntervalValue, CmbIntervalUnit,
-                TxtDurationValue, CmbDurationUnit, ExtractRules, BtnAddRule, RbSaveByPoints, TxtSavePoints,
-                RbSaveByTime, TxtSaveSeconds, CmbSaveTimeUnit, BtnOK })
-            c.IsEnabled = false;
-    }
-
-    /// <summary>
     /// 切换监控目标：所有规则行示例跟随新目标的当前值。
     /// re: 正则行与值无关 → 保留；带标记行 → 用旧锚点在新值上重新定位标记（迁移失败则重置为纯新值）。
     /// </summary>
     private void CmbMonitorProperty_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_viewMode) return; // 只读查看模式：不联动改写规则行
         if (CmbMonitorProperty.SelectedItem is not TargetOption opt || opt.Value is null) return;
         string newSample = opt.Value;
         TxtSampleValue.Text = newSample;

@@ -24,7 +24,6 @@
     <ProjectReference Include="..\..\src\UiTreeMonitor.Core\UiTreeMonitor.Core.csproj" />
     <ProjectReference Include="..\..\src\UiTreeMonitor.Scheduler\UiTreeMonitor.Scheduler.csproj" />
     <ProjectReference Include="..\..\src\UiTreeMonitor.Persistence\UiTreeMonitor.Persistence.csproj" />
-    <ProjectReference Include="..\..\src\UiTreeMonitor.Export\UiTreeMonitor.Export.csproj" />
   </ItemGroup>
 
 </Project>

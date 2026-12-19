@@ -24,7 +24,6 @@ using UiTreeMonitor.Core.Sampler;
 using UiTreeMonitor.Core.Targeting;
 using UiTreeMonitor.Core.Tasks;
 using UiTreeMonitor.Core.Uia;
-using UiTreeMonitor.Export;
 using UiTreeMonitor.Persistence;
 using UiTreeMonitor.Scheduler;
 using TaskScheduler = UiTreeMonitor.Scheduler.TaskScheduler;
@@ -42,107 +41,18 @@ public sealed class BoolToVisibilityConverter : System.Windows.Data.IValueConver
         => value is Visibility.Visible;
 }
 
-/// <summary>任务列表项 VM。</summary>
-public sealed class TaskListItem : INotifyPropertyChanged
-{
-    public required MonitorTaskConfig Config { get; init; }
-    public string Name => Config.Name;
-
-    private string _state = "Idle";
-    public string State
-    {
-        get => _state;
-        set { _state = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(State))); }
-    }
-
-    private int _sampleCount;
-    public int SampleCount
-    {
-        get => _sampleCount;
-        set { _sampleCount = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SampleCount))); }
-    }
-
-    public string TargetText => Config.Target.ToString() ?? "";
-    
-    /// <summary>监控目标属性名（如 ValuePattern.Value、Name 等）</summary>
-    public string MonitorProperty { get; init; } = "";
-    
-    /// <summary>目标进程名</summary>
-    public string TargetProcessName { get; init; } = "";
-    
-    /// <summary>采集间隔（毫秒）——可写：同步组启动时统一覆盖并刷新显示</summary>
-    private int _intervalMs = 1000;
-    public int IntervalMs
-    {
-        get => _intervalMs;
-        set { _intervalMs = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IntervalMs))); }
-    }
-
-    /// <summary>监控时长（秒），0=无限——可写：同步组启动时统一覆盖并刷新显示</summary>
-    private int _durationSec = 0;
-    public int DurationSec
-    {
-        get => _durationSec;
-        set { _durationSec = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DurationSec))); }
-    }
-    
-    /// <summary>当前采样的实时值（定时刷新显示）</summary>
-    private string _currentValue = "-";
-    public string CurrentValue 
-    { 
-        get => _currentValue; 
-        set { _currentValue = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentValue))); }
-    }
-    
-    /// <summary>上次采样时间</summary>
-    private string _lastSampleTime = "";
-    public string LastSampleTime
-    {
-        get => _lastSampleTime;
-        set { _lastSampleTime = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LastSampleTime))); }
-    }
-
-    // ==== 同步组标识（同组同色：组列色点+标签、行背景淡色；单独启动任务时清除=脱离组） ====
-    private string? _syncGroupTag; // "同步器N"（null=不属于任何组）
-    public string? SyncGroupTag
-    {
-        get => _syncGroupTag;
-        set { _syncGroupTag = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SyncGroupTag))); }
-    }
-
-    private System.Windows.Media.Brush? _syncGroupDotBrush; // 组色（色点用，实色）
-    public System.Windows.Media.Brush? SyncGroupDotBrush
-    {
-        get => _syncGroupDotBrush;
-        set { _syncGroupDotBrush = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SyncGroupDotBrush))); }
-    }
-
-    private System.Windows.Media.Brush? _syncGroupRowBrush; // 组色浅版（行背景用，~16% 透明）
-    public System.Windows.Media.Brush? SyncGroupRowBrush
-    {
-        get => _syncGroupRowBrush;
-        set { _syncGroupRowBrush = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SyncGroupRowBrush))); }
-    }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-}
-
 public partial class MainWindow : Window
 {
     private readonly ObservableCollection<TreeNodeViewModel> _treeRoots = new();
-    private readonly ObservableCollection<TaskListItem> _taskItems = new();
     private readonly ConcurrentQueue<MouseCaptureResult> _captureQueue = new();
     private readonly TaskScheduler _scheduler = new(workerExe: null);
-    private readonly TaskConfigStore _configStore;
     private readonly SampleBatchSaver _saver;      // 批量落盘器（内存缓冲+后台写盘，不影响采集速率）
-    private readonly ReportExporter _exporter;
     private readonly MouseCapture _mouseCapture = new(pollMs: 120);
 
     private TreeSnapshot? _currentTree;
     private Dictionary<int, TreeNodeViewModel> _nodeLookup = new();
     private TargetWindowInfo? _currentTarget;
     private DispatcherTimer? _drainTimer;
-    private bool _capturing;
     private bool _silentCapturing; // 静默捕获模式（录制用：鼠标跟踪+树高亮+Details刷新，无捕获框/烧杯）
     private MouseCaptureResult? _lastHoverResult; // 当前悬停选中的元素（烧杯按钮回调用）
     private bool _screenshotPicking;  // 截图目标拾取中（蓝框右上角已临时切换为剪刀）：烧杯回调走截图分叉
@@ -159,7 +69,6 @@ public partial class MainWindow : Window
     // ========== 捕获→树定位 ==========
     private DateTime _lastAutoRecaptureAt = DateTime.MinValue;         // 定位失败自动重抓树的节流时间
     private bool _selectionFromCapture;                                // 本次选中由捕获触发（Details/Actions 不被覆盖）
-    private object? _rightClickedItem; // 右键点击的属性/Pattern 项（ContextMenu 回调用）
     private bool _detailsLocked; // 烧杯按钮点击后锁定 Details 不再刷新
     // Details 面板当前显示元素的定位约束（右键添加监控时作目标元素，两条路径都会更新：
     // 树选中节点 / 鼠标捕获悬停元素；_selectedNode 为 null 时兜底用它）
@@ -177,7 +86,6 @@ public partial class MainWindow : Window
 
     private static readonly string AppDataDir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ui-tree-monitor");
-    private static readonly string TaskConfigDir = Path.Combine(AppDataDir, "tasks");
     private static readonly string SettingsFilePath = Path.Combine(AppDataDir, "settings.json");
 
     /// <summary>全局设置（截取字符等），构造时加载、设置弹窗保存。</summary>
@@ -422,14 +330,11 @@ public partial class MainWindow : Window
         InitDesktopElementContext();
         
         _settings = AppSettings.Load(SettingsFilePath);
-        _configStore = new TaskConfigStore(TaskConfigDir);
         _saver = new SampleBatchSaver(DataRootDir);
         _saver.Start();
-        _exporter = new ReportExporter(DataRootDir);
         Directory.CreateDirectory(TodayDataDir); // 启动即创建当日数据目录
 
         TreeView.ItemsSource = _treeRoots;
-        TaskList.ItemsSource = _taskItems;
 
         // 录制回放面板：注入元素解析回调（ElementPath → 实时 A11yElement，需 STA 线程抓树）
         RecordingPanel.ResolveElement = ResolveElementForPlayback;
@@ -458,7 +363,6 @@ public partial class MainWindow : Window
         // ★ 注入触发器目标捕获通道（右键"插入触发器"用）：启动/停止随鼠标捕获（蓝框+烧杯）
         RecordingPanel.StartTriggerCapture = () =>
         {
-            if (_capturing) return false;      // 正常"随鼠标捕获"占用中（其烧杯走添加监控路径）
             if (!_silentCapturing) StartSilentCapture();
             // 触发器拾取覆盖截图拾取（两者共用蓝框右上角按钮，后发起者优先）：退出截图模式并恢复烧杯
             if (_screenshotPicking)
@@ -476,7 +380,6 @@ public partial class MainWindow : Window
         //   （✂ U+2702 用系统字体 Segoe UI Symbol 绘制——Fabric 私有字体无剪刀字形）
         RecordingPanel.StartScreenshotCapture = () =>
         {
-            if (_capturing) return false;      // 正常"随鼠标捕获"占用中（其烧杯走添加监控路径）
             var solo = !_silentCapturing;       // 录制中静默捕获本就在跑（复用，完成后不停）；否则为截图单独启动
             if (solo) StartSilentCapture();
             _screenshotPicking = true;
@@ -497,7 +400,6 @@ public partial class MainWindow : Window
         //   录制中裸点烧杯默认=监控采样步骤（工单②"同根同源"），触发器改为仅右键显式入口
         RecordingPanel.StartMonitorCapture = () =>
         {
-            if (_capturing) return false;      // 正常"随鼠标捕获"占用中（其烧杯走添加监控路径）
             if (!_silentCapturing) StartSilentCapture();
             // 后发起者优先（共用蓝框烧杯）：退出触发器/截图拾取并还原烧杯图标
             _triggerPicking = false;
@@ -530,7 +432,6 @@ public partial class MainWindow : Window
         };
 
         RefreshWindows();
-        LoadSavedTasks();
         InitRecordingTaskList(); // 任务管理 tab：录制任务列表 + 500ms 状态刷新
 
         _drainTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
@@ -553,31 +454,6 @@ public partial class MainWindow : Window
             Application.Current.Shutdown();
             Environment.Exit(0);
         };
-    }
-
-    /// <summary>点叉号关闭：仍有任务在采集时提示用户先停止（可取消关闭）。</summary>
-    protected override void OnClosing(CancelEventArgs e)
-    {
-        var running = _taskItems.Where(t => string.Equals(t.State, "Running", StringComparison.OrdinalIgnoreCase)).ToList();
-        if (running.Count > 0)
-        {
-            var answer = MessageBox.Show(this,
-                $"有 {running.Count} 个任务正在采集中。\n关闭软件前是否先停止全部采集任务？\n（已采集数据会自动落盘 CSV）",
-                "采集进行中", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (answer == MessageBoxResult.Cancel)
-            {
-                e.Cancel = true; // 取消关闭，继续采集
-                return;
-            }
-            if (answer == MessageBoxResult.Yes)
-            {
-                _scheduler.RequestStopAll();
-                foreach (var t in running) t.State = "Stopped";
-                TxtStatus.Text = $"已停止全部采集任务（{running.Count} 个），正在退出…";
-            }
-            // 否：直接关闭（Closed 清理中 Dispose 会停线程并落盘剩余数据）
-        }
-        base.OnClosing(e);
     }
 
     // ========== 窗口 ==========
@@ -714,7 +590,7 @@ public partial class MainWindow : Window
             // ★ 补定位：悬停触发的异步抓树完成时，悬停结果只产过一次（已被上一轮消费）——
             //   树加载+容器生成后对新树重新定位并展开高亮（悬停高亮功能的关键闭环）
             //   但只在鼠标仍停在该元素矩形内时才补，否则会把高亮补到用户早已离开的元素上
-            if (_capturing && _lastHoverResult is { IsValid: true } hover
+            if (_silentCapturing && _lastHoverResult is { IsValid: true } hover
                 && snap.Target is not null && snap.Target.ProcessId == hover.ProcessId
                 && CursorStillOn(hover))
             {
@@ -750,64 +626,11 @@ public partial class MainWindow : Window
             ExpandToDepth(child, depth - 1);
     }
 
-    // ========== 鼠标捕获 ==========
-    private void BtnMouseCapture_Click(object sender, RoutedEventArgs e)
-    {
-        if (_capturing)
-        {
-            StopMouseCapture();
-            return;
-        }
-        // 互斥：静默捕获（录制/插入触发器/插入截图）占用鼠标跟踪时不可再启动——
-        // 两路并发会重复订阅结果事件且点烧杯语义错乱（日志已见重复投递 x2/x3）
-        if (_silentCapturing)
-        {
-            TxtCaptureStatus.Text = "录制/插入捕获进行中——先停止录制或完成插入，再启动随鼠标捕获";
-            return;
-        }
-
-        _capturing = true;
-        _detailsLocked = false; // 开始捕获时解锁 Details 跟随刷新
-        // 原版 HollowHighlightDriver：默认实例自带烧杯按钮（Highlighter 构造 hasSnapshot:true）
-        var driver = HollowHighlightDriver.GetDefaultInstance();
-        driver.HighlighterMode = HighlighterMode.HighlighterBeakerTooltip; // 原版 ConfigurationModel 默认模式：边框+烧杯+文字提示
-        driver.SetCallBackForSnapshot(new Action(OnSnapshotAddTarget));    // 原版 Initialize.cs:165 同款接线
-        driver.IsEnabled = true;
-
-        _mouseCapture.Start();
-        // 幂等订阅（先退订再订阅）：任何路径重复进入时保证结果事件只投递一次
-        _mouseCapture.ResultProduced -= OnCaptureResult;
-        _mouseCapture.ResultProduced += OnCaptureResult;
-        BtnMouseCapture.Content = "停止捕获";
-        TxtCaptureStatus.Text = "捕获中：悬停选中元素后，点蓝框右上角烧杯按钮将其添加为监测目标…";
-    }
-
-    private void StopMouseCapture()
-    {
-        _capturing = false;
-        _mouseCapture.ResultProduced -= OnCaptureResult;
-        _mouseCapture.Stop();
-        HollowHighlightDriver.GetDefaultInstance().Clear();
-        BtnMouseCapture.Content = "随鼠标捕获";
-        TxtCaptureStatus.Text = "";
-    }
-
-    /// <summary>监控任务列表右键"添加监控任务（随鼠标捕获）"：与顶部"随鼠标捕获"按钮同一入口
-    /// （空白处右键即可发起，不必移到窗口顶部）；已在捕获中则提示后忽略。</summary>
-    private void MenuAddTaskByCapture_Click(object sender, RoutedEventArgs e)
-    {
-        if (_capturing)
-        {
-            TxtStatus.Text = "已在随鼠标捕获中——悬停选中元素后点蓝框右上角烧杯确定目标";
-            return;
-        }
-        BtnMouseCapture_Click(this, e); // 此处 _capturing=false，必走启动分支
-    }
-
+    // ========== 鼠标捕获（静默模式：录制/插入触发器/插入截图/插入监控采样共用） ==========
     /// <summary>启动静默捕获（录制模式/触发器目标捕获用：鼠标跟踪+树高亮+Details刷新，蓝框带烧杯按钮）。</summary>
     private void StartSilentCapture()
     {
-        if (_capturing || _silentCapturing) return;
+        if (_silentCapturing) return;
         _silentCapturing = true;
         _detailsLocked = false;
         // ★ 静默模式同样显示烧杯（原为无烧杯的 HighlighterTooltip）：录制中/插入触发器时
@@ -844,17 +667,13 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// 烧杯按钮点击回调（原版 Win32SnapshotButton.Clicked，经 SetCallBackForSnapshot 接线，
-    /// 在 UI 线程触发）：
-    /// · 静默捕获（录制中/插入触发器的目标捕获）：以当前悬停元素为目标弹触发器编辑（录制不中断）；
-    /// · 正常随鼠标捕获：把当前悬停元素填入"新建监控任务"对话框作为监测目标，并退出捕获。
+    /// 在 UI 线程触发）：静默捕获（录制中/插入拾取）的分叉入口——分叉优先级：
+    /// 截图（剪刀）→ 触发器（右键"插入触发器"显式发起）→ 监控采样步骤（默认语义）。
     /// </summary>
     private void OnSnapshotAddTarget()
     {
-        // ★ 静默分支：烧杯=步骤目标选定（录制中随时可点）。分叉优先级：截图（剪刀）→ 触发器（右键
-        //   "插入触发器"显式发起）→ 监控采样步骤（默认语义，工单②"同根同源"）。
-        //   _capturing（顶部按钮发起的正常捕获）优先级更高：其烧杯永远走下方"添加监控任务"路径，
-        //   避免两模式并存时点烧杯语义错乱（互斥守卫正常时不会并存，此处为防御）
-        if (_silentCapturing && !_capturing)
+        // ★ 静默分支：烧杯=步骤目标选定（录制中随时可点）
+        if (_silentCapturing)
         {
             // ★ 截图分叉：剪刀（截图拾取模式，图标已切换）= 截图目标选定：
             //   弹目录选择 → 按当前悬停元素矩形试截一张 → 插入截图步骤（RecordingPanel 完成）
@@ -917,8 +736,8 @@ public partial class MainWindow : Window
                 return;
             }
 
-            // ★ 监控分叉（默认语义）：右键"插入监控采样"拾取中，或录制中裸点烧杯（与任务管理页监控
-            //   同根同源，工单②）= 监控采样步骤目标选定：弹配置 → 插入步骤树（录制不中断）
+            // ★ 监控分叉（默认语义）：右键"插入监控采样"拾取中，或录制中裸点烧杯
+            //   = 监控采样步骤目标选定：弹配置 → 插入步骤树（录制不中断）
             var mr = _lastHoverResult;
             _detailsLocked = true;
             if (mr is null || !mr.IsValid)
@@ -962,39 +781,6 @@ public partial class MainWindow : Window
             }
             return;
         }
-
-        var result = _lastHoverResult;
-        StopMouseCapture(); // 点击后退出随鼠标捕获
-        _detailsLocked = true; // ★ 锁定 Details 不再刷新，用户可右键操作
-
-        if (result is null || !result.IsValid)
-        {
-            TxtStatus.Text = "未选中有效元素，未添加监测目标";
-            return;
-        }
-
-        // ★ 点烧杯即定位：结构树展开到当前捕获元素并高亮（悬停期间可能未高亮，如首悬停触发了重抓树）
-        TryHighlightCaptureResult(result);
-
-        // ★ 烧杯按钮也弹出"添加监控"对话框（与右键菜单统一体验）；传入当前值作提取规则示例。
-        // 默认监控目标选 Value（捕获后默认选值属性）：数值可画图，比 Name 更符合监控语义；
-        // 元素无 ValuePattern.Value 时回退 Name
-        var options = GetTargetOptionsFromDetails();
-        var defaultProp = options.Any(o => o.Name == "ValuePattern.Value") ? "ValuePattern.Value" : "Name";
-        var dlg = new AddMonitorDialog(defaultProp, result.ProcessName ?? "", _settings.ExtractMarker, result.Name,
-            nameExists: TaskNameExists, targetOptions: options);
-        dlg.Owner = this;
-        if (dlg.ShowDialog() != true || !dlg.Confirmed) return;
-
-        CreateMonitorTask(
-            monitorProp: dlg.MonitorProperty,
-            processName: dlg.ProcessName,
-            intervalMs: dlg.IntervalMs,
-            durationSec: dlg.DurationSec,
-            taskName: dlg.TaskName,
-            saveBatchPoints: dlg.SaveBatchPoints,
-            saveIntervalSec: dlg.SaveIntervalSec,
-            extractors: dlg.Extractors);
     }
 
     /// <summary>从鼠标捕获结果构建捕获 spec（spec:v3|route=structure；回放经 ResolveBySpec 的 rid 精确通道重定位，
@@ -1408,87 +1194,10 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// 右键菜单："添加为监控对象"——弹出窗口让用户输入间隔和时长。
-    /// </summary>
-    private void MenuItem_AddAsTarget_Click(object sender, RoutedEventArgs e)
-    {
-        // 判断来源：PropertyItem 还是 PatternItem
-        string propName;
-        string propValue;
-        string procName = "";
-        
-        var source = (sender as MenuItem)?.Parent as ContextMenu;
-        if (source?.PlacementTarget is DataGrid) // 来自 Properties
-        {
-            if (PropertiesGrid.SelectedItem is not PropertyItem pi)
-            {
-                TxtStatus.Text = "请先选中一个属性";
-                return;
-            }
-            propName = pi.Name;
-            propValue = pi.FullValue;
-            procName = _selectedNode?.ProcessName ?? _currentTarget?.ProcessName ?? "";
-        }
-        else if (source?.PlacementTarget is TreeView) // 来自 Patterns（或其子项）
-        {
-            // ★ 可能是 PatternItem（右键 Pattern 本身）或 PropertyItem（右键子属性如 Value）
-            var clicked = PatternsTree.SelectedItem ?? _rightClickedItem;
-            if (clicked is PatternItem pat)
-            {
-                // 右键了 Pattern 本身（如 ValuePattern）→ 用其第一个子属性作为监控目标
-                propName = pat.SubProperties.Count > 0
-                    ? $"{pat.Name}.{pat.SubProperties[0].Name}"  // 如 "ValuePattern.Value"
-                    : pat.Name;
-                propValue = pat.Value;
-            }
-            else if (clicked is PropertyItem pi)
-            {
-                // ★ 右键了 Pattern 的子属性（如 ValuePattern 下的 Value）
-                // 需要找到父 Pattern 名称来构造完整属性路径
-                propName = pi.Name;  // 如 "Value"
-                propValue = pi.FullValue;
-                // 尝试从父 TreeViewItem 获取 Pattern 名称
-                var parentPat = FindParentPatternItem();
-                if (!string.IsNullOrEmpty(parentPat))
-                    propName = $"{parentPat}.{pi.Name}";  // 如 "ValuePattern.Value"
-            }
-            else
-            {
-                TxtStatus.Text = "请先选中一个 Pattern 或其子属性";
-                return;
-            }
-            procName = _selectedNode?.ProcessName ?? _currentTarget?.ProcessName ?? "";
-        }
-        else
-        {
-            if (_selectedNode is null) { TxtStatus.Text = "请先选中节点"; return; }
-            propName = "Name";
-            propValue = _selectedNode.Name ?? "";
-            procName = _selectedNode.ProcessName ?? _currentTarget?.ProcessName ?? "";
-        }
-
-        // 弹出"添加监控"对话框（传入当前值作提取规则示例）
-        var dlg = new AddMonitorDialog(propName, procName, _settings.ExtractMarker, propValue,
-            nameExists: TaskNameExists, targetOptions: GetTargetOptionsFromDetails());
-        dlg.Owner = this;
-        if (dlg.ShowDialog() != true || !dlg.Confirmed) return;
-
-        // 创建监控任务
-        CreateMonitorTask(
-            monitorProp: dlg.MonitorProperty,
-            processName: dlg.ProcessName,
-            intervalMs: dlg.IntervalMs,
-            durationSec: dlg.DurationSec,
-            taskName: dlg.TaskName,
-            saveBatchPoints: dlg.SaveBatchPoints,
-            saveIntervalSec: dlg.SaveIntervalSec,
-            extractors: dlg.Extractors);
-    }
-
-    /// <summary>任务重名校验（传给 AddMonitorDialog 在弹窗内提示，不关闭弹窗）。</summary>
+    /// <summary>任务重名校验（传给 AddMonitorDialog 在弹窗内提示，不关闭弹窗）：
+    /// 查调度器当前注册的监控任务（回放监控采样是唯一的任务来源）。</summary>
     private bool TaskNameExists(string name)
-        => _taskItems.Any(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
+        => _scheduler.Hosts.Any(h => string.Equals(h.Name, name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// 从 Details 面板当前元素构建监控目标下拉选项：
@@ -1512,119 +1221,7 @@ public partial class MainWindow : Window
         return options;
     }
 
-    /// <summary>创建监控任务（统一入口）。autoStart=false（默认）：仅创建不启动，右键任务行"启动采集"开始。</summary>
-    private void CreateMonitorTask(string monitorProp, string processName, int intervalMs, int durationSec,
-        string taskName, int saveBatchPoints = 10, int saveIntervalSec = 5,
-        IReadOnlyList<string>? extractors = null, bool autoStart = false)
-    {
-        if (_currentTarget is null)
-        {
-            TxtStatus.Text = "请先抓取目标窗口的结构树";
-            return;
-        }
-
-        // ★ 重名检查：任务栏里已存在同名任务则提示并拒绝创建
-        if (_taskItems.Any(t => string.Equals(t.Name, taskName, StringComparison.OrdinalIgnoreCase)))
-        {
-            TxtStatus.Text = $"任务名称 [{taskName}] 已存在，请修改任务名称后重试";
-            MessageBox.Show($"任务名称 \"{taskName}\" 已存在。\n请在弹窗中修改任务名称后重新添加。", "任务名称重复",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        // ★ 日志：任务创建参数
-        Log($"=== 创建任务: {taskName} ===");
-        Log($"  目标={monitorProp}, 进程={processName}, 间隔={intervalMs}ms, 时长={durationSec}s");
-        Log($"  _currentTarget={_currentTarget?.ProcessName}/{_currentTarget?.ProcessId}");
-        Log($"  _selectedNode={_selectedNode?.ControlType}/{_selectedNode?.Name}");
-
-        // ★ 结构索引路径：从根到目标节点每级子索引（如 "0/3/1/5"），运行时纯结构下钻唯一锁定——
-        // 不看 Name/AutoId（值变化、AutomationId 缺失/重复均不影响）；结构变化失效时自动降级属性匹配。
-        // 树选中节点直接算；悬停/烧杯元素（无选中节点）按 矩形 → 属性精确 在当前树中定位再算
-        // （矩形是 UIA 同源物理像素，稳定唯一；属性匹配在 Name 为变化值时经常失败 → 路径算不出 → 任务失捕）
-        string? elemPath = null;
-        string? elemPathSource = null;
-        if (_currentTree is not null)
-        {
-            int elemId = _selectedNode?.Id ?? -1;
-            if (elemId >= 0) elemPathSource = "树选中节点";
-            if (elemId < 0)
-            {
-                var rn = ElementMatcher.FindByRect(_currentTree, _detailsElemBoundingRect, _detailsElemControlType);
-                if (rn is not null) { elemId = rn.Id; elemPathSource = "悬停矩形"; }
-            }
-            if (elemId < 0)
-            {
-                var dn = ElementMatcher.FindExact(
-                    _currentTree.Order.Select(id => _currentTree.Nodes[id]),
-                    _detailsElemName, _detailsElemAutomationId, _detailsElemControlType);
-                if (dn is not null) { elemId = dn.Id; elemPathSource = "属性精确"; }
-            }
-            elemPath = elemId >= 0 ? ElementMatcher.BuildPath(_currentTree, elemId) : null;
-        }
-        Log($"  ElementPath={elemPath ?? "(无法计算: 目标不在当前树内)"}" + (elemPath is not null ? $" (定位方式: {elemPathSource})" : ""));
-
-        var config = new MonitorTaskConfig
-        {
-            Name = taskName,
-            Target = new MonitorTarget
-            {
-                Kind = TargetKind.Process,
-                Value = processName,
-                // ★ 元素约束：树选中节点优先，鼠标捕获的 Details 元素兜底
-                // （此前只取 _selectedNode，烧杯/悬停路径下为 null → 任务匹配到树的第一个节点）
-                ElementControlType = _selectedNode?.ControlType ?? _detailsElemControlType,
-                ElementName = _selectedNode?.Name ?? _detailsElemName,
-                ElementAutomationId = _selectedNode?.AutomationId ?? _detailsElemAutomationId,
-                ElementPath = elemPath,
-            },
-            Properties = new[] { monitorProp },
-            Timer = new TimerSpec { IntervalMs = intervalMs },
-            // 限时任务：时长写入任务配置（TimeBox 到期 → 任务自身 Complete/状态一致）；
-            // 此前时长只存 UI 列表字段、由 DispatcherTimer 代管 RequestStop——任务实际走 Stopped 而 UI 谎报 Completed
-            TimeBox = durationSec > 0
-                ? new TimeBoxSpec { Boxes = new ITimeBoxSpec[] { new DurationTimeBoxSpec { Seconds = durationSec } } }
-                : new TimeBoxSpec(),
-            OutputDirectory = TodayDataDir,
-            // 值提取规则（@@标记对 / re:正则）：空=记录原始值
-            Extractors = extractors ?? Array.Empty<string>(),
-            // 定时触发：立即首采 + 每隔 intervalMs 重复（ImmediateTriggerSpec 只触发一次，任务会停在首次采样后空转）
-            Trigger = new ScheduleTriggerSpec { Repeat = true, RepeatIntervalMs = intervalMs },
-        };
-
-        // 注册落盘策略：内存缓冲，后台按"每N点或每T秒（先到先写）"批量写 CSV（行式：监控对象,值1..值N,时间戳）
-        _saver.SetPolicy(config.Id, taskName, new SavePolicy(saveBatchPoints, saveIntervalSec),
-            monitorTarget: monitorProp, valueCount: config.Extractors.Count > 0 ? config.Extractors.Count : 1);
-
-        // ★ 日志：注册前检查
-        System.Diagnostics.Debug.WriteLine($"[MONITOR] 准备Register: config.Id={config.Id}, Properties=[{string.Join(",", config.Properties)}]");
-        try { _scheduler.Register(config, start: autoStart); System.Diagnostics.Debug.WriteLine($"[MONITOR] Register成功 start={autoStart}"); }
-        catch (Exception ex) { TxtStatus.Text = $"注册任务失败: {ex.Message}"; System.Diagnostics.Debug.WriteLine($"[MONITOR] Register失败: {ex}"); return; }
-        var item = new TaskListItem
-        {
-            Config = config,
-            MonitorProperty = monitorProp,
-            TargetProcessName = processName,
-            IntervalMs = intervalMs,
-            DurationSec = durationSec,
-            State = autoStart ? "Running" : "Idle",
-        };
-        _taskItems.Add(item);
-
-        // ★ 启动实时值刷新定时器
-        StartValueRefreshTimer(item);
-
-        // 保存策略描述（按点 或 按时间 二选一：另一维度被禁用时不在消息里显示）
-        var saveDesc = saveBatchPoints == int.MaxValue
-            ? $"每 {saveIntervalSec} 秒落盘"
-            : $"每 {saveBatchPoints} 点落盘";
-        TxtStatus.Text = autoStart
-            ? $"已添加监控任务 [{taskName}]，每 {intervalMs}ms 采样一次" +
-              $"{(durationSec > 0 ? $"，共 {durationSec} 秒" : "")}；数据{saveDesc} → {TodayDataDir}"
-            : $"已创建监控任务 [{taskName}]（未启动），右键任务行 →「启动采集」开始采样；数据{saveDesc} → {TodayDataDir}";
-    }
-
-    /// <summary>回放监控任务名唯一化：与任务列表重名时追加序号（添加监控弹窗内重名校验的回放侧对等物）。</summary>
+    /// <summary>回放监控任务名唯一化：与已注册监控任务重名时追加序号（添加监控弹窗内重名校验的回放侧对等物）。</summary>
     private string UniqueMonitorTaskName(string baseName)
     {
         if (!TaskNameExists(baseName)) return baseName;
@@ -1633,9 +1230,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>回放监控采样步骤的执行通道（RecordingPanel.MonitorStepRun 注入 Runner）：按步骤配置注册
-    /// 真实监控任务——与"添加监控任务"同一 Register/落盘/任务列表线（任务保留在列表，可查看/导出，
-    /// 即用户口径的"同根同源"；步骤本身是单个原子步骤，采样循环在任务内部，不展开为循环体）。
-    /// 阻塞等任务到期（时长在 TimeBox——到期任务自身 Completed，UI 不代管）→ 返回摘要。
+    /// 真实监控任务（与回放数据同一 Register/落盘通道；步骤本身是单个原子步骤，采样循环在任务内部，
+    /// 不展开为循环体）。阻塞等任务到期（时长在 TimeBox——到期任务自身 Completed）→ 返回摘要；
+    /// 终态后自动清理（写出剩余数据并移除任务——监控列表已删除，无处显示/手动移除）。
     /// 回放停止（token 取消）→ 停掉监控任务并抛 OperationCanceledException（Runner 记为取消，不误报失败）。</summary>
     private string RunMonitorStepTask(Core.Models.MonitorStepSpec m, System.Threading.CancellationToken ct)
     {
@@ -1686,61 +1283,50 @@ public partial class MainWindow : Window
             Trigger = new ScheduleTriggerSpec { Repeat = true, RepeatIntervalMs = interval },
         };
 
-        // 注册落盘策略：默认 每10点 或 每5秒（先到先写）批量写 CSV——回放生成的数据与手动任务同一落盘线
+        // 注册落盘策略：默认 每10点 或 每5秒（先到先写）批量写 CSV——回放生成的数据与实时落盘同一通道
         _saver.SetPolicy(config.Id, name, new SavePolicy(10, 5),
             monitorTarget: m.Property, valueCount: m.Extractors.Count > 0 ? m.Extractors.Count : 1);
         _scheduler.Register(config, start: true);
         Log($"[REC-MONITOR] 回放注册监控任务 [{name}]：{m.Property} 每 {interval}ms × {m.DurationSec}s → {TodayDataDir}");
 
-        var item = new TaskListItem
-        {
-            Config = config,
-            MonitorProperty = m.Property,
-            TargetProcessName = f.Proc,
-            IntervalMs = interval,
-            DurationSec = m.DurationSec,
-            State = "Running",
-        };
-        // 任务列表/刷新定时器/UI 状态都在 UI 线程维护（本方法跑在回放 STA 线程）
-        Dispatcher.Invoke(() => { _taskItems.Add(item); StartValueRefreshTimer(item); });
-
-        // 阻塞等待终态：到期=Completed；出错=Error；意外停止=Stopped（如用户手动停了回放生成的任务）
         var host = _scheduler.GetHost(config.Id)
             ?? throw new InvalidOperationException($"监控任务 [{name}] 注册后未找到运行宿主");
-        while (true)
-        {
-            var state = host.State;
-            if (state is TaskRunState.Completed or TaskRunState.Stopped or TaskRunState.Error) break;
-            if (ct.IsCancellationRequested)
-            {
-                _scheduler.RequestStop(config.Id);
-                ct.ThrowIfCancellationRequested(); // OperationCanceledException → Runner 记为取消
-            }
-            System.Threading.Thread.Sleep(200);
-        }
-        if (host.State == TaskRunState.Error)
-            throw new InvalidOperationException($"监控任务 [{name}] 运行出错（详见日志）");
+        // 数据落盘管线：采样事件直接进 saver 内存缓冲（后台批量写盘），不经 UI（监控任务列表已删除）
+        host.SampleTaken += (_, ev) => _saver.Enqueue(config.Id, name, ev.Sample.Records);
 
-        // 0 点 = 整个时长里一次都没定位到目标（窗口锚点失效/元素匹配落空）——明确告警，不以"完成"掩盖空数据
-        var points = host.Records.Count;
-        var summary = points == 0
-            ? $"监控采样完成 [{name}]：共 0 点（{m.DurationSec}s × {interval}ms）⚠ 未采到任何数据——目标窗口未命中（目标重启后 pid 失效或元素不匹配）"
-            : $"监控采样完成 [{name}]：共 {points} 点（{m.DurationSec}s × {interval}ms），数据落 {TodayDataDir}";
+        string summary;
+        try
+        {
+            // 阻塞等待终态：到期=Completed；出错=Error；意外停止=Stopped（如回放被用户取消）
+            while (true)
+            {
+                var state = host.State;
+                if (state is TaskRunState.Completed or TaskRunState.Stopped or TaskRunState.Error) break;
+                if (ct.IsCancellationRequested)
+                {
+                    _scheduler.RequestStop(config.Id);
+                    ct.ThrowIfCancellationRequested(); // OperationCanceledException → Runner 记为取消
+                }
+                System.Threading.Thread.Sleep(200);
+            }
+            if (host.State == TaskRunState.Error)
+                throw new InvalidOperationException($"监控任务 [{name}] 运行出错（详见日志）");
+
+            // 0 点 = 整个时长里一次都没定位到目标（窗口锚点失效/元素匹配落空）——明确告警，不以"完成"掩盖空数据
+            var points = host.Records.Count;
+            summary = points == 0
+                ? $"监控采样完成 [{name}]：共 0 点（{m.DurationSec}s × {interval}ms）⚠ 未采到任何数据——目标窗口未命中（目标重启后 pid 失效或元素不匹配）"
+                : $"监控采样完成 [{name}]：共 {points} 点（{m.DurationSec}s × {interval}ms），数据落 {TodayDataDir}";
+        }
+        finally
+        {
+            // 监控列表已删除，任务无处显示也无法手动移除：终态（或回放取消）即清理——
+            // 写出剩余缓冲数据并注销落盘策略、移除调度器宿主（步骤任务生命周期=步骤时长，数据已实时落 CSV）
+            _saver.RemoveTask(config.Id);
+            _scheduler.Remove(config.Id);
+        }
         Log($"[REC-MONITOR] {summary}");
         return summary;
-    }
-
-    private void PropertiesGrid_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        // 确保右键点击的行被选中
-        var dep = e.OriginalSource as DependencyObject;
-        while (dep is not null and not DataGridRow)
-            dep = VisualTreeHelper.GetParent(dep);
-        if (dep is DataGridRow row && row.Item is PropertyItem)
-        {
-            PropertiesGrid.SelectedItem = row.Item;
-            _rightClickedItem = row.Item;
-        }
     }
 
     /// <summary>Patterns 区域 "Actions..." 按钮点击：打开 Action 执行对话框。</summary>
@@ -2214,769 +1800,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PatternsTree_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        // 找到右键点击的 TreeViewItem（TreeView.SelectedItem 是只读的，用临时变量传给 ContextMenu）
-        // ★ Pattern 的子项是 PropertyItem（HierarchicalDataTemplate ItemsSource=SubProperties）
-        // 用户可能右键 Pattern 本身，也可能右键其子属性（如 ValuePattern 下的 Value）
-        var dep = e.OriginalSource as DependencyObject;
-        while (dep is not null and not TreeViewItem)
-            dep = VisualTreeHelper.GetParent(dep);
-        if (dep is TreeViewItem tvi)
-        {
-            if (tvi.DataContext is PatternItem || tvi.DataContext is PropertyItem)
-                _rightClickedItem = tvi.DataContext;
-        }
-    }
-
-    /// <summary>判断属性是否为文本类（适合用正则提取值变化）。</summary>
-    private static bool IsTextProperty(string name) => name switch
-    {
-        "Name" or "Value" or "HelpText" or "ItemStatus" or "AccessKey" or "ToggleState" or "RangeValue" => true,
-        _ => false,
-    };
-
-    /// <summary>
-    /// 在 PatternsTree 中查找右键项的父 PatternItem 名称。
-    /// 用于构造完整属性路径（如 "ValuePattern.Value"）。
-    /// </summary>
-    private string? FindParentPatternItem()
-    {
-        // 遍历 PatternsTree 的 TreeViewItem，找 DataContext 为 PropertyItem 且匹配 _rightClickedItem 的
-        // 其父级 TreeViewItem 的 DataContext 就是 PatternItem
-        foreach (var root in PatternsTree.Items.OfType<object>())
-        {
-            var result = FindParentPatternRecursive(PatternsTree.ItemContainerGenerator.ContainerFromItem(root) as TreeViewItem);
-            if (result is not null) return result;
-        }
-        return null;
-    }
-
-    private string? FindParentPatternRecursive(TreeViewItem? item)
-    {
-        if (item is null) return null;
-        // 检查子项中是否有 _rightClickedItem
-        foreach (var child in item.Items.OfType<object>())
-        {
-            var childTvi = item.ItemContainerGenerator.ContainerFromItem(child) as TreeViewItem;
-            if (childTvi?.DataContext == _rightClickedItem && item.DataContext is PatternItem pat)
-                return pat.Name;
-            if (childTvi is not null)
-            {
-                var deep = FindParentPatternRecursive(childTvi);
-                if (deep is not null) return deep;
-            }
-        }
-        return null;
-    }
-
-    // ========== 任务管理 ==========
-    private void BtnAddTask_Click(object sender, RoutedEventArgs e)
-    {
-        // 旧入口保留兼容：如果没有选中节点，提示用户用右键
-        if (_selectedNode is null)
-        {
-            TxtStatus.Text = "请先在左侧 Details 面板右键属性/Pattern →「添加为监控对象」";
-            return;
-        }
-        // 兜底：直接用当前选中节点的 Name 属性
-        CreateMonitorTask(
-            monitorProp: "Name",
-            processName: _selectedNode.ProcessName ?? _currentTarget?.ProcessName ?? "",
-            intervalMs: 1000,
-            durationSec: 0,
-            taskName: $"{_selectedNode.ProcessName ?? "app"}-Name");
-    }
-
-    /// <summary>启动实时值刷新定时器（每个运行中的任务一个）。</summary>
-    private readonly Dictionary<Guid, DispatcherTimer> _refreshTimers = new();
-    
-    private void StartValueRefreshTimer(TaskListItem item)
-    {
-        if (_refreshTimers.ContainsKey(item.Config.Id)) return;
-        
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(item.IntervalMs) };
-        timer.Tick += (_, _) => RefreshMonitorValue(item);
-        _refreshTimers[item.Config.Id] = timer;
-        timer.Start();
-        
-        // ★ 日志：订阅采样事件
-        var host = _scheduler.GetHost(item.Config.Id);
-        System.Diagnostics.Debug.WriteLine($"[MONITOR] StartValueRefresh: task={item.Name}, host={(host?.GetType().Name ?? "null")}, host.State={host?.State}");
-        if (host is not null)
-        {
-            host.SampleTaken += (_, ev) =>
-            {
-                // 仅刷新 UI（INPC 实时生效）；写盘走 saver 内存缓冲（后台批量，不占 UI/采集线程）
-                Dispatcher.Invoke(() =>
-                {
-                    item.SampleCount++;
-                    item.LastSampleTime = DateTime.Now.ToString("HH:mm:ss.fff");
-                    // ★ 当前值列实时显示采样值（Records 已应用提取规则 → 值1, 值2, 值3…）
-                    var vals = string.Join(", ", ev.Sample.Records.Select(r => r.Value));
-                    if (vals.Length > 0) item.CurrentValue = vals;
-                });
-                _saver.Enqueue(item.Config.Id, item.Config.Name, ev.Sample.Records);
-            };
-            System.Diagnostics.Debug.WriteLine($"[MONITOR] 已订阅SampleTaken事件: task={item.Name}");
-            host.StateChanged += (_, s) => Dispatcher.Invoke(() =>
-            {
-                item.State = s.ToString();
-                if (s is TaskRunState.Stopped or TaskRunState.Completed or TaskRunState.Error)
-                {
-                    _saver.FlushAll(); // 任务结束时立即写出该任务剩余数据
-                    StopValueRefreshTimer(item.Config.Id); // 终态后当前值不再变动
-                    if (s == TaskRunState.Completed && item.DurationSec > 0)
-                        TxtStatus.Text = $"任务 [{item.Name}] 已完成（{item.DurationSec} 秒）";
-                }
-            });
-        }
-        
-        _configStore.Save(item.Config);
-    }
-
-    /// <summary>刷新单个任务的监控值（重新抓取目标元素属性）。停止/完成/出错后不再刷新（当前值保持最后采样值）。</summary>
-    private void RefreshMonitorValue(TaskListItem item)
-    {
-        try
-        {
-            // ★ 停止采集后当前值不再变动（需求1）：仅 Running 状态刷新
-            if (!string.Equals(item.State, "Running", StringComparison.OrdinalIgnoreCase)) return;
-
-            if (_currentTarget is null || _currentTree is null)
-            {
-                System.Diagnostics.Debug.WriteLine($"[MONITOR] RefreshValue跳过: _currentTarget={_currentTarget is null}");
-                return;
-            }
-            
-            // 在后台线程抓取目标窗口树，找到匹配元素后读取属性值
-            var thread = new Thread(() =>
-            {
-                try
-                {
-                    using var session = UiaSession.Create();
-                    var snap = new TreeSampler().CaptureWindow(session, _currentTarget);
-                    if (snap is null || snap.NodeCount == 0) 
-                    { 
-                        System.Diagnostics.Debug.WriteLine($"[MONITOR] CaptureWindow返回空: task={item.Name}"); 
-                        return; 
-                    }
-                    
-                    // 定位目标节点：结构路径优先（唯一锁定，不受值变化/ID 重复影响）；未配置/失效时精确属性匹配
-                    var t = item.Config.Target;
-                    ElementNode? matchNode = null;
-                    if (!string.IsNullOrEmpty(t.ElementPath))
-                        matchNode = ElementMatcher.FindByPath(snap, t.ElementPath);
-                    if (matchNode is null)
-                    {
-                        var nodes = snap.Nodes.Values.Where(n => n.ProcessId == _currentTarget.ProcessId);
-                        matchNode = ElementMatcher.FindExact(nodes, t.ElementName, t.ElementAutomationId, t.ElementControlType);
-                    }
-                    
-                    if (matchNode is not null)
-                    {
-                        // GetProperty 已支持 "ValuePattern.Value" 带点路径（ElementNode.GetProperty）
-                        var foundVal = matchNode.GetProperty(item.MonitorProperty);
-                        // ★ 多规则任务：当前值列显示 值1, 值2, 值3…（应用提取规则后的各值）
-                        var display = foundVal is not null && item.Config.Extractors is { Count: > 0 }
-                            ? string.Join(", ", ValueExtractor.ExtractAll(foundVal, item.Config.Extractors))
-                            : foundVal ?? "-";
-                        Dispatcher.Invoke(() => item.CurrentValue = display);
-                    }
-                }
-                catch { /* 单次刷新失败不影响后续 */ }
-            })
-            { IsBackground = true };
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-        }
-        catch { /* 定时器异常 */ }
-    }
-
-    private void StopValueRefreshTimer(Guid configId)
-    {
-        if (_refreshTimers.TryGetValue(configId, out var timer))
-        {
-            timer.Stop();
-            _refreshTimers.Remove(configId);
-        }
-    }
-
-    // ========== 任务操作（右键菜单 + 全局按钮） ==========
-
-    /// <summary>右键任务行：先选中该行再弹菜单（菜单命令作用于选中项）。</summary>
-    private void TaskList_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        var dep = e.OriginalSource as DependencyObject;
-        while (dep is not null and not ListViewItem)
-            dep = VisualTreeHelper.GetParent(dep);
-        if (dep is ListViewItem row && row.DataContext is TaskListItem item)
-        {
-            // 多选模式：右键点在已选中的行上保留多选（用于成组操作），点在未选中的行上收敛为单选
-            if (!TaskList.SelectedItems.Contains(item))
-                TaskList.SelectedItem = item;
-        }
-    }
-
-    /// <summary>右键菜单打开时按任务状态置灰无效项：Running→"启动/继续"灰；Idle/Stopped→"停止"灰。
-    /// 多选项："同步启动"需选中≥2个且均未运行；"合并导出数据图"需选中≥2个。</summary>
-    private void TaskContextMenu_Opened(object sender, RoutedEventArgs e)
-    {
-        var item = TaskList.SelectedItem as TaskListItem;
-        bool running = item is not null && string.Equals(item.State, "Running", StringComparison.OrdinalIgnoreCase);
-        bool idle = item is not null && string.Equals(item.State, "Idle", StringComparison.OrdinalIgnoreCase);
-        MenuStartTask.IsEnabled = item is not null && !running;       // 运行中不可再启动
-        MenuStopTask.IsEnabled = running;                            // 未启动/已停止不可停止
-        MenuResumeTask.IsEnabled = item is not null && !running && !idle; // 仅已停止过的任务可继续
-
-        var selected = TaskList.SelectedItems.OfType<TaskListItem>().ToList();
-        MenuSyncStart.IsEnabled = selected.Count >= 2
-            && selected.All(s => !string.Equals(s.State, "Running", StringComparison.OrdinalIgnoreCase));
-        MenuMergeReport.IsEnabled = selected.Count >= 2;
-        MenuAddTaskByCapture.IsEnabled = !_capturing && !_silentCapturing; // 任一捕获进行中不可再发起（互斥）
-    }
-
-    /// <summary>同步启动选中的多个任务：先弹窗统一设置采集间隔/监控时长/数据保存方式（组内强制一致），
-    /// 再成组启动（统一节拍、时间戳严格同刻、同窗口共享一次抓树）。停止后可重新框选再同步启动。</summary>
-    private void MenuSyncStart_Click(object sender, RoutedEventArgs e)
-    {
-        var items = TaskList.SelectedItems.OfType<TaskListItem>().ToList();
-        if (items.Count < 2)
-        {
-            TxtStatus.Text = "同步启动需先选中至少 2 个任务（Ctrl/Shift 多选）";
-            return;
-        }
-        if (items.Any(s => string.Equals(s.State, "Running", StringComparison.OrdinalIgnoreCase)))
-        {
-            TxtStatus.Text = "选中任务里有正在运行的，请先停止后再同步启动";
-            return;
-        }
-
-        // 弹窗统一设置组参数（默认回填：间隔取组内最大配置值）
-        var dlg = new SyncStartOptionsDialog { Owner = this };
-        dlg.TxtIntervalValue.Text = items.Max(i => i.IntervalMs).ToString();
-        if (dlg.ShowDialog() != true || !dlg.Result.Confirmed)
-        {
-            TxtStatus.Text = "已取消同步启动";
-            return;
-        }
-        var opt = dlg.Result;
-
-        // ★ 同窗口冲突检测：组内任务的窗口若与"正在运行的其他独立任务"是同一窗口，
-        // 两路会并发抓同一窗口（UIA 服务端排队）互相拖慢、双方采样都变慢——警告但不阻止
-        var groupIds = items.Select(i => i.Config.Id).ToHashSet();
-        var groupHandles = new HashSet<long>();
-        foreach (var item in items)
-        {
-            var info = TargetResolver.Resolve(item.Config.Target);
-            if (info is not null) groupHandles.Add(info.Handle.ToInt64());
-        }
-        var conflicted = new List<string>();
-        foreach (var other in _taskItems.Where(t =>
-                     string.Equals(t.State, "Running", StringComparison.OrdinalIgnoreCase) && !groupIds.Contains(t.Config.Id)))
-        {
-            var host = _scheduler.GetHost(other.Config.Id);
-            if (host is not UiTreeMonitor.Hosting.ThreadHost th) continue;
-            var info = TargetResolver.Resolve(th.Task.Target);
-            if (info is not null && groupHandles.Contains(info.Handle.ToInt64()))
-                conflicted.Add(other.Name);
-        }
-        if (conflicted.Count > 0)
-            TxtStatus.Text = $"⚠ 独立任务 [{string.Join(", ", conflicted)}] 正在抓同一窗口，会与同步组互相拖慢——建议先停止它们再同步采集";
-
-        // 参数应用到全组（配置/落盘策略/列表显示一致——同步组"一定一致"）
-        foreach (var item in items)
-        {
-            item.Config.Timer.IntervalMs = opt.IntervalMs;
-            item.Config.TimeBox = opt.DurationSec > 0
-                ? new TimeBoxSpec { Boxes = new ITimeBoxSpec[] { new DurationTimeBoxSpec { Seconds = opt.DurationSec } } }
-                : new TimeBoxSpec();
-            item.IntervalMs = opt.IntervalMs;
-            item.DurationSec = opt.DurationSec;
-            _saver.SetPolicy(item.Config.Id, item.Name, new SavePolicy(opt.SaveBatchPoints, opt.SaveIntervalSec),
-                monitorTarget: item.MonitorProperty,
-                valueCount: item.Config.Extractors.Count > 0 ? item.Config.Extractors.Count : 1);
-        }
-
-        var (groupId, syncIndex) = _scheduler.StartSync(items.Select(i => i.Config.Id).ToList(),
-            intervalMs: opt.IntervalMs, durationSec: opt.DurationSec);
-        if (groupId is null)
-        {
-            TxtStatus.Text = "同步启动失败（需 ≥2 个线程模式任务且均未运行）";
-            return;
-        }
-        // 同组同色标识：组列色点 + "同步器N" 标签 + 行背景淡色（颜色按组序号循环取色）
-        var (dot, row) = SyncGroupBrushes(syncIndex);
-        foreach (var it in items)
-        {
-            it.SyncGroupTag = $"同步器{syncIndex}";
-            it.SyncGroupDotBrush = dot;
-            it.SyncGroupRowBrush = row;
-        }
-        foreach (var it in items) it.State = "Running";
-        var saveDesc = opt.SaveBatchPoints == int.MaxValue
-            ? $"每 {opt.SaveIntervalSec} 秒落盘" : $"每 {opt.SaveBatchPoints} 点落盘";
-        TxtStatus.Text = $"已同步启动 {items.Count} 个任务：统一 {opt.IntervalMs}ms 节拍" +
-                         $"{(opt.DurationSec > 0 ? $"、时长 {opt.DurationSec}s" : "、无限时长")}、{saveDesc}（严格同刻采样），" +
-                         $"组标识「同步器{syncIndex}」。多选后右键「合并导出数据报告」可导出到同一文件夹。";
-    }
-
-    // ==== 同步组配色：同组同色（组1绿、组2橙、组3蓝…循环），色点用实色、行背景用 ~16% 透明浅色 ====
-    private static readonly System.Windows.Media.Color[] SyncPalette =
-    {
-        System.Windows.Media.Color.FromRgb(0x2E, 0x9E, 0x44), // 绿
-        System.Windows.Media.Color.FromRgb(0xE8, 0x84, 0x2A), // 橙
-        System.Windows.Media.Color.FromRgb(0x3D, 0x78, 0xD8), // 蓝
-        System.Windows.Media.Color.FromRgb(0x9C, 0x4D, 0xC8), // 紫
-        System.Windows.Media.Color.FromRgb(0x1F, 0xA0, 0xA8), // 青
-        System.Windows.Media.Color.FromRgb(0xD8, 0x46, 0x7E), // 玫红
-    };
-
-    /// <summary>按组序号取（色点画刷, 行背景画刷）；序号循环取色。</summary>
-    private static (System.Windows.Media.SolidColorBrush Dot, System.Windows.Media.SolidColorBrush Row)
-        SyncGroupBrushes(int syncIndex)
-    {
-        var c = SyncPalette[(syncIndex - 1) % SyncPalette.Length];
-        var dot = new System.Windows.Media.SolidColorBrush(c);
-        var row = new System.Windows.Media.SolidColorBrush(
-            System.Windows.Media.Color.FromArgb(0x2A, c.R, c.G, c.B));
-        dot.Freeze();
-        row.Freeze();
-        return (dot, row);
-    }
-
-    /// <summary>合并导出多个任务的数据报告：一个总目录（当日数据目录下 merged_report_时刻），
-    /// 内含每任务子目录（data.csv/metadata.json/report.html）+ 全组合并走势图 merged_chart.png + summary.txt。
-    /// 同步组任务时间戳严格同刻，合并图时间轴精确对齐。</summary>
-    private void MenuMergeReport_Click(object sender, RoutedEventArgs e)
-    {
-        var items = TaskList.SelectedItems.OfType<TaskListItem>().ToList();
-        if (items.Count < 2)
-        {
-            TxtStatus.Text = "合并导出需先选中至少 2 个任务（Ctrl/Shift 多选）";
-            return;
-        }
-
-        _saver.FlushAll(); // 先落盘，与实时数据一致
-
-        // 收集各任务记录 + 组装合并图候选系列（每任务每值列一条线）
-        var seriesItems = new List<ChartSeriesItem>();
-        var seriesPoints = new Dictionary<int, List<(DateTime Ts, double V)>>();
-        var taskRecords = new List<(TaskListItem Item, List<SampleRecord> Records)>();
-        foreach (var item in items)
-        {
-            var host = _scheduler.GetHost(item.Config.Id);
-            var records = host is not null ? host.Records.ToList() : new List<SampleRecord>();
-            taskRecords.Add((item, records));
-            if (records.Count == 0) continue;
-            int n = item.Config.Extractors.Count > 0 ? item.Config.Extractors.Count : 1;
-
-            // 与实时落盘同规则切行：(时间戳, 值1..值N)
-            var rows = new List<(DateTime Ts, string?[] Vals)>();
-            for (int i = 0; i + n <= records.Count; i += n)
-            {
-                var vals = new string?[n];
-                for (int c = 0; c < n; c++) vals[c] = records[i + c].Value;
-                rows.Add((records[i].Timestamp, vals));
-            }
-
-            for (int c = 0; c < n; c++)
-            {
-                var pts = rows
-                    .Where(r => double.TryParse(r.Vals[c], NumberStyles.Float, CultureInfo.InvariantCulture, out _))
-                    .Select(r => (r.Ts, V: double.Parse(r.Vals[c]!, NumberStyles.Float, CultureInfo.InvariantCulture)))
-                    .ToList();
-                if (pts.Count < 2) continue; // 不可绘列不进候选
-                int col = seriesItems.Count;
-                seriesPoints[col] = pts;
-                seriesItems.Add(new ChartSeriesItem
-                {
-                    ColumnIndex = col,
-                    Key = $"{item.Name} · 值{c + 1}",
-                    IsNumeric = true,
-                    Selected = true,
-                    Legend = $"{item.Name}·值{c + 1}",
-                });
-            }
-        }
-
-        var withData = taskRecords.Where(t => t.Records.Count > 0).ToList();
-        if (withData.Count == 0)
-        {
-            MessageBox.Show(this, "选中任务均没有采样数据，无法导出。", "合并导出报告",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        // 总目录：当日数据目录下 merged_report_时刻
-        var dir = Path.Combine(TodayDataDir, $"merged_report_{DateTime.Now:HHmmss}");
-        Directory.CreateDirectory(dir);
-
-        // 合并走势图（有候选系列时弹窗让用户勾选；跳过/无数据则不出图）
-        string? mergedChartPath = null;
-        if (seriesItems.Count > 0)
-        {
-            var dlg = new ChartOptionsDialog(seriesItems) { Owner = this };
-            if (dlg.ShowDialog() == true && dlg.Result.Confirmed && dlg.Result.GenerateChart)
-            {
-                var series = new List<ChartSeries>();
-                foreach (var (index, _, legend) in dlg.Result.SelectedSeries)
-                    if (seriesPoints.TryGetValue(index, out var pts) && pts.Count > 0)
-                        series.Add(new ChartSeries(legend, pts));
-                if (series.Count > 0)
-                {
-                    try
-                    {
-                        mergedChartPath = Path.Combine(dir, "merged_chart.png");
-                        ChartImageRenderer.RenderPng(mergedChartPath, series,
-                            $"合并走势图（{series.Count} 条曲线 / {withData.Count} 个任务，时间轴同刻对齐）");
-                    }
-                    catch (Exception ex)
-                    {
-                        TxtStatus.Text = $"合并走势图生成失败（报告继续导出）: {ex.Message}";
-                        mergedChartPath = null;
-                    }
-                }
-            }
-        }
-
-        // 每任务独立子目录：data.csv / metadata.json / report.html（与单任务导出同款格式）
-        var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"UiTreeMonitor 合并导出报告");
-        sb.AppendLine($"导出时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}");
-        sb.AppendLine($"任务数: {withData.Count}（选中 {items.Count}，无数据任务已跳过）");
-        sb.AppendLine($"合并走势图: {(mergedChartPath is not null ? "merged_chart.png（同步组时间轴严格同刻对齐）" : "未生成（无可用数值列或用户跳过）")}");
-        sb.AppendLine();
-        sb.AppendLine("任务清单:");
-        foreach (var (item, records) in withData)
-        {
-            var subDir = Path.Combine(dir, SanitizeTaskName(item.Name));
-            try
-            {
-                _exporter.ExportAll(item.Name, item.Config.Id, item.Config, records,
-                    chartSourcePath: null, targetDir: subDir);
-                var ts = records.Select(r => r.Timestamp).ToList();
-                sb.AppendLine($"  [{item.Name}] 记录 {records.Count} 条 | {ts.Min():HH:mm:ss.fff} ~ {ts.Max():HH:mm:ss.fff} | 子目录 {SanitizeTaskName(item.Name)}\\");
-            }
-            catch (Exception ex)
-            {
-                sb.AppendLine($"  [{item.Name}] 导出失败: {ex.Message}");
-            }
-        }
-        File.WriteAllText(Path.Combine(dir, "summary.txt"), sb.ToString(), new System.Text.UTF8Encoding(true));
-
-        TxtStatus.Text = $"合并报告已导出到: {dir}";
-        MessageBox.Show(this,
-            $"合并报告已导出到：\n{dir}\n\n包含：每任务子目录（CSV/JSON/HTML）+ summary.txt" +
-            $"{(mergedChartPath is not null ? " + merged_chart.png（全组合并走势图）" : "")}",
-            "合并导出报告", MessageBoxButton.OK, MessageBoxImage.Information);
-    }
-
-    /// <summary>任务名转安全目录名（非法字符替换为下划线）。</summary>
-    private static string SanitizeTaskName(string name)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        return new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
-    }
-
-    /// <summary>启动采集：未启动（Idle）→ 首次启动；已停止（Stopped）→ 恢复采样。
-    /// 原同步组任务单独启动 = 脱离同步组，回到独立线程模式。</summary>
-    private void MenuStartTask_Click(object sender, RoutedEventArgs e)
-    {
-        if (TaskList.SelectedItem is not TaskListItem item) return;
-        if (string.Equals(item.State, "Running", StringComparison.OrdinalIgnoreCase)) return; // 已在运行
-        DetachFromSyncGroup(item);
-        if (string.Equals(item.State, "Idle", StringComparison.OrdinalIgnoreCase))
-            _scheduler.Start(item.Config.Id);
-        else
-            _scheduler.Resume(item.Config.Id);
-        item.State = "Running";
-        TxtStatus.Text = $"任务 [{item.Name}] 已启动采集（每 {item.IntervalMs}ms 采样一次）";
-    }
-
-    private void MenuStopTask_Click(object sender, RoutedEventArgs e)
-    {
-        if (TaskList.SelectedItem is not TaskListItem item) return;
-        _scheduler.RequestStop(item.Config.Id);
-        item.State = "Stopped";
-    }
-
-    private void MenuResumeTask_Click(object sender, RoutedEventArgs e)
-    {
-        if (TaskList.SelectedItem is not TaskListItem item) return;
-        DetachFromSyncGroup(item); // 原同步组任务单独继续 = 回独立模式（外部模式无协调器驱动，直接恢复会空转）
-        _scheduler.Resume(item.Config.Id);
-        item.State = "Running";
-        TxtStatus.Text = $"任务 [{item.Name}] 已恢复采样（独立模式）";
-    }
-
-    /// <summary>把任务从同步采集组脱离：清外部驱动标记与组色标识，后续独立线程模式运行。</summary>
-    private void DetachFromSyncGroup(TaskListItem item)
-    {
-        if (_scheduler.GetHost(item.Config.Id) is UiTreeMonitor.Hosting.ThreadHost th && th.Task.ExternallyDriven)
-            th.Task.ExternallyDriven = false;
-        item.SyncGroupTag = null;   // 清组标识（组列色点/标签、行背景淡色一并消失）
-        item.SyncGroupDotBrush = null;
-        item.SyncGroupRowBrush = null;
-    }
-
-    private void MenuRemoveTask_Click(object sender, RoutedEventArgs e)
-    {
-        if (TaskList.SelectedItem is not TaskListItem item) return;
-
-        // 有采样数据时先询问是否导出报告（移除后内存记录即销毁，只剩实时落盘的 CSV）
-        var host = _scheduler.GetHost(item.Config.Id);
-        var records = host is not null ? host.Records.ToList() : new List<SampleRecord>();
-        if (records.Count > 0)
-        {
-            var answer = MessageBox.Show(this,
-                $"任务 [{item.Name}] 有 {records.Count} 条采样数据。\n移除前是否导出报告（CSV/JSON/HTML）？",
-                "导出报告", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (answer == MessageBoxResult.Cancel) { TxtStatus.Text = "已取消移除任务"; return; }
-            if (answer == MessageBoxResult.Yes)
-            {
-                _saver.FlushAll(); // 先落盘，报告与实时数据一致
-                try
-                {
-                    _exporter.ExportAll(item.Config.Name, item.Config.Id, item.Config, records,
-                        chartSourcePath: null);
-                }
-                catch { /* 导出失败不阻止移除 */ }
-            }
-        }
-
-        _scheduler.Remove(item.Config.Id);
-        _configStore.Delete(item.Config.Id);
-        _saver.RemoveTask(item.Config.Id); // 写出剩余数据并注销
-        _taskItems.Remove(item);
-        StopValueRefreshTimer(item.Config.Id);
-        TxtStatus.Text = $"任务 [{item.Name}] 已移除，数据已落盘";
-    }
-
-    /// <summary>右键任务行：只读打开"监控配置"弹窗（与添加监控弹窗同款，全部编辑与"确定添加"禁用）。</summary>
-    private void MenuViewTask_Click(object sender, RoutedEventArgs e)
-    {
-        if (TaskList.SelectedItem is not TaskListItem item) return;
-        var dlg = new AddMonitorDialog(item.MonitorProperty, item.TargetProcessName, _settings.ExtractMarker,
-            item.CurrentValue, viewItem: item, savePolicy: _saver.GetPolicy(item.Config.Id))
-        { Owner = this };
-        dlg.ShowDialog();
-    }
-
-    private void MenuExportTask_Click(object sender, RoutedEventArgs e) => ExportSelectedTask();
-
-    /// <summary>导出选中任务报告（CSV/JSON/HTML + 走势图 PNG：一图多线、可选系列、自定义图例）。</summary>
-    private void ExportSelectedTask()
-    {
-        if (TaskList.SelectedItem is not TaskListItem item)
-        {
-            TxtStatus.Text = "请先选中一个任务";
-            return;
-        }
-        _saver.FlushAll(); // 先把内存缓冲写盘，报告与实时数据一致
-        var host = _scheduler.GetHost(item.Config.Id);
-        var records = host is not null ? host.Records.ToList() : new List<SampleRecord>();
-        if (records.Count == 0)
-        {
-            MessageBox.Show("该任务还没有采样数据，无法导出。", "导出报告",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        var (cancelled, chartPath) = BuildChartPngIfWanted(item, records);
-        if (cancelled)
-        {
-            TxtStatus.Text = "已取消导出";
-            return;
-        }
-
-        try
-        {
-            var files = _exporter.ExportAll(item.Config.Name, item.Config.Id, item.Config,
-                records, chartPath);
-            TxtStatus.Text = $"已导出：{string.Join(" | ", files)}";
-            MessageBox.Show($"报告已导出到：\n{string.Join("\n", files)}", "导出完成",
-                MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        catch (Exception ex)
-        {
-            TxtStatus.Text = $"导出失败: {ex.Message}";
-        }
-        finally
-        {
-            if (chartPath is not null)
-                try { File.Delete(chartPath); } catch { /* 临时文件清理失败可忽略 */ }
-        }
-    }
-
-    /// <summary>
-    /// 检测各值列是否可绘制（≥2 个可解析数值点），可绘则弹窗让用户勾选系列、修改图例，
-    /// 渲染 PNG 到临时文件。返回 (是否取消整个导出, PNG 路径或 null)。
-    /// </summary>
-    private (bool Cancelled, string? ChartPath) BuildChartPngIfWanted(TaskListItem item, List<SampleRecord> records)
-    {
-        int n = item.Config.Extractors.Count > 0 ? item.Config.Extractors.Count : 1;
-
-        // 与实时落盘同规则切行：(时间戳, 值1..值N)
-        var rows = new List<(DateTime Ts, string?[] Vals)>();
-        for (int i = 0; i + n <= records.Count; i += n)
-        {
-            var vals = new string?[n];
-            for (int c = 0; c < n; c++) vals[c] = records[i + c].Value;
-            rows.Add((records[i].Timestamp, vals));
-        }
-
-        // 每列统计可解析数值点数
-        var numericCounts = new int[n];
-        foreach (var (_, vals) in rows)
-            for (int c = 0; c < n; c++)
-                if (double.TryParse(vals[c], NumberStyles.Float, CultureInfo.InvariantCulture, out _))
-                    numericCounts[c]++;
-
-        if (!numericCounts.Any(c => c >= 2))
-        {
-            TxtStatus.Text = "未检测到可绘图的数值列（时间戳/值1 均需数值且≥2个点），仅导出数据";
-            return (false, null);
-        }
-
-        // 弹窗：勾选要画的曲线 + 编辑图例（非数值列禁选）
-        var seriesItems = Enumerable.Range(0, n).Select(c => new ChartSeriesItem
-        {
-            ColumnIndex = c,
-            Key = $"值{c + 1}",
-            IsNumeric = numericCounts[c] >= 2,
-            Selected = numericCounts[c] >= 2,   // 数值列默认全选
-            Legend = $"值{c + 1}",
-        }).ToList();
-
-        var dlg = new ChartOptionsDialog(seriesItems) { Owner = this };
-        if (dlg.ShowDialog() != true || !dlg.Result.Confirmed)
-            return (true, null);
-        if (!dlg.Result.GenerateChart)
-            return (false, null);
-
-        // 组装选中系列（跳过该列不可解析的点）
-        var series = new List<ChartSeries>();
-        foreach (var (index, _, legend) in dlg.Result.SelectedSeries)
-        {
-            var pts = rows
-                .Where(r => double.TryParse(r.Vals[index], NumberStyles.Float, CultureInfo.InvariantCulture, out _))
-                .Select(r => (r.Ts, V: double.Parse(r.Vals[index]!, NumberStyles.Float, CultureInfo.InvariantCulture)))
-                .ToList();
-            if (pts.Count > 0)
-                series.Add(new ChartSeries(legend, pts));
-        }
-        if (series.Count == 0)
-            return (false, null);
-
-        try
-        {
-            var tmp = Path.Combine(Path.GetTempPath(), $"uitm_chart_{Guid.NewGuid():N}.png");
-            ChartImageRenderer.RenderPng(tmp, series, item.Name);
-            return (false, tmp);
-        }
-        catch (Exception ex)
-        {
-            TxtStatus.Text = $"走势图生成失败（仅导出数据）: {ex.Message}";
-            return (false, null);
-        }
-    }
-
-    /// <summary>启动所有任务：Idle → 首次启动；Stopped/其他非运行态 → 恢复采样；Running 跳过。</summary>
-    private void BtnStartAllTasks_Click(object sender, RoutedEventArgs e)
-    {
-        if (_taskItems.Count == 0)
-        {
-            TxtStatus.Text = "当前没有监控任务";
-            return;
-        }
-        int started = 0;
-        foreach (var item in _taskItems)
-        {
-            if (string.Equals(item.State, "Running", StringComparison.OrdinalIgnoreCase)) continue; // 已在运行
-            if (string.Equals(item.State, "Idle", StringComparison.OrdinalIgnoreCase))
-                _scheduler.Start(item.Config.Id);
-            else
-                _scheduler.Resume(item.Config.Id);
-            item.State = "Running";
-            started++;
-        }
-        TxtStatus.Text = started == 0
-            ? "全部任务均在运行中，无需启动"
-            : $"已启动 {started} 个任务（共 {_taskItems.Count} 个）";
-    }
-
-    /// <summary>统计当前有采样数据的任务数（用于批量操作前的导出询问）。</summary>
-    private int CountTasksWithData()
-        => _taskItems.Count(item => _scheduler.GetHost(item.Config.Id)?.Records.Count > 0);
-
-    /// <summary>
-    /// 批量导出所有有数据的任务报告（CSV/JSON/HTML，不弹数据图选项）。
-    /// 返回成功导出的任务数；单任务失败跳过继续。
-    /// </summary>
-    private int ExportAllTasksWithData()
-    {
-        int exported = 0;
-        foreach (var item in _taskItems.ToList())
-        {
-            var host = _scheduler.GetHost(item.Config.Id);
-            var records = host is not null ? host.Records.ToList() : new List<SampleRecord>();
-            if (records.Count == 0) continue;
-            try
-            {
-                _exporter.ExportAll(item.Config.Name, item.Config.Id, item.Config, records,
-                    chartSourcePath: null);
-                exported++;
-            }
-            catch { /* 单任务导出失败不中断批量 */ }
-        }
-        return exported;
-    }
-
-    /// <summary>批量操作（停止/移除所有）前询问是否先导出报告。返回 false=用户取消操作。</summary>
-    private bool AskExportBeforeBulkAction(string actionName)
-    {
-        int withData = CountTasksWithData();
-        if (withData == 0) return true; // 无数据无需询问导出，直接执行
-
-        var answer = MessageBox.Show(this,
-            $"即将{actionName}全部任务，其中 {withData} 个任务有采样数据。\n是否先导出这些任务的报告（CSV/JSON/HTML）？",
-            "导出报告", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-        if (answer == MessageBoxResult.Cancel) return false;
-        if (answer == MessageBoxResult.Yes)
-        {
-            _saver.FlushAll(); // 先落盘，报告与实时数据一致
-            int exported = ExportAllTasksWithData();
-            MessageBox.Show(this, $"已导出 {exported} 个任务的报告到数据目录。", "导出完成",
-                MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        return true;
-    }
-
-    private void BtnStopAllTasks_Click(object sender, RoutedEventArgs e)
-    {
-        if (!AskExportBeforeBulkAction("停止")) { TxtStatus.Text = "已取消停止全部任务"; return; }
-        _scheduler.RequestStopAll();
-        foreach (var item in _taskItems) item.State = "Stopped";
-        TxtStatus.Text = $"已停止全部任务（{_taskItems.Count} 个）";
-    }
-
-    private void BtnRemoveAllTasks_Click(object sender, RoutedEventArgs e)
-    {
-        if (_taskItems.Count == 0) return;
-        if (!AskExportBeforeBulkAction("移除")) { TxtStatus.Text = "已取消移除全部任务"; return; }
-        var count = _taskItems.Count;
-        foreach (var item in _taskItems.ToList())
-        {
-            _scheduler.Remove(item.Config.Id);
-            _configStore.Delete(item.Config.Id);
-            _saver.RemoveTask(item.Config.Id); // 写出剩余数据并注销
-            StopValueRefreshTimer(item.Config.Id);
-        }
-        _taskItems.Clear();
-        TxtStatus.Text = $"已移除全部任务（{count} 个），剩余数据已落盘";
-    }
-
     /// <summary>打开数据保存文件夹（不存在则新建，默认当日子目录）。</summary>
     private void BtnOpenDataDir_Click(object sender, RoutedEventArgs e)
     {
@@ -3012,15 +1835,5 @@ public partial class MainWindow : Window
         _settings.Save(SettingsFilePath);
         var modeText = _settings.RecordMode == "input" ? "鼠标键盘动作（坐标回放）" : "UIA 事件（语义回放）";
         TxtStatus.Text = $"设置已保存：截取字符 = {_settings.ExtractMarker}；录制模式 = {modeText}（下次开始录制生效）";
-    }
-
-    private void LoadSavedTasks()
-    {
-        foreach (var cfg in _configStore.LoadAll())
-        {
-            var item = new TaskListItem { Config = cfg, State = "Idle", SampleCount = 0 };
-            _taskItems.Add(item);
-            // 不自动启动，仅展示
-        }
     }
 }
