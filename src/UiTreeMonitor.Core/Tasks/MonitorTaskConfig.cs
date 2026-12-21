@@ -34,6 +34,12 @@ public sealed class MonitorTarget
     /// 结构变化（增删兄弟节点）导致路径失效时自动降级为属性匹配。</summary>
     public string? ElementPath { get; set; }
 
+    /// <summary>重启认亲锚（2026-12-21 拍板）：ProcessId 失效（目标重启）时，在**同进程名**的可见
+    /// 顶层窗里按 ExpectedTitle 精确认亲——恰好一个命中才采纳，0 个或多个（同名多实例/标题漂移）
+    /// 仍返回 null：不稀释"宁漏勿错"。捕获 spec v3 已持久化 proc/title，回放端（RunMonitorStepTask）填入。</summary>
+    public string? RestartFallbackProc { get; set; }
+    public string? ExpectedTitle { get; set; }
+
     public override string ToString() => $"{Kind}:{Value}";
 }
 

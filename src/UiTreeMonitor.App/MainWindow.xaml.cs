@@ -1102,7 +1102,14 @@ public partial class MainWindow : Window
         var b = r.BoundingRectangle;
         var rect = b is { } rect2 && rect2.Width > 0 && rect2.Height > 0
             ? $"{rect2.Left},{rect2.Top},{rect2.Right},{rect2.Bottom}" : "";
+        // ★ v2 逐层身份补建（2026-12-21 根因分析拍板）：rid 随元素重建/目标重启必然失效，rid-only
+        //   捕获 spec 重启后回放必死（一致性E2E 五连失败实锤）——补 title/path/sig 后回放走
+        //   path+sig 通道逐层认亲，rid 降级为加速锚。补建失败 → 降级 rid-only（与旧行为一致）。
+        var v2 = RecordingPanel.TryBuildCaptureV2Parts(r.X, r.Y, r.RuntimeId!);
+        var v2Part = v2 is { } v
+            ? $"|title={Uri.EscapeDataString(v.title ?? "")}|path={v.path}|sig={v.sig}" : "";
         return $"spec:v3|route=structure|proc={Uri.EscapeDataString(r.ProcessName ?? "")}|pid={r.ProcessId}" +
+               v2Part +
                $"|rid={r.RuntimeId}" +
                $"|autoId={Uri.EscapeDataString(r.AutomationId ?? "")}" +
                $"|name={Uri.EscapeDataString(r.Name ?? "")}|type={r.ControlType}" +
@@ -1565,6 +1572,10 @@ public partial class MainWindow : Window
         var target = f.Pid != 0
             ? new MonitorTarget { Kind = TargetKind.ProcessId, Value = f.Pid.ToString() }
             : new MonitorTarget { Kind = TargetKind.Process, Value = f.Proc };
+        // ★ 重启认亲锚（2026-12-21 拍板）：pid 失效后 TargetResolver 按"同进程名+标题唯一"找回窗口
+        //   （spec v3 捕获链已持久化 proc/title）；歧义仍拒绝，宁漏勿错不变
+        target.RestartFallbackProc = string.IsNullOrEmpty(f.Proc) ? null : f.Proc;
+        target.ExpectedTitle = string.IsNullOrEmpty(f.Title) ? null : f.Title;
         // spec 内的结构路径（层级序号）+ 属性约束：与"添加监控任务"同一套定位兜底链
         target.ElementPath = f.Path is { Length: > 0 } ? string.Join("/", f.Path) : null;
         target.ElementName = string.IsNullOrEmpty(f.Name) ? null : f.Name;
