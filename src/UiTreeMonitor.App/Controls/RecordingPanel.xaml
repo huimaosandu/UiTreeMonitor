@@ -7,29 +7,48 @@
     <UserControl.Resources>
         <!-- 必须先于 TreeView 的 StaticResource 引用定义（定义在 TreeView.Resources 内会因解析顺序找不到） -->
         <HierarchicalDataTemplate x:Key="StepTemplate" ItemsSource="{Binding Children}">
-            <StackPanel Orientation="Horizontal">
-                <StackPanel.Style>
-                    <Style TargetType="StackPanel">
-                        <Style.Triggers>
-                            <!-- Shift 范围多选行：淡蓝背景 -->
-                            <DataTrigger Binding="{Binding IsMultiSelected}" Value="True">
-                                <Setter Property="Background" Value="#3399D1FF"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </StackPanel.Style>
-                <!-- 步骤序号（1、2、3…；子步骤 1.1、1.2） -->
-                <TextBlock Text="{Binding IndexText}" Foreground="#996515" FontSize="11" FontWeight="Bold"
-                           MinWidth="18" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                <TextBlock Text="⏸ " Foreground="#CC0000" FontWeight="Bold"
-                           Visibility="{Binding DisabledMark}"/>
-                <TextBlock Text="{Binding DisplayText}" VerticalAlignment="Center"
-                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="  " />
-                <!-- 灰色运行结果默认缩略（60 字符截断在 StepVm.Detail），全文看日志栏或右键"复制结果" -->
-                <TextBlock Text="{Binding Detail}" Foreground="#888888" FontSize="11" VerticalAlignment="Center"
-                           MaxWidth="560" TextTrimming="CharacterEllipsis"/>
-            </StackPanel>
+            <Grid>
+                <!-- 选中行虚线框：背景保持透明，不遮盖行上的回放状态色（红/绿/橙/黄）；
+                     虚线用 Rectangle 描边（Border 不支持虚线），跟随 TreeViewItem.IsSelected 显隐 -->
+                <Rectangle Stroke="#2563EB" StrokeThickness="1.2" StrokeDashArray="2 2"
+                           RadiusX="3" RadiusY="3" Fill="Transparent"
+                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                           Margin="-4,-1,-4,-1">
+                    <Rectangle.Style>
+                        <Style TargetType="Rectangle">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Rectangle.Style>
+                </Rectangle>
+                <StackPanel Orientation="Horizontal">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <!-- Shift 范围多选行：淡蓝背景 -->
+                                <DataTrigger Binding="{Binding IsMultiSelected}" Value="True">
+                                    <Setter Property="Background" Value="#3399D1FF"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <!-- 步骤序号（1、2、3…；子步骤 1.1、1.2） -->
+                    <TextBlock Text="{Binding IndexText}" Foreground="#996515" FontSize="11" FontWeight="Bold"
+                               MinWidth="18" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="⏸ " Foreground="#CC0000" FontWeight="Bold"
+                               Visibility="{Binding DisabledMark}"/>
+                    <TextBlock Text="{Binding DisplayText}" VerticalAlignment="Center"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="  " />
+                    <!-- 灰色运行结果默认缩略（60 字符截断在 StepVm.Detail），全文看日志栏或右键"复制结果" -->
+                    <TextBlock Text="{Binding Detail}" Foreground="#888888" FontSize="11" VerticalAlignment="Center"
+                               MaxWidth="560" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
         </HierarchicalDataTemplate>
     </UserControl.Resources>
     <Grid>
@@ -108,6 +127,12 @@
                   PreviewMouseLeftButtonDown="TvSteps_PreviewMouseLeftButtonDown"
                   PreviewKeyDown="TvSteps_PreviewKeyDown"
                   MouseRightButtonUp="TvSteps_MouseRightButtonUp">
+            <!-- 关掉系统默认选中高亮（整行蓝底/失焦灰底会盖住回放状态色）：
+                 选中指示改由 StepTemplate 里的虚线框承担（背景透明） -->
+            <TreeView.Resources>
+                <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="Transparent"/>
+                <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="Transparent"/>
+            </TreeView.Resources>
             <TreeView.ItemContainerStyle>
                 <Style TargetType="TreeViewItem">
                     <Setter Property="IsExpanded" Value="True"/>
