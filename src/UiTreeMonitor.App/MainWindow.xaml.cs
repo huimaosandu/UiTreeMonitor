@@ -699,27 +699,9 @@ public partial class MainWindow : Window
             try { HollowHighlightDriver.GetDefaultInstance().SetSnapshotIcon("\uF3A6"); } catch { /* 忽略 */ }
             if (solo) StopSilentCapture();     // 仅为截图启动的捕获（非录制中）用完即停
         };
-        // ★ 注入监控采样步骤捕获通道（右键"插入监控采样"用）：与触发器共用蓝框烧杯——
-        //   录制中裸点烧杯默认=监控采样步骤（工单②"同根同源"），触发器改为仅右键显式入口
-        RecordingPanel.StartMonitorCapture = () =>
-        {
-            if (!_silentCapturing) StartSilentCapture();
-            // 后发起者优先（共用蓝框烧杯）：退出触发器/截图拾取并还原烧杯图标
-            _triggerPicking = false;
-            if (_screenshotPicking)
-            {
-                _screenshotPicking = false;
-                _screenshotPickSolo = false;
-                try { HollowHighlightDriver.GetDefaultInstance().SetSnapshotIcon(""); } catch { /* 忽略 */ }
-            }
-            return true;
-        };
-        RecordingPanel.StopMonitorCapture = () =>
-        {
-            StopSilentCapture();               // 右键插入且未录制时用完即停（录制中 solo=false 不会走到这）
-        };
-        // ★ 注入监控采样步骤回放执行通道：注册真实监控任务（同"添加监控任务"管线）→ 等到期 → 返回摘要
-        RecordingPanel.MonitorStepRun = RunMonitorStepTask;
+        // ★ 监控采样步骤无独立捕获/执行注入通道（2026-12-21 拍板）：录制中裸点蓝框烧杯=监控采样步骤
+        //   （OnCaptureResult 监控分叉）；右键"插入监控采样"入口删除，烧杯是唯一入口；
+        //   回放执行并入 Core Runner 单拍直读（读值同款 TryReadProperty），不再注册监控任务
         RecordingPanel.GetExtractMarker = () => _settings.ExtractMarker;
         RecordingPanel.RecordingStateChanged += (recording) =>
         {
@@ -1044,8 +1026,8 @@ public partial class MainWindow : Window
                 return;
             }
 
-            // ★ 监控分叉（默认语义）：右键"插入监控采样"拾取中，或录制中裸点烧杯
-            //   = 监控采样步骤目标选定：弹配置 → 插入步骤树（录制不中断）
+            // ★ 监控分叉（录制中裸点烧杯=监控采样步骤，唯一入口）：目标选定 → 弹配置
+            //   （属性/提取规则/存入变量）→ 插入步骤树（录制不中断）
             var mr = _lastHoverResult;
             _detailsLocked = true;
             if (mr is null || !mr.IsValid)
@@ -1068,7 +1050,7 @@ public partial class MainWindow : Window
                 var pickSample = pickOptions.FirstOrDefault(o => o.Name == pickDefaultProp)?.Value is { Length: > 0 } pv
                     ? pv : mr.Name;
                 var pickDlg = new AddMonitorDialog(pickDefaultProp, mr.ProcessName ?? "", _settings.ExtractMarker, pickSample,
-                    nameExists: TaskNameExists, targetOptions: pickOptions, stepMode: true) { Owner = this };
+                    targetOptions: pickOptions, stepMode: true) { Owner = this };
                 // ★ spec 延迟到确认后构建：v2 逐层身份补建要在目标窗口子树按 rid 精确走一遍（数百次跨进程
                 //   COM 往返），弹窗前同步做=开窗卡顿（2026-12-21 用户实测"弹窗太慢"）；弹窗只依赖
                 //   Details 面板缓存，不需要 spec
@@ -1076,23 +1058,20 @@ public partial class MainWindow : Window
                 {
                     var spec = BuildSpecFromCapture(mr);
                     Log($"[MONITOR-PICK] beaker on '{name}' → spec={Trunc(spec, 80)}");
+                    // 单拍语义（2026-12-21 拍板）：步骤只带 属性/提取规则；读到的值存 node.VarName，
+                    // 重复采样由外层 循环/定时器 控制——不再注册监控任务
                     var monitor = new Core.Models.MonitorStepSpec
                     {
                         ElementSpec = spec,
                         ElementName = name,
                         Property = pickDlg.MonitorProperty,
-                        IntervalMs = pickDlg.IntervalMs,
-                        DurationSec = pickDlg.DurationSec,
                         Extractors = pickDlg.Extractors.ToList(),
-                        TaskName = pickDlg.TaskName,
-                        // 新捕获的监控步骤默认走直读路线（真节拍）；同步截图默认关（JSON/编辑器可开）
-                        LiveRead = true,
                     };
-                    RecordingPanel.OnMonitorElementCaptured(spec, name, monitor);
+                    RecordingPanel.OnMonitorElementCaptured(spec, name, monitor, pickDlg.VarName);
                 }
                 else
                 {
-                    RecordingPanel.OnMonitorElementCaptured("", name, null);
+                    RecordingPanel.OnMonitorElementCaptured("", name, null, "");
                 }
             }
             finally
@@ -1553,118 +1532,6 @@ public partial class MainWindow : Window
     /// 用户在示例上圈 @@ 提取标记，圈的是数字本身（"Value = @@678.378@@" 多绕一层还混入非值文本）。</summary>
     private static string StripPropPrefix(string name, string full) =>
         full.StartsWith(name + " = ", StringComparison.Ordinal) ? full[(name.Length + 3)..] : full;
-
-    /// <summary>回放监控任务名唯一化：与已注册监控任务重名时追加序号（添加监控弹窗内重名校验的回放侧对等物）。</summary>
-    private string UniqueMonitorTaskName(string baseName)
-    {
-        if (!TaskNameExists(baseName)) return baseName;
-        for (var i = 2; ; i++)
-            if (!TaskNameExists($"{baseName}({i})")) return $"{baseName}({i})";
-    }
-
-    /// <summary>回放监控采样步骤的执行通道（RecordingPanel.MonitorStepRun 注入 Runner）：按步骤配置注册
-    /// 真实监控任务（与回放数据同一 Register/落盘通道；步骤本身是单个原子步骤，采样循环在任务内部，
-    /// 不展开为循环体）。阻塞等任务到期（时长在 TimeBox——到期任务自身 Completed）→ 返回摘要；
-    /// 终态后自动清理（写出剩余数据并移除任务——监控列表已删除，无处显示/手动移除）。
-    /// 回放停止（token 取消）→ 停掉监控任务并抛 OperationCanceledException（Runner 记为取消，不误报失败）。</summary>
-    private string RunMonitorStepTask(Core.Models.MonitorStepSpec m, System.Threading.CancellationToken ct)
-    {
-        var f = SpecV2.Parse(m.ElementSpec);
-        // fail-closed：结构路径与属性约束全空 = 回放端无从定位（捕获侧保证 spec 有效，这里防御空 spec）
-        if (!f.HasPathSig && string.IsNullOrEmpty(f.Name) && string.IsNullOrEmpty(f.AutomationId))
-            throw new InvalidOperationException($"监控采样步骤的目标定位无效：{Trunc(m.ElementSpec, 80)}");
-
-        // 完全信任录制配置，不再钳制下限（旧 Max(100,…) 会静默改写任务文件里的间隔——
-        // E2E 实测录制 50ms 被抬到 100ms，拍距问题实为配置改写非性能）。间隔小于每拍工作量时
-        // 会持续跳拍，由采集端现有"超过间隔"警告在任务日志暴露，数据不造假
-        var interval = m.IntervalMs;
-        var baseName = string.IsNullOrWhiteSpace(m.TaskName)
-            ? $"回放-{m.ElementName}-{m.Property.Replace('.', '-')}" : m.TaskName.Trim();
-        var name = Dispatcher.Invoke(() => UniqueMonitorTaskName(baseName));
-
-        // 目标锚点：spec 带 pid 时按 pid 精确锚定窗口——proc=python 这类同名进程（本机实测 4 个）
-        // 按枚举序首个命中会采错窗口（E2E 实测：抓到 1 节点覆盖层 → 全程 0 点）；
-        // pid 失效（目标重启）时 Resolve 返回 null，任务日志可见，不静默换窗（宁漏勿错）
-        var target = f.Pid != 0
-            ? new MonitorTarget { Kind = TargetKind.ProcessId, Value = f.Pid.ToString() }
-            : new MonitorTarget { Kind = TargetKind.Process, Value = f.Proc };
-        // ★ 重启认亲锚（2026-12-21 拍板）：pid 失效后 TargetResolver 按"同进程名+标题唯一"找回窗口
-        //   （spec v3 捕获链已持久化 proc/title）；歧义仍拒绝，宁漏勿错不变
-        target.RestartFallbackProc = string.IsNullOrEmpty(f.Proc) ? null : f.Proc;
-        target.ExpectedTitle = string.IsNullOrEmpty(f.Title) ? null : f.Title;
-        // spec 内的结构路径（层级序号）+ 属性约束：与"添加监控任务"同一套定位兜底链
-        target.ElementPath = f.Path is { Length: > 0 } ? string.Join("/", f.Path) : null;
-        target.ElementName = string.IsNullOrEmpty(f.Name) ? null : f.Name;
-        target.ElementAutomationId = string.IsNullOrEmpty(f.AutomationId) ? null : f.AutomationId;
-        target.ElementControlType = string.IsNullOrEmpty(f.ControlType) ? null : f.ControlType;
-
-        var config = new MonitorTaskConfig
-        {
-            Name = name,
-            Target = target,
-            Properties = new[] { m.Property },
-            Timer = new TimerSpec { IntervalMs = interval },
-            // 时长进 TimeBox：到期任务自身 Complete（与"添加监控任务"到期修复后同一契约，UI 不代管到期）
-            TimeBox = new TimeBoxSpec { Boxes = new ITimeBoxSpec[] { new DurationTimeBoxSpec { Seconds = m.DurationSec } } },
-            OutputDirectory = TodayDataDir,
-            Extractors = m.Extractors.ToArray(),
-            // 直读路线 + 同步截图槽（watch 式契约：首拍全树锚定 → 每拍直读缓存元素，真节拍；截图与采样同拍零相位差）
-            LiveRead = m.LiveRead,
-            SyncScreenshotEveryN = m.SyncScreenshotEveryN,
-            SyncScreenshotDir = string.IsNullOrWhiteSpace(m.SyncScreenshotDir) ? "" : m.SyncScreenshotDir.Trim(),
-            SyncScreenshotElementPath = m.SyncScreenshotElementPath,
-            SyncScreenshotElementName = m.SyncScreenshotElementName,
-            SyncScreenshotElementAutomationId = m.SyncScreenshotElementAutomationId,
-            SyncScreenshotElementControlType = m.SyncScreenshotElementControlType,
-            // 定时触发：立即首采 + 每隔 intervalMs 重复（ImmediateTriggerSpec 只触发一次，任务会停在首次采样后空转）
-            Trigger = new ScheduleTriggerSpec { Repeat = true, RepeatIntervalMs = interval },
-        };
-
-        // 注册落盘策略：默认 每10点 或 每5秒（先到先写）批量写 CSV——回放生成的数据与实时落盘同一通道
-        _saver.SetPolicy(config.Id, name, new SavePolicy(10, 5),
-            monitorTarget: m.Property, valueCount: m.Extractors.Count > 0 ? m.Extractors.Count : 1);
-        _scheduler.Register(config, start: true);
-        Log($"[REC-MONITOR] 回放注册监控任务 [{name}]：{m.Property} 每 {interval}ms × {m.DurationSec}s → {TodayDataDir}");
-
-        var host = _scheduler.GetHost(config.Id)
-            ?? throw new InvalidOperationException($"监控任务 [{name}] 注册后未找到运行宿主");
-        // 数据落盘管线：采样事件直接进 saver 内存缓冲（后台批量写盘），不经 UI（监控任务列表已删除）
-        host.SampleTaken += (_, ev) => _saver.Enqueue(config.Id, name, ev.Sample.Records);
-
-        string summary;
-        try
-        {
-            // 阻塞等待终态：到期=Completed；出错=Error；意外停止=Stopped（如回放被用户取消）
-            while (true)
-            {
-                var state = host.State;
-                if (state is TaskRunState.Completed or TaskRunState.Stopped or TaskRunState.Error) break;
-                if (ct.IsCancellationRequested)
-                {
-                    _scheduler.RequestStop(config.Id);
-                    ct.ThrowIfCancellationRequested(); // OperationCanceledException → Runner 记为取消
-                }
-                System.Threading.Thread.Sleep(200);
-            }
-            if (host.State == TaskRunState.Error)
-                throw new InvalidOperationException($"监控任务 [{name}] 运行出错（详见日志）");
-
-            // 0 点 = 整个时长里一次都没定位到目标（窗口锚点失效/元素匹配落空）——明确告警，不以"完成"掩盖空数据
-            var points = host.Records.Count;
-            summary = points == 0
-                ? $"监控采样完成 [{name}]：共 0 点（{m.DurationSec}s × {interval}ms）⚠ 未采到任何数据——目标窗口未命中（目标重启后 pid 失效或元素不匹配）"
-                : $"监控采样完成 [{name}]：共 {points} 点（{m.DurationSec}s × {interval}ms），数据落 {TodayDataDir}";
-        }
-        finally
-        {
-            // 监控列表已删除，任务无处显示也无法手动移除：终态（或回放取消）即清理——
-            // 写出剩余缓冲数据并注销落盘策略、移除调度器宿主（步骤任务生命周期=步骤时长，数据已实时落 CSV）
-            _saver.RemoveTask(config.Id);
-            _scheduler.Remove(config.Id);
-        }
-        Log($"[REC-MONITOR] {summary}");
-        return summary;
-    }
 
     /// <summary>Patterns 区域 "Actions..." 按钮点击：打开 Action 执行对话框。</summary>
     private void PatternAction_Click(object sender, RoutedEventArgs e)

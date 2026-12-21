@@ -63,10 +63,21 @@
                              Height="28" VerticalContentAlignment="Center" FontSize="13"/>
                 </Grid>
 
+                <!-- 存入变量（仅步骤模式显示）：单拍读到并提取的值存进该变量，后续步骤以 {变量} 引用 -->
+                <Grid x:Name="GridVarName" Margin="0,0,0,10" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="90"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="存入变量：" VerticalAlignment="Center"/>
+                    <TextBox x:Name="TxtVarName" Grid.Column="1" Height="28" VerticalContentAlignment="Center"
+                             ToolTip="读到的值（按提取规则处理后）存入该任务变量，后续步骤以 {变量名} 引用；须字母/下划线开头，仅字母数字下划线"/>
+                </Grid>
+
                 <Separator Margin="0,0,0,12"/>
 
-                <!-- 采集间隔：数字 + 单位 -->
-                <Grid Margin="0,0,0,10">
+                <!-- 采集间隔：数字 + 单位（仅任务模式；步骤模式为单拍语义，间隔随外部循环） -->
+                <Grid x:Name="GridInterval" Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="90"/>
                         <ColumnDefinition Width="110"/>
@@ -75,7 +86,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="采集间隔：" VerticalAlignment="Center"/>
                     <TextBox x:Name="TxtIntervalValue" Grid.Column="1" Height="28" VerticalContentAlignment="Center"
-                             Text="500" ToolTip="最小 100ms"/>
+                             Text="500" ToolTip="采样间隔（ms/s/min/h）"/>
                     <ComboBox x:Name="CmbIntervalUnit" Grid.Column="2" Margin="6,0,0,0" Width="70" Height="28"
                               SelectedIndex="0" VerticalContentAlignment="Center">
                         <ComboBoxItem Content="ms" Tag="1"/>
@@ -83,12 +94,10 @@
                         <ComboBoxItem Content="min" Tag="60000"/>
                         <ComboBoxItem Content="h" Tag="3600000"/>
                     </ComboBox>
-                    <TextBlock Grid.Column="3" Text="（最小 100ms）" VerticalAlignment="Center" Margin="8,0,0,0"
-                               Foreground="#999999" FontSize="12"/>
                 </Grid>
 
-                <!-- 监控时长：数字 + 单位 -->
-                <Grid Margin="0,0,0,10">
+                <!-- 监控时长：数字 + 单位（仅任务模式） -->
+                <Grid x:Name="GridDuration" Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="90"/>
                         <ColumnDefinition Width="110"/>
@@ -108,7 +117,7 @@
                                Foreground="#999999" FontSize="12"/>
                 </Grid>
 
-                <Separator Margin="0,0,0,12"/>
+                <Separator x:Name="SepAfterDuration" Margin="0,0,0,12"/>
 
                 <!-- 值提取规则：示例值 + 插入标记圈选 + 实时预览；多规则=值1..值N 多列 -->
                 <TextBlock Text="值提取规则：" FontWeight="Bold" Margin="0,0,0,6"/>
@@ -147,9 +156,9 @@
 
                 <Separator Margin="0,0,0,12"/>
 
-                <!-- 数据保存策略：候选 按点保存 / 按时间保存（单位可选） -->
-                <TextBlock Text="数据保存：" FontWeight="Bold" Margin="0,0,0,6"/>
-                <StackPanel Margin="12,0,0,6">
+                <!-- 数据保存策略（仅任务模式）：候选 按点保存 / 按时间保存（单位可选） -->
+                <TextBlock x:Name="LblSaveTitle" Text="数据保存：" FontWeight="Bold" Margin="0,0,0,6"/>
+                <StackPanel x:Name="PnlSave" Margin="12,0,0,6">
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                         <RadioButton x:Name="RbSaveByPoints" Content="按点保存：每" GroupName="SaveMode"
                                      IsChecked="True" VerticalAlignment="Center"/>
@@ -170,10 +179,10 @@
                         <TextBlock Text="写盘一次" VerticalAlignment="Center" Margin="4,0,0,0"/>
                     </StackPanel>
                 </StackPanel>
-                <TextBlock Foreground="#666666" FontSize="12" TextWrapping="Wrap" Margin="12,4,0,8"
+                <TextBlock x:Name="TxtSaveHint" Foreground="#666666" FontSize="12" TextWrapping="Wrap" Margin="12,4,0,8"
                            Text="采样先进内存缓冲，后台线程按所选条件批量写入 CSV，不占用采集线程；任务停止/程序退出时自动写完剩余数据。"/>
 
-                <TextBlock Foreground="#666666" FontSize="12" TextWrapping="Wrap"
+                <TextBlock x:Name="TxtTaskOnlyHint" Foreground="#666666" FontSize="12" TextWrapping="Wrap"
                            Text="任务启动后将按设定间隔持续采样目标属性的当前值，并在任务列表中实时显示。"/>
             </StackPanel>
         </ScrollViewer>

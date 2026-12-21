@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Axe.Windows.Core.Bases;
+using UiTreeMonitor.Core.Filters;
 using UiTreeMonitor.Core.Models;
 using UiTreeMonitor.Core.Uia;
 
@@ -60,9 +61,6 @@ public sealed class RecordingTaskRunner : IDisposable
     private Thread? _thread;
     private volatile TaskRunSnapshot _snapshot = new() { State = RecTaskRunState.Pending };
     private readonly ActionReplayer _replayer = new();
-    /// <summary>监控采样步骤的执行通道（App 注入：注册真实监控任务并等待到期，返回结果摘要）。
-    /// 第二参=回放取消令牌：执行器阻塞等待期间据此响应"停止回放"。null=纯引擎环境（无调度器可注册），监控步骤 fail-closed 拒跑。</summary>
-    private readonly Func<MonitorStepSpec, CancellationToken, string>? _monitorExecutor;
     /// <summary>最近一次元素解析的附注（weak 定位原因）；空串=正常定位。</summary>
     private string _resolveNote = "";
     /// <summary>任务变量（readvalue/calc/prompt-input 步骤写入；动作参数与条件两侧经 {名} 引用）。
@@ -94,12 +92,11 @@ public sealed class RecordingTaskRunner : IDisposable
     public event Action<TaskRunSnapshot>? StateChanged;
 
     public RecordingTaskRunner(RecordingTask task, Func<string, A11yElement?> elementResolver,
-        PlaybackUi? ui = null, Func<MonitorStepSpec, CancellationToken, string>? monitorExecutor = null)
+        PlaybackUi? ui = null)
     {
         Task = task;
         _elementResolver = elementResolver;
         _ui = ui;
-        _monitorExecutor = monitorExecutor;
     }
 
     public void Start()
@@ -760,22 +757,33 @@ public sealed class RecordingTaskRunner : IDisposable
         return $"已保存 {shotFile}";
     }
 
-    /// <summary>监控采样步骤：交给注入的执行通道（App 注册真实监控任务并等待到期，数据落盘同任务管理线）。
-    /// fail-closed：未配置 / 时长 ≤ 0（回放不允许无限期占用）/ 无执行通道（纯引擎环境）都立即失败且错误可读。</summary>
+    /// <summary>监控采样步骤（单拍，2026-12-21 拍板）：解析目标 → 读一次属性 → 按提取规则出值 → 存入变量。
+    /// 节奏不归本步骤：重复采样/同拍截图由外层 循环/并行组 编排（内部 采集间隔/监控时长 循环已废弃）。
+    /// fail-closed：未配置 / 变量名不合法 / 目标未找到立即失败且错误可读。
+    /// 提取规则多条依次产出 值1..值N：值1 存变量，其余值仅进步骤结果与日志。</summary>
     private string ExecuteMonitorStep(StepNode node)
     {
         var m = node.Monitor;
         if (m is null || string.IsNullOrEmpty(m.ElementSpec))
             throw new InvalidOperationException("监控采样步骤未配置目标元素（重新插入或编辑该步骤）");
-        if (m.DurationSec <= 0)
-            throw new InvalidOperationException("监控采样步骤的时长必须大于 0 秒（回放中不允许无限期监控）");
-        if (_monitorExecutor is null)
-            throw new InvalidOperationException("当前环境不支持回放监控步骤（无监控调度通道）");
+        if (!TaskExpression.IsValidVarName(node.VarName))
+            throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
 
-        AppLog.Write("TASK", $"Monitor step: '{m.ElementName}' {m.Property} 每 {m.IntervalMs}ms × {m.DurationSec}s (提取规则 {m.Extractors.Count} 条)");
-        var summary = _monitorExecutor(m, _cts.Token);
-        SetLastVars(true, summary); // 内置变量：采样摘要进 last
-        return summary;
+        if (!TryReadProperty(_elementResolver, m.ElementSpec, m.Property, out var raw))
+        {
+            var note = Uia.PlaybackResolve.Detail;
+            throw new InvalidOperationException($"监控采样目标元素未找到: {m.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
+        }
+
+        var values = m.Extractors.Count > 0
+            ? m.Extractors.Select(r => ValueExtractor.ExtractOne(raw, r)).ToList()
+            : new List<string> { raw ?? "" };
+        var value = values[0];
+        SetTaskVar(node.VarName, value);
+        SetLastVars(true, value);
+        var extra = values.Count > 1 ? $"（值1..值{values.Count}：{string.Join(" | ", values)}）" : "";
+        AppLog.Write("TASK", $"Monitor step OK: '{m.ElementName}'.{m.Property} → {{{node.VarName}}} = {value}{extra}");
+        return $"{node.VarName} = {value}{extra}";
     }
 
     /// <summary>并行组步骤：子步骤各自 STA 线程并发执行，全部结束后组步骤才继续。

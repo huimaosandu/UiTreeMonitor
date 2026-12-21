@@ -66,7 +66,7 @@ public partial class StepEditDialog : Window
             StepKinds.Delay => "运行到此步暂停指定时长后继续",
             StepKinds.Timer => "运行到此步等待到指定时刻再继续；时刻已过=立即继续",
             StepKinds.Trigger => "轮询监控目标（元素属性 / pixels 帧差），条件满足后执行其子步骤；超时=该步失败并中止任务",
-            StepKinds.Monitor => "运行到此步注册真实监控任务，按间隔采样指定时长后继续；数据落盘可在任务管理页查看/导出",
+            StepKinds.Monitor => "运行到此步读一次目标属性，按提取规则出值存入变量；重复采样用外层 循环/定时器 控制（单拍语义）",
             StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {last}",
             StepKinds.Notification => "运行到此步右下角弹 Windows 式通知，任务继续不等待",
             StepKinds.Prompt => "运行到此步暂停任务、弹窗等待用户应答；用户点取消=该步失败、任务中止",

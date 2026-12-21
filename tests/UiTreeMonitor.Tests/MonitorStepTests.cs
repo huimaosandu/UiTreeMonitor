@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Axe.Windows.Core.Bases;
 using UiTreeMonitor.Core.Models;
 using UiTreeMonitor.Core.Tasks;
 using Xunit;
 
-/// <summary>监控采样步骤（工单②"监控并入录制回放"）：模型契约 + Runner 执行契约。
-/// 步骤=单点原子步骤（采样循环在回放端注册的真实监控任务内部，不展开为循环体）。</summary>
+/// <summary>监控采样步骤（单拍语义，2026-12-21 拍板）：模型契约 + Runner 执行契约。
+/// 步骤=读一次属性 → 提取规则出值 → 存入变量（StepNode.VarName）；节奏归外层 循环/定时器，
+/// 内部 采集间隔/监控时长 循环已废弃（旧 JSON 多余字段反序列化时忽略，见回归用例）。</summary>
 public class MonitorStepTests
 {
     private const string Spec = "spec:v3|route=structure|proc=testapp|rid=42|name=深度|type=Edit";
@@ -16,14 +18,7 @@ public class MonitorStepTests
         ElementSpec = Spec,
         ElementName = "深度 Edit",
         Property = "ValuePattern.Value",
-        IntervalMs = 500,
-        DurationSec = 60,
         Extractors = new List<string> { @"re:(\d+\.?\d*)" },
-        TaskName = "回放-深度 Edit-ValuePattern-Value",
-        LiveRead = true,
-        SyncScreenshotEveryN = 5,
-        SyncScreenshotDir = @"E:\shots",
-        SyncScreenshotElementAutomationId = "QApplication.TestPanel.QWidget.QGroupBox.QLineEdit",
     };
 
     private static StepNode MakeNode() => new()
@@ -31,6 +26,7 @@ public class MonitorStepTests
         Kind = StepKinds.Monitor,
         Route = StepRoutes.FromSpec(Spec),
         Monitor = MakeMonitor(),
+        VarName = "depth",
     };
 
     // ==== 模型契约 ====
@@ -46,17 +42,13 @@ public class MonitorStepTests
         Assert.Equal(Spec, m.ElementSpec);
         Assert.Equal("深度 Edit", m.ElementName);
         Assert.Equal("ValuePattern.Value", m.Property);
-        Assert.Equal(500, m.IntervalMs);
-        Assert.Equal(60, m.DurationSec);
         Assert.Equal(new List<string> { @"re:(\d+\.?\d*)" }, m.Extractors);
-        Assert.Equal("回放-深度 Edit-ValuePattern-Value", m.TaskName);
         Assert.Equal(StepKinds.Monitor, copy.Kind);
         Assert.Equal(Routes.Structure, copy.Route);
-        // 直读路线 + 同步截图槽（方案二：新字段漏 Clone = 配置静默丢失）
-        Assert.True(m.LiveRead);
-        Assert.Equal(5, m.SyncScreenshotEveryN);
-        Assert.Equal(@"E:\shots", m.SyncScreenshotDir);
-        Assert.Equal("QApplication.TestPanel.QWidget.QGroupBox.QLineEdit", m.SyncScreenshotElementAutomationId);
+        // 深拷贝：改副本提取规则不影响原步骤（漏 Clone = 保存即静默丢配置）
+        Assert.NotSame(node.Monitor!.Extractors, m.Extractors);
+        m.Extractors.Add("re:(x)");
+        Assert.Single(node.Monitor!.Extractors);
     }
 
     [Fact]
@@ -72,28 +64,53 @@ public class MonitorStepTests
         Assert.NotNull(m);
         Assert.Equal(Spec, m!.ElementSpec);
         Assert.Equal("ValuePattern.Value", m.Property);
-        Assert.Equal(500, m.IntervalMs);
-        Assert.Equal(60, m.DurationSec);
         Assert.Single(m.Extractors);
         Assert.Equal(StepKinds.Monitor, node.Kind);
-        // 新字段进 JSON（camelCase 往返）——丢了=保存任务即丢直读/同步截图配置
-        Assert.True(m!.LiveRead);
-        Assert.Equal(5, m.SyncScreenshotEveryN);
-        Assert.Equal(@"E:\shots", m.SyncScreenshotDir);
+        Assert.Equal("depth", node.VarName); // 单拍语义：值落 StepNode.VarName（与读值/计算同一变量总线）
     }
 
     [Fact]
-    public void DisplayText_Monitor_DescribesTargetAndCadence()
+    public void JsonRoundTrip_OldTaskWithLoopFields_ExtraFieldsIgnored()
+    {
+        // 一律单拍迁移：旧任务 JSON 带 IntervalMs/DurationSec/TaskName/LiveRead/SyncScreenshot* 等多余字段
+        // 必须能加载（反序列化忽略未知字段），回放按单拍语义执行——不允许因契约瘦身而打不开旧任务
+        var json = """
+        {
+          "name": "旧内部循环任务",
+          "steps": [ {
+            "kind": "monitor", "route": "structure", "varName": "depth",
+            "monitor": {
+              "elementSpec": "spec:v3|route=structure|proc=testapp|rid=42|name=深度|type=Edit",
+              "elementName": "深度 Edit", "property": "ValuePattern.Value",
+              "intervalMs": 50, "durationSec": 5, "taskName": "旧任务名", "liveRead": true,
+              "syncScreenshotEveryN": 5, "syncScreenshotDir": "E:\\shots",
+              "extractors": [ "re:(\\d+)" ]
+            }
+          } ]
+        }
+        """;
+        var loaded = RecordingTask.FromJson(json);
+
+        Assert.NotNull(loaded);
+        var node = Assert.Single(loaded!.Steps);
+        Assert.Equal(StepKinds.Monitor, node.Kind);
+        Assert.NotNull(node.Monitor);
+        Assert.Equal("ValuePattern.Value", node.Monitor!.Property);
+        Assert.Single(node.Monitor.Extractors);
+    }
+
+    [Fact]
+    public void DisplayText_Monitor_DescribesTargetAndVar()
     {
         Assert.Contains("📡 监控采样", MakeNode().DisplayText);
         Assert.Contains("ValuePattern.Value", MakeNode().DisplayText);
-        Assert.Contains("1min", MakeNode().DisplayText); // FormatDuration(60_000)
+        Assert.Contains("{depth}", MakeNode().DisplayText);
 
         var unconfigured = new StepNode { Kind = StepKinds.Monitor };
         Assert.Contains("未配置", unconfigured.DisplayText);
     }
 
-    // ==== Runner 执行契约（fail-closed 三连 + fake 通道端到端） ====
+    // ==== Runner 执行契约（fail-closed + 单拍端到端） ====
 
     /// <summary>同步等待回放到终态（Runner 跑在后台 STA 线程）。</summary>
     private static TaskRunSnapshot RunToTerminal(RecordingTaskRunner runner)
@@ -110,42 +127,12 @@ public class MonitorStepTests
     }
 
     [Fact]
-    public void Runner_Monitor_NoExecutor_FailsClosed()
-    {
-        var runner = new RecordingTaskRunner(
-            new RecordingTask { Name = "无通道", Steps = new List<StepNode> { MakeNode() } },
-            _ => null);
-        var snap = RunToTerminal(runner);
-
-        Assert.Equal(RecTaskRunState.Failed, snap.State);
-        Assert.Contains("无监控调度通道", snap.LastError);
-    }
-
-    [Fact]
-    public void Runner_Monitor_ZeroDuration_FailsClosed()
-    {
-        var node = MakeNode();
-        node.Monitor!.DurationSec = 0; // 回放不允许无限期占用
-        var runner = new RecordingTaskRunner(
-            new RecordingTask { Name = "零时长", Steps = new List<StepNode> { node } },
-            _ => null,
-            null,
-            (_, _) => "不应被调用");
-        var snap = RunToTerminal(runner);
-
-        Assert.Equal(RecTaskRunState.Failed, snap.State);
-        Assert.Contains("时长必须大于 0", snap.LastError);
-    }
-
-    [Fact]
     public void Runner_Monitor_Unconfigured_FailsClosed()
     {
         var node = new StepNode { Kind = StepKinds.Monitor }; // Monitor 为 null
         var runner = new RecordingTaskRunner(
             new RecordingTask { Name = "未配置", Steps = new List<StepNode> { node } },
-            _ => null,
-            null,
-            (_, _) => "不应被调用");
+            _ => null);
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Failed, snap.State);
@@ -153,27 +140,64 @@ public class MonitorStepTests
     }
 
     [Fact]
-    public void Runner_Monitor_ExecutorReceivesStepAndSummaryBecomesLastVar()
+    public void Runner_Monitor_InvalidVarName_FailsClosed()
     {
-        MonitorStepSpec? received = null;
         var node = MakeNode();
+        node.VarName = "1bad"; // 变量名须字母/下划线开头
         var runner = new RecordingTaskRunner(
-            new RecordingTask { Name = "fake通道", Steps = new List<StepNode> { node } },
-            _ => null,
-            null,
-            (m, ct) =>
-            {
-                received = m;
-                Assert.False(ct.IsCancellationRequested);
-                return $"监控采样完成 [{m.TaskName}]：共 120 点";
-            });
+            new RecordingTask { Name = "变量名不合法", Steps = new List<StepNode> { node } },
+            _ => null);
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Failed, snap.State);
+        Assert.Contains("变量名不合法", snap.LastError);
+    }
+
+    [Fact]
+    public void Runner_Monitor_ElementNotFound_FailsClosed()
+    {
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "目标丢失", Steps = new List<StepNode> { MakeNode() } },
+            _ => null); // 解析器返回 null = 元素未找到
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Failed, snap.State);
+        Assert.Contains("目标元素未找到", snap.LastError);
+    }
+
+    [Fact]
+    public void Runner_Monitor_SingleShot_ReadsExtractsStoresVar()
+    {
+        // fake 元素：A11yElement 无参构造即可直读的确定性属性是 IsEnabled（默认 false → "False"）
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors = new List<string> { @"re:(\w+)", @"re:(\w+)\." }; // 两条规则=值1..值2，值1 存变量
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "单拍", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Completed, snap.State);
-        Assert.NotNull(received);
-        Assert.Equal("ValuePattern.Value", received!.Property);
-        Assert.Equal(500, received.IntervalMs);
-        Assert.Equal("监控采样完成 [回放-深度 Edit-ValuePattern-Value]：共 120 点", runner.Variables["last"]);
+        Assert.Equal("False", runner.Variables["depth"]); // 值1 存变量
+        Assert.Equal("False", runner.Variables["last"]);
         Assert.Equal("True", runner.Variables["lastOk"]); // lastOk 以 bool.ToString() 落变量（既有惯例）
+        Assert.Contains("depth = False", node.RunResult);
+        Assert.Contains("值1..值2", node.RunResult); // 多规则：其余值仅进步骤结果
+    }
+
+    [Fact]
+    public void Runner_Monitor_NoExtractors_StoresRawValue()
+    {
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors.Clear(); // 无规则=存原始值
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "原始值", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("False", runner.Variables["depth"]);
+        Assert.Equal("depth = False", node.RunResult);
     }
 }

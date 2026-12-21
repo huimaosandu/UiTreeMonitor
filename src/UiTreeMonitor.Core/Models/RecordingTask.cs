@@ -138,47 +138,25 @@ public sealed class ReadValueSpec
     };
 }
 
-/// <summary>监控采样步骤配置（与任务管理页监控任务同根同源：烧杯捕获 → 配置 → 回放时注册真实监控任务，
-/// 数据落同一数据根目录、可在任务列表查看/导出）。</summary>
+/// <summary>监控采样步骤配置（单拍语义，2026-12-21 拍板）：读一次属性 → 提取规则出值 → 存入步骤变量
+/// （StepNode.VarName，与读值/计算/设置变量同一变量总线）。节奏不归步骤内部——重复采样/同拍截图
+/// 由外层 循环/并行组 编排（内部 采集间隔/监控时长 循环已废弃；旧任务 JSON 的多余字段反序列化时忽略）。</summary>
 public sealed class MonitorStepSpec
 {
-    /// <summary>目标元素定位（spec:v2|…，烧杯捕获；回放端解析出 进程/路径/属性约束 建 MonitorTarget）。</summary>
+    /// <summary>目标元素定位（spec:v2|…，烧杯捕获；回放端经 ResolveBySpec 解析定位）。</summary>
     public string ElementSpec { get; set; } = "";
     /// <summary>元素显示名（捕获时快照，仅展示用）。</summary>
     public string ElementName { get; set; } = "";
     /// <summary>监控目标属性（Properties 属性名或 Pattern 子属性路径，如 ValuePattern.Value）。</summary>
     public string Property { get; set; } = "ValuePattern.Value";
-    /// <summary>采样间隔毫秒（最小 100）。</summary>
-    public int IntervalMs { get; set; } = 500;
-    /// <summary>监控时长秒（回放端 fail-closed：必须 &gt; 0——回放步骤不允许无限期占用）。</summary>
-    public int DurationSec { get; set; } = 60;
-    /// <summary>值提取规则（锚点正则 / re:正则），空=记录原始值。</summary>
+    /// <summary>值提取规则（锚点正则 / re:正则），空=存原始值。多条依次产出 值1..值N，值1 存变量。</summary>
     public List<string> Extractors { get; set; } = new();
-    /// <summary>生成的监控任务名（重名时回放端自动加序号）。</summary>
-    public string TaskName { get; set; } = "";
-    /// <summary>直读路线：首拍全树锚定 → 后续拍按缓存结构路径直读 live 属性（真节拍，全树只抓一次）。
-    /// false = 每拍全树快照（旧路线，节拍受全树捕获耗时拖慢）。</summary>
-    public bool LiveRead { get; set; } = false;
-    /// <summary>同步截图：监控线程内每 N 拍同拍截一张目标元素（图与该拍数据零相位差）。0 = 关。</summary>
-    public int SyncScreenshotEveryN { get; set; } = 0;
-    /// <summary>同步截图保存目录（空 = 关）。</summary>
-    public string SyncScreenshotDir { get; set; } = "";
-    /// <summary>同步截图目标定位（独立于监控元素——两者可以不是同一个元素；同一目标窗内定位）。
-    /// 全部为空 = 回退截监控元素自身矩形。</summary>
-    public string? SyncScreenshotElementPath { get; set; }
-    public string? SyncScreenshotElementName { get; set; }
-    public string? SyncScreenshotElementAutomationId { get; set; }
-    public string? SyncScreenshotElementControlType { get; set; }
 
     /// <summary>深拷贝（同 ElementTriggerSpec.Clone 的新增字段纪律：漏字段=保存即静默丢配置）。</summary>
     public MonitorStepSpec Clone() => new()
     {
         ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
-        IntervalMs = IntervalMs, DurationSec = DurationSec,
-        Extractors = new List<string>(Extractors), TaskName = TaskName,
-        LiveRead = LiveRead, SyncScreenshotEveryN = SyncScreenshotEveryN, SyncScreenshotDir = SyncScreenshotDir,
-        SyncScreenshotElementPath = SyncScreenshotElementPath, SyncScreenshotElementName = SyncScreenshotElementName,
-        SyncScreenshotElementAutomationId = SyncScreenshotElementAutomationId, SyncScreenshotElementControlType = SyncScreenshotElementControlType,
+        Extractors = new List<string>(Extractors),
     };
 }
 
@@ -269,7 +247,7 @@ public sealed class StepNode
             : $"📥 读值 {ReadValueTarget?.ElementName ?? "(元素)"}.{ReadValueTarget?.Property ?? "Value"} → {{{VarName}}}",
         StepKinds.Monitor => Monitor is null || string.IsNullOrEmpty(Monitor.ElementSpec)
             ? "📡 监控采样（未配置）"
-            : $"📡 监控采样 {Brief(Monitor.ElementName)} 的 {Monitor.Property}（每 {Monitor.IntervalMs}ms × {FormatDuration(Monitor.DurationSec * 1000)}）",
+            : $"📡 监控采样 {Brief(Monitor.ElementName)} 的 {Monitor.Property} → {{{VarName}}}",
         StepKinds.Parallel => $"⚡ 并行组（{Children.Count} 个子步骤同时执行）",
         StepKinds.Calc => string.IsNullOrEmpty(VarName) ? "🧮 计算（未配置）"
             : $"🧮 计算 {{{VarName}}} = {Brief(CalcExpression, 40)}",
@@ -338,7 +316,7 @@ public sealed class StepNode
             : Kind == StepKinds.Calc ? RunOr($"表达式：{CalcExpression}")
             : Kind == StepKinds.ReadValue ? RunOr($"存入变量 {{{VarName}}}")
             : Kind == StepKinds.Monitor ? RunOr(
-                Monitor is null ? "未配置" : $"采样 {Monitor.DurationSec}s，数据落 {Monitor.TaskName}")
+                Monitor is null ? "未配置" : $"存入变量 {{{VarName}}}（提取规则 {Monitor.Extractors.Count} 条）")
             : Kind == StepKinds.Parallel ? RunOr($"子步骤 {Children.Count} 个（同时执行，全部结束才继续）")
             : Kind is StepKinds.Delay or StepKinds.Timer ? RunResult : "";
 
