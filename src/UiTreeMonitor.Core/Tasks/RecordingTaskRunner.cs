@@ -428,6 +428,10 @@ public sealed class RecordingTaskRunner : IDisposable
             var note = Uia.PlaybackResolve.Detail;
             throw new InvalidOperationException($"读值目标元素未找到: {t.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
         }
+        if (value is null)
+            // ★ 与空值区分（2026-12-21 拍板）：读值步骤同监控采样——不可读显式失败，不折算空串
+            throw new InvalidOperationException(
+                $"读值目标属性不可读: {t.ElementName}.{t.Property}（元素已定位但该属性读不出值——请重新捕获并确认所选属性）");
         SetTaskVar(node.VarName, value ?? "");
         SetLastVars(true, value ?? "");
         AppLog.Write("TASK", $"ReadValue step OK: '{t.ElementName}'.{t.Property} → {{{node.VarName}}} = {value}");
@@ -774,6 +778,10 @@ public sealed class RecordingTaskRunner : IDisposable
             var note = Uia.PlaybackResolve.Detail;
             throw new InvalidOperationException($"监控采样目标元素未找到: {m.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
         }
+        if (raw is null)
+            // ★ 与空值区分（2026-12-21 拍板）：定位成功但属性读不出 = 显式失败，绝不落空串进变量冒充数据
+            throw new InvalidOperationException(
+                $"监控采样属性不可读: {m.ElementName}.{m.Property}（元素已定位但该属性读不出值——请重新捕获并确认所选属性）");
 
         var values = m.Extractors.Count > 0
             ? m.Extractors.Select(r => ValueExtractor.ExtractOne(raw, r)).ToList()
@@ -905,12 +913,16 @@ public sealed class RecordingTaskRunner : IDisposable
         }
     }
 
-    /// <summary>读取触发器目标元素的监控属性（找不到/读取失败 → IsAvailable=false，继续轮询）。</summary>
+    /// <summary>读取触发器目标元素的监控属性（找不到/读取失败/属性不可读 → IsAvailable=false，继续轮询）。</summary>
     private (bool IsAvailable, string? Value) ReadElementProperty(ElementTriggerSpec t)
-        => TryReadProperty(_elementResolver, t.ElementSpec, t.Property, out var v) ? (true, v) : (false, null);
+        => TryReadProperty(_elementResolver, t.ElementSpec, t.Property, out var v) && v is not null
+            ? (true, v) : (false, null);
 
     /// <summary>按 spec 解析元素并读取监控属性（触发器编辑弹窗"读取当前值"复用）。
-    /// 返回 false=元素未找到/解析器为空；true 时 value 可能为 null（属性无值）。</summary>
+    /// 返回 false=元素未找到/解析器为空；true 且 value 非 null=读到值（空串是真·空值）；
+    /// true 且 value=null=属性不可读（Axe Patterns 缓存与 raw path+sig 直读都拿不到——fail-closed，
+    /// 绝不折算空串冒充数据；2026-12-21 "监控 value=" 空值根因：Qt 元素 Axe Patterns 丢
+    /// ValuePattern 值而 raw 直读有活值，本方法已加 raw 兜底）。</summary>
     public static bool TryReadProperty(Func<string, A11yElement?>? resolver, string spec, string property, out string? value)
     {
         value = null;
@@ -922,7 +934,8 @@ public sealed class RecordingTaskRunner : IDisposable
             {
                 "Name" => el.Name,
                 "IsEnabled" => el.IsEnabled ? "True" : "False",
-                _ => Uia.EffectProbe.ReadPatternValue(el, property),
+                _ => Uia.EffectProbe.ReadPatternValue(el, property)
+                     ?? Uia.SpecResolver.ReadPatternWithRawFallback(el, spec, property),
             };
             return true;
         }

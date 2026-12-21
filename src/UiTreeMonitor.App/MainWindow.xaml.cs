@@ -1058,16 +1058,27 @@ public partial class MainWindow : Window
                 {
                     var spec = BuildSpecFromCapture(mr);
                     Log($"[MONITOR-PICK] beaker on '{name}' → spec={Trunc(spec, 80)}");
-                    // 单拍语义（2026-12-21 拍板）：步骤只带 属性/提取规则；读到的值存 node.VarName，
-                    // 重复采样由外层 循环/定时器 控制——不再注册监控任务
-                    var monitor = new Core.Models.MonitorStepSpec
+                    if (spec.Length == 0)
                     {
-                        ElementSpec = spec,
-                        ElementName = name,
-                        Property = pickDlg.MonitorProperty,
-                        Extractors = pickDlg.Extractors.ToList(),
-                    };
-                    RecordingPanel.OnMonitorElementCaptured(spec, name, monitor, pickDlg.VarName);
+                        // ★ fail-closed（2026-12-21 拍板：定位唯一方案=path+sig）：补建失败绝不静默降级
+                        //   rid-only（那正是"回放必死/读值空串"的根因）——如实告知，不插步骤
+                        TxtStatus.Text = $"无法定位 '{name}' 的逐层身份（目标窗口结构捕获失败），未插入监控步骤——请重试捕获";
+                        Log($"[MONITOR-PICK] path+sig 补建失败（pid {mr.ProcessId}, rid={mr.RuntimeId}），不插步骤");
+                        RecordingPanel.OnMonitorElementCaptured("", name, null, "");
+                    }
+                    else
+                    {
+                        // 单拍语义（2026-12-21 拍板）：步骤只带 属性/提取规则；读到的值存 node.VarName，
+                        // 重复采样由外层 循环/定时器 控制——不再注册监控任务
+                        var monitor = new Core.Models.MonitorStepSpec
+                        {
+                            ElementSpec = spec,
+                            ElementName = name,
+                            Property = pickDlg.MonitorProperty,
+                            Extractors = pickDlg.Extractors.ToList(),
+                        };
+                        RecordingPanel.OnMonitorElementCaptured(spec, name, monitor, pickDlg.VarName);
+                    }
                 }
                 else
                 {
@@ -1082,21 +1093,22 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>从鼠标捕获结果构建捕获 spec（spec:v3|route=structure；回放经 ResolveBySpec 的 rid 精确通道重定位，
-    /// 零模糊评分）。捕获时刻存下元素身份证 RuntimeId——位置升级为身份（回放契约重构方案 §6.2）；
-    /// 无 rid 的捕获结果无身份可依，返回空串（调用方不生成定位步骤）。</summary>
+    /// <summary>从鼠标捕获结果构建捕获 spec（spec:v3|route=structure，含逐层 path+sig；
+    /// 回放经 ResolveBySpec 的 path+sig 通道逐层认亲）。★ 定位唯一方案 = path+sig（2026-12-21 拍板）：
+    /// 捕获时刻以 rid 为索引在目标进程可见顶层窗子树找到捕获元素，Core raw walker 补建
+    /// 根→元素 的子索引路径与逐层身份（SpecResolver.BuildPathSigByPid，与回放 FindByPathSig 同层）。
+    /// 旧 WPF 补建以 (0,0) 坐标取窗（MouseCaptureResult X/Y 恒 0）必败且静默降级 rid-only——已废；
+    /// 补建失败一律返回空串 fail-closed，绝不产出 rid-only spec（调用方不插步骤并提示重捕）。</summary>
     private static string BuildSpecFromCapture(MouseCaptureResult r)
     {
-        if (string.IsNullOrEmpty(r.RuntimeId)) return ""; // 无身份：宁可空也不录回放必死的 spec
+        if (string.IsNullOrEmpty(r.RuntimeId)) return ""; // 无 rid 索引：捕获元素都找不到，无从补建
         var b = r.BoundingRectangle;
         var rect = b is { } rect2 && rect2.Width > 0 && rect2.Height > 0
             ? $"{rect2.Left},{rect2.Top},{rect2.Right},{rect2.Bottom}" : "";
-        // ★ v2 逐层身份补建（2026-12-21 根因分析拍板）：rid 随元素重建/目标重启必然失效，rid-only
-        //   捕获 spec 重启后回放必死（一致性E2E 五连失败实锤）——补 title/path/sig 后回放走
-        //   path+sig 通道逐层认亲，rid 降级为加速锚。补建失败 → 降级 rid-only（与旧行为一致）。
-        var v2 = RecordingPanel.TryBuildCaptureV2Parts(r.X, r.Y, r.RuntimeId!);
-        var v2Part = v2 is { } v
-            ? $"|title={Uri.EscapeDataString(v.title ?? "")}|path={v.path}|sig={v.sig}" : "";
+        var built = SpecResolver.BuildPathSigByPid((uint)r.ProcessId, r.RuntimeId!);
+        if (built is null) return ""; // 补建失败：fail-closed，不降级 rid-only
+        var (_, title, path, sig) = built.Value;
+        var v2Part = $"|title={Uri.EscapeDataString(title)}|path={string.Join("/", path)}|sig={string.Join(",", sig)}";
         return $"spec:v3|route=structure|proc={Uri.EscapeDataString(r.ProcessName ?? "")}|pid={r.ProcessId}" +
                v2Part +
                $"|rid={r.RuntimeId}" +
@@ -1845,36 +1857,13 @@ public partial class MainWindow : Window
                 return null;
             }
 
-            // ★ 通道二：无 path/sig 但有 rid（截图/触发器捕获 spec）→ RuntimeId 精确匹配（无评分）。
-            if (f.RuntimeId.Length > 0)
-            {
-                var lastDetail = "";
-                var candidateDetails = new List<string>();
-                foreach (var h in CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb))
-                {
-                    try
-                    {
-                        var hit = Core.Uia.SpecResolver.FindByRuntimeId(h, f.RuntimeId, out var rdetail);
-                        if (hit is not null)
-                        {
-                            Log($"ResolveBySpec: {rdetail} (hwnd {h}) → 回放目标");
-                            Core.Uia.PlaybackResolve.SetDetail("");
-                            return hit;
-                        }
-                        candidateDetails.Add($"hwnd {h}: {rdetail}");
-                        lastDetail = rdetail;
-                    }
-                    catch { /* 窗口可能已关闭 */ }
-                }
-                Log($"ResolveBySpec: rid 精确匹配未命中（元素已重建/结构已变）→ 拒绝执行该步。逐候选: {string.Join(" ┃ ", candidateDetails)}");
-                Core.Uia.PlaybackResolve.SetDetail(lastDetail.Length > 0 ? lastDetail : "rid 未命中");
-                return null;
-            }
-
-            // ★ 无身份信息：v1 旧脚本已停用（契约内没有"按属性评分猜"这条通道）。
+            // ★ rid-only 定位通道已删除（2026-12-21 拍板：定位唯一方案=path+sig）：rid 只是索引不是身份
+            //   （hwnd 回收误指、目标重启即变，一致性E2E 五连失败实锤）。旧 rid-only 捕获 spec
+            //   （烧杯补建必败年代的产物）不再凭 rid 定位——显式失败提示重捕，
+            //   绝不静默换目标（那正是"点错了也报✓"的来源）。
             var msg = f.Version == "v1"
                 ? "spec:v1 旧脚本已停用（v2 契约无模糊兜底），请重新录制该任务"
-                : "spec 无逐层身份（path/sig）且无 rid，无法精确定位，请重新录制";
+                : "spec 无逐层身份（path/sig）——rid-only 定位已废弃（rid 是索引不是身份），请重新捕获该监控点";
             Log($"ResolveBySpec: {msg}（spec: {Trunc(spec, 60)}）");
             Core.Uia.PlaybackResolve.SetDetail(msg);
             return null;

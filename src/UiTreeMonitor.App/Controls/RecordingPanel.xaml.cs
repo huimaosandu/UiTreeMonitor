@@ -1409,56 +1409,12 @@ public partial class RecordingPanel : UserControl
         catch { return null; }
     }
 
-    /// <summary>捕获 spec 补建 v2 逐层身份（title/path/sig）：按捕获点 WindowFromPoint 找到所在窗口
-    /// （GetAncestor 归一顶层，Chromium 子窗口问题与输入校验同口径），在其 ControlView 子树里按
-    /// RuntimeId 串精确找回 UIA 元素（与回放 rid 精确通道同口径，非模糊评分），再复用
-    /// TryBuildSpecV2Parts。任一环节失败 → null（调用方降级为 rid-only spec，与旧行为一致）。
-    /// ★ 2026-12-21 根因分析拍板：rid 随元素重建/目标重启必然失效，rid-only 捕获 spec 重启后
-    ///   回放必死（一致性E2E 五连失败实锤）——补 path/sig 让回放走 path+sig 通道逐层认亲。
-    /// 在 UI 线程同步执行（烧杯/剪刀点击瞬间一次性开销，小窗口毫秒级）。</summary>
-    internal static (string title, string path, string sig)? TryBuildCaptureV2Parts(int x, int y, string runtimeId)
-    {
-        try
-        {
-            var hwnd = WindowFromPoint(new WinPoint { X = x, Y = y });
-            if (hwnd == IntPtr.Zero) return null;
-            hwnd = GetAncestor(hwnd, GA_ROOT);
-            if (hwnd == IntPtr.Zero) return null;
-
-            var root = AutomationElement.FromHandle(hwnd);
-            var target = FindByRuntimeIdInSubtree(root, runtimeId);
-            if (target is null) return null;
-            return TryBuildSpecV2Parts(target) is { } v ? (v.title, v.path, v.sig) : null;
-        }
-        catch { return null; }
-    }
-
-    /// <summary>在窗口 ControlView 子树里按 RuntimeId 串精确找元素（有界深度优先，元素销毁中跳过）。</summary>
-    private static AutomationElement? FindByRuntimeIdInSubtree(AutomationElement root, string runtimeId)
-    {
-        var walker = TreeWalker.ControlViewWalker;
-        var pending = new Stack<AutomationElement>();
-        pending.Push(root);
-        var visited = 0;
-        while (pending.Count > 0 && visited < 5000)
-        {
-            var cur = pending.Pop();
-            visited++;
-            try
-            {
-                if (string.Join(".", cur.GetRuntimeId() ?? Array.Empty<int>()) == runtimeId) return cur;
-                var child = walker.GetFirstChild(cur);
-                while (child is not null)
-                {
-                    pending.Push(child);
-                    child = walker.GetNextSibling(child);
-                }
-            }
-            catch { /* 元素销毁中 */ }
-        }
-        return null;
-    }
-
+    /// <summary>★ 捕获补建已收拢到 Core（2026-12-21 拍板：定位唯一方案=path+sig）：
+    /// 原 TryBuildCaptureV2Parts/FindByRuntimeIdInSubtree（WPF walker 按 (0,0) 坐标取窗+rid 深搜）
+    /// 已删除——MouseCaptureResult 的 X/Y 恒为 0（SelectAction 不暴露光标），WindowFromPoint(0,0)
+    /// 必然命中错误窗口，补建对所有目标必败且静默降级 rid-only（"监控 value=" 空值根因之一）。
+    /// 现由 MainWindow.BuildSpecFromCapture 调 Core SpecResolver.BuildPathSigByPid（按 pid 枚举
+    /// 顶层窗+raw walker 补建），失败 fail-closed 不插步骤，绝不产出 rid-only spec。</summary>
     private static string? Esc(string? s) => string.IsNullOrEmpty(s) ? "" : Uri.EscapeDataString(s);
 
     /// <summary>取元素所属顶层窗口句柄：沿控件视图向上，返回第一个非零 NativeWindowHandle。

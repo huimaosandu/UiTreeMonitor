@@ -200,4 +200,23 @@ public class MonitorStepTests
         Assert.Equal("False", runner.Variables["depth"]);
         Assert.Equal("depth = False", node.RunResult);
     }
+
+    [Fact]
+    public void Runner_Monitor_PropertyUnreadable_FailsClosed()
+    {
+        // ★ 2026-12-21 拍板："属性不可读"必须显式失败，与空串区分——绝不折算空串冒充数据
+        //   （"监控 value=" 空值根因：Axe Patterns 缓存读不到时 `raw ?? ""` 静默报 OK）。
+        //   fake 元素 Patterns=null → Axe 读不到；spec rid=42 无 hwnd 段 → raw path+sig 兜底不可用
+        //   （两层都拿不到值 → TryReadProperty 返回 true + value=null → 步骤失败带"不可读"）。
+        var node = MakeNode();
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "属性不可读", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Failed, snap.State);
+        Assert.Contains("属性不可读", snap.LastError);
+        // 变量不得被空串污染：失败路径不写 VarName
+        Assert.False(runner.Variables.ContainsKey("depth"));
+    }
 }
