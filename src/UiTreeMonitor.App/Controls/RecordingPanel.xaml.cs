@@ -1841,7 +1841,8 @@ public partial class RecordingPanel : UserControl
 
     // ==== 录制任务（JSON 存于程序目录 RecordingTasks\） ====
 
-    /// <summary>标题行任务名显示：已打开/已保存的任务显名称，未保存（新录制/清空/未打开）显"⚠未保存"。</summary>
+    /// <summary>标题行任务名显示：已打开/已保存的任务显名称（蓝色），未保存（新录制/清空/未打开）显"⚠未保存"（橙色）。
+    /// 全名放 ToolTip（超 360px 省略时悬停可见）。</summary>
     private void RefreshTaskTitle()
     {
         if (_currentTask is null)
@@ -1849,13 +1850,49 @@ public partial class RecordingPanel : UserControl
             TxtTaskName.Text = "任务：⚠未保存";
             TxtTaskName.Foreground = new System.Windows.Media.SolidColorBrush(
                 System.Windows.Media.Color.FromRgb(0xD9, 0x77, 0x06)); // 橙：提醒还未落盘
+            TxtTaskName.ToolTip = "当前尚未保存为任务（点击可命名并保存）";
         }
         else
         {
             TxtTaskName.Text = $"任务：{_currentTask.Name}";
             TxtTaskName.Foreground = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromRgb(0x33, 0x33, 0x33));
+                System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB)); // 蓝：已落盘任务
+            TxtTaskName.ToolTip = $"{_currentTask.Name}（点击可改名）";
         }
+    }
+
+    /// <summary>点击标题行任务名：未保存 → 走"保存为新任务"（命名即落盘）；已保存 → 弹窗改名。
+    /// 改名 = 写入新文件名 + 删除旧文件（同名目标已存在时拒绝，fail-closed 不覆盖别人的任务）。</summary>
+    private void TxtTaskName_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (_steps.Count == 0) { TxtStatus.Text = "没有可命名的步骤——先录制或打开任务"; return; }
+        if (_currentTask is null)
+        {
+            BtnCreateTask_Click(sender, e); // 命名即保存为新任务
+            return;
+        }
+
+        var newName = PromptDialog.Show("修改任务名称", "新任务名称：", _currentTask.Name)?.Trim();
+        if (string.IsNullOrWhiteSpace(newName) || newName == _currentTask.Name) return;
+
+        var oldFile = System.IO.Path.Combine(TaskDir, SafeFileName(_currentTask.Name) + ".json");
+        var newFile = System.IO.Path.Combine(TaskDir, SafeFileName(newName) + ".json");
+        if (string.Equals(oldFile, newFile, StringComparison.OrdinalIgnoreCase)) return;
+        if (System.IO.File.Exists(newFile))
+        { TxtStatus.Text = $"✗ 改名失败：同名任务已存在 {newFile}"; return; }
+
+        try
+        {
+            _currentTask.Name = newName;
+            System.IO.File.WriteAllText(newFile, _currentTask.ToJson());
+            if (System.IO.File.Exists(oldFile))
+                System.IO.File.Delete(oldFile); // 改名语义：旧文件随改名移除，不留幽灵条目
+            RefreshTaskTitle();
+            RefreshUI();
+            TxtStatus.Text = $"✓ 已改名 '{newName}' → {newFile}";
+            AppLog.Write("RECORD", $"RecordingTask renamed '{newName}' ({oldFile} → {newFile})");
+        }
+        catch (Exception ex) { TxtStatus.Text = $"✗ 改名失败: {ex.Message}"; }
     }
 
     private static string TaskDir
