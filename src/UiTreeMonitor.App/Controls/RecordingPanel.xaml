@@ -96,6 +96,9 @@
                     Click="BtnPlayAll_Click" IsEnabled="False" ToolTip="按树形步骤回放（循环/延时/定时/触发器生效）"/>
             <Button x:Name="BtnStep" Content="单步→" Margin="4,0,0,0" Padding="8,3"
                     Click="BtnStep_Click" IsEnabled="False" ToolTip="执行下一个步骤（仅根级顺序，控制节点按展开语义）"/>
+            <Button x:Name="BtnStopTask" Content="⏹ 停止任务" Margin="4,0,0,0" Padding="8,3"
+                    Click="BtnStopTask_Click" IsEnabled="False"
+                    ToolTip="停止正在运行的回放任务：当前动作执行完即停，后续步骤不再继续（等待触发器/定时器/监控采样中也可中断）"/>
             <TextBlock Text="速度:" VerticalAlignment="Center" Margin="12,0,4,0"/>
             <ComboBox x:Name="CboSpeed" Width="70" SelectedIndex="1">
                 <ComboBoxItem Content="0.5x"/>

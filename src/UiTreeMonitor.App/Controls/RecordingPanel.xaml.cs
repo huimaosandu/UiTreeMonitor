@@ -1705,6 +1705,7 @@ public partial class RecordingPanel : UserControl
             // 立即给反馈：按钮先显示"停止中"并临时禁用，避免连点又启动一轮
             BtnPlayAll.Content = "■ 停止中…";
             BtnPlayAll.IsEnabled = false;
+            BtnStopTask.IsEnabled = false;
             TxtStatus.Text = "■ 正在停止回放…（当前动作执行完即停，后续步骤不再继续）";
             return;
         }
@@ -1732,6 +1733,7 @@ public partial class RecordingPanel : UserControl
         BtnPlayAll.Content = "■ 停止回放";
         BtnPlayAll.IsEnabled = true;
         BtnStep.IsEnabled = false;
+        BtnStopTask.IsEnabled = true; // 独立停止入口：不必找回"全部回放"按钮（它已变成"停止回放"）
         TxtStatus.Text = "▶ 回放中…";
 
         _playRunner = new RecordingTaskRunner(task, ResolveElement ?? (_ => null), new Core.Tasks.PlaybackUi
@@ -1803,6 +1805,22 @@ public partial class RecordingPanel : UserControl
             }
         });
         _playRunner.Start();
+    }
+
+    /// <summary>独立停止入口：停止正在运行的回放任务（与"全部回放"再点一次同语义，热键触发的
+    /// 任务在面板上没有对应按钮态，靠它停）。</summary>
+    private void BtnStopTask_Click(object sender, RoutedEventArgs e)
+    {
+        if (_playRunner is null)
+        {
+            TxtStatus.Text = "没有正在运行的回放任务";
+            return;
+        }
+        _playRunner.Stop();
+        BtnPlayAll.Content = "■ 停止中…";
+        BtnPlayAll.IsEnabled = false;
+        BtnStopTask.IsEnabled = false;
+        TxtStatus.Text = "■ 正在停止任务…（当前动作执行完即停，后续步骤不再继续）";
     }
 
     private async void BtnStep_Click(object sender, RoutedEventArgs e)
@@ -2091,6 +2109,8 @@ public partial class RecordingPanel : UserControl
         BtnPlayAll.IsEnabled = hasRecords && !_isRecording;
         BtnPlayAll.Content = _playRunner is not null ? "■ 停止回放" : "▶ 全部回放";
         BtnStep.IsEnabled = hasRecords && !_isRecording && _playRunner is null;
+        BtnStopTask.IsEnabled = _playRunner is not null; // 终态复位靠这里（运行中=可用）
+        BtnStopTask.Content = "⏹ 停止任务";
         BtnSaveTask.IsEnabled = hasRecords; // 未打开任务时点击=保存为新任务（面板唯一保存入口，见 BtnSaveTask_Click）
         // ★ 录制中允许切换模式（RbMode 事件处理热切换），不再禁用 RadioButton
     }
