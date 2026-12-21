@@ -117,8 +117,11 @@ public partial class AddMonitorDialog : Window
         if (options.All(o => o.Name != monitorProperty))
             options.Insert(0, new TargetOption(monitorProperty, sampleValue));
         CmbMonitorProperty.ItemsSource = options;
-        CmbMonitorProperty.SelectedItem = options.First(o => o.Name == monitorProperty);
+        // ★ 先挂 SelectionChanged 再设选中项：初始选中也要把当前值刷成所选属性的实时值——
+        //   旧序先设后挂，初始选中从不触发刷新，示例值永远停在入参 sampleValue（调用方传的元素
+        //   Name="深度/μm："这类标签文本），用户没法在数字上圈 @@ 提取标记（2026-12-21 用户实测）
         CmbMonitorProperty.SelectionChanged += CmbMonitorProperty_SelectionChanged;
+        CmbMonitorProperty.SelectedItem = options.First(o => o.Name == monitorProperty);
 
         // 任务名默认：进程-属性（属性中的 . 换成 -，可自由编辑）
         TxtTaskName.Text = $"{processName}-{monitorProperty.Replace('.', '-')}";

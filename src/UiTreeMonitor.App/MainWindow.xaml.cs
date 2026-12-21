@@ -1000,17 +1000,15 @@ public partial class MainWindow : Window
                 try { HollowHighlightDriver.GetDefaultInstance().Clear(); } catch { /* 忽略 */ }
                 try
                 {
-                    var spec = BuildSpecFromCapture(sr);
                     var name = string.IsNullOrEmpty(sr.Name) ? $"{sr.ControlType}（pid {sr.ProcessId}）" : sr.Name!;
-                    Log($"[SHOT-PICK] scissors on '{name}' → spec={Trunc(spec, 80)}");
-                    // 试截一张与任务运行时同链路：带捕获元素的 native 句柄（取不到=0，OnScreenshotCaptured 内按 0 走屏幕拷贝）
+                    // spec 延迟到目录选定后构建（同监控分叉：v2 补建的子树遍历不挡弹窗）
                     IntPtr shotHwnd = IntPtr.Zero;
                     if (sr.ElementContextId is Guid ecId)
                     {
                         try { shotHwnd = (IntPtr)(GetDataAction.GetElementContext(ecId)?.Element?.NativeWindowHandle ?? 0); }
                         catch { /* context 已被回收，按无句柄处理 */ }
                     }
-                    RecordingPanel.OnScreenshotCaptured(spec, name, sr.BoundingRectangle!.Value, shotHwnd);
+                    RecordingPanel.OnScreenshotCaptured(() => BuildSpecFromCapture(sr), name, sr.BoundingRectangle!.Value, shotHwnd);
                 }
                 finally
                 {
@@ -1060,17 +1058,25 @@ public partial class MainWindow : Window
             try { HollowHighlightDriver.GetDefaultInstance().Clear(); } catch { /* 忽略 */ }
             try
             {
-                var spec = BuildSpecFromCapture(mr);
                 var name = string.IsNullOrEmpty(mr.Name) ? $"{mr.ControlType}（pid {mr.ProcessId}）" : mr.Name!;
-                Log($"[MONITOR-PICK] beaker on '{name}' → spec={Trunc(spec, 80)}");
                 // 默认选值属性（与"添加监控任务"同款）：数值可画图，更符合监控语义；无 Value 时回退 Name
                 // （局部名带 pick 前缀：本方法外层作用域已有同名 options/defaultProp/dlg，CS0136）
                 var pickOptions = GetTargetOptionsFromDetails();
                 var pickDefaultProp = pickOptions.Any(o => o.Name == "ValuePattern.Value") ? "ValuePattern.Value" : "Name";
-                var pickDlg = new AddMonitorDialog(pickDefaultProp, mr.ProcessName ?? "", _settings.ExtractMarker, mr.Name,
+                // ★ 当前值取所选属性的实时值而非元素 Name：Name 是"深度/μm："这类标签文本，没法在其上
+                //   圈 @@ 提取数字（2026-12-21 用户实测；构造器初始选中不触发示例刷新——示例必须由调用方给对）
+                var pickSample = pickOptions.FirstOrDefault(o => o.Name == pickDefaultProp)?.Value is { Length: > 0 } pv
+                    ? pv : mr.Name;
+                var pickDlg = new AddMonitorDialog(pickDefaultProp, mr.ProcessName ?? "", _settings.ExtractMarker, pickSample,
                     nameExists: TaskNameExists, targetOptions: pickOptions, stepMode: true) { Owner = this };
-                var monitor = pickDlg.ShowDialog() == true && pickDlg.Confirmed
-                    ? new Core.Models.MonitorStepSpec
+                // ★ spec 延迟到确认后构建：v2 逐层身份补建要在目标窗口子树按 rid 精确走一遍（数百次跨进程
+                //   COM 往返），弹窗前同步做=开窗卡顿（2026-12-21 用户实测"弹窗太慢"）；弹窗只依赖
+                //   Details 面板缓存，不需要 spec
+                if (pickDlg.ShowDialog() == true && pickDlg.Confirmed)
+                {
+                    var spec = BuildSpecFromCapture(mr);
+                    Log($"[MONITOR-PICK] beaker on '{name}' → spec={Trunc(spec, 80)}");
+                    var monitor = new Core.Models.MonitorStepSpec
                     {
                         ElementSpec = spec,
                         ElementName = name,
@@ -1081,9 +1087,13 @@ public partial class MainWindow : Window
                         TaskName = pickDlg.TaskName,
                         // 新捕获的监控步骤默认走直读路线（真节拍）；同步截图默认关（JSON/编辑器可开）
                         LiveRead = true,
-                    }
-                    : null;
-                RecordingPanel.OnMonitorElementCaptured(spec, name, monitor);
+                    };
+                    RecordingPanel.OnMonitorElementCaptured(spec, name, monitor);
+                }
+                else
+                {
+                    RecordingPanel.OnMonitorElementCaptured("", name, null);
+                }
             }
             finally
             {
@@ -1530,13 +1540,19 @@ public partial class MainWindow : Window
             foreach (var pat in pats)
             {
                 if (pat.SubProperties.Count > 0)
-                    options.AddRange(pat.SubProperties.Select(sp => new TargetOption($"{pat.Name}.{sp.Name}", sp.FullValue)));
+                    options.AddRange(pat.SubProperties.Select(sp => new TargetOption($"{pat.Name}.{sp.Name}",
+                        StripPropPrefix(sp.Name, sp.FullValue))));
                 else
                     options.Add(new TargetOption(pat.Name, pat.Value));
             }
         }
         return options;
     }
+
+    /// <summary>去掉 MakeSubProperty 统一加的"属性名 = "前缀：监控弹窗的当前值示例必须是纯值——
+    /// 用户在示例上圈 @@ 提取标记，圈的是数字本身（"Value = @@678.378@@" 多绕一层还混入非值文本）。</summary>
+    private static string StripPropPrefix(string name, string full) =>
+        full.StartsWith(name + " = ", StringComparison.Ordinal) ? full[(name.Length + 3)..] : full;
 
     /// <summary>回放监控任务名唯一化：与已注册监控任务重名时追加序号（添加监控弹窗内重名校验的回放侧对等物）。</summary>
     private string UniqueMonitorTaskName(string baseName)

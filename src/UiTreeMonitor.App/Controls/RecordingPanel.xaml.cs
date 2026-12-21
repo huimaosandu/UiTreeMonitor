@@ -2667,7 +2667,7 @@ public partial class RecordingPanel : UserControl
     /// <summary>剪刀捕获完成（MainWindow OnSnapshotAddTarget 截图分叉调用，UI 线程）：
     /// 弹目录选择 → 立即试截一张 img-时间戳.png（与运行时同链路：有句柄走窗口内容离屏捕获，无句柄屏幕拷贝）
     /// → 按"上方插入"规则加入截图步骤。</summary>
-    internal void OnScreenshotCaptured(string spec, string elementName, System.Drawing.Rectangle captureRect, IntPtr nativeHwnd = default)
+    internal void OnScreenshotCaptured(Func<string> spec, string elementName, System.Drawing.Rectangle captureRect, IntPtr nativeHwnd = default)
     {
         try
         {
@@ -2681,6 +2681,8 @@ public partial class RecordingPanel : UserControl
                 return;
             }
             var dir = dlg.FolderName;
+            var specStr = spec(); // 延迟构建（v2 补建含子树遍历，不挡目录弹窗）
+            AppLog.Write("RECORD", $"[SHOT-PICK] scissors on '{elementName}' → spec={TruncLog(specStr, 80)}");
 
             // 立即试截一张（img-时间戳.png 存入所选目录）：与任务运行时同一捕获路线（有句柄 PrintWindow 离屏，
             // 拿不到句柄才屏幕拷贝）——预览即运行时真相，验证的链路和任务跑的时候一致
@@ -2691,10 +2693,10 @@ public partial class RecordingPanel : UserControl
             var node = new StepNode
             {
                 Kind = StepKinds.Screenshot,
-                ScreenshotSpec = spec,
+                ScreenshotSpec = specStr,
                 ScreenshotName = elementName,
                 ScreenshotDir = dir,
-                Route = StepRoutes.FromSpec(spec), // spec v3：路线录制时固化
+                Route = StepRoutes.FromSpec(specStr), // spec v3：路线录制时固化
             };
             var (list, index) = ResolveInsertPosition();
             list.Insert(index, node);
