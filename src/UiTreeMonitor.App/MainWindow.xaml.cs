@@ -1805,7 +1805,6 @@ public partial class MainWindow : Window
                 var lastDetail = "";
                 var candidateDetails = new List<string>();
                 var candidates = CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb);
-                var ridFallbackApplicable = Core.Uia.SpecResolver.RidFastPathApplicable(f.HasPathSig, f.RuntimeId, f.Sig!);
 
                 // ★ 标题优先排序（2026-12-19 二轮拍板）：标题与 spec 一致的窗口排最前（只排序不
                 //   剔除——标题漂移不误杀，仍走完整校验链）。弹窗/新窗场景它是第一顺位 ms 级
@@ -1835,31 +1834,13 @@ public partial class MainWindow : Window
                     catch { /* 窗口可能已关闭 */ }
                 }
 
-                // ★ rid 二扫兜底：整轮 path+sig 全部失败后统一做一轮（此前按窗即时兜底，miss 场景
-                //   每窗各付一次全子树遍历 = 结构性白扫描，真机实测收益趋零；收敛为二扫后每轮最多
-                //   付一次）。层序整体漂移时由它救回；命中仍须叶子层 sig 校验（命中≠放行，防 hwnd 回收误指）。
-                if (ridFallbackApplicable)
-                {
-                    foreach (var h in candidates)
-                    {
-                        try
-                        {
-                            var fast = Core.Uia.SpecResolver.FindByRuntimeId(h, f.RuntimeId, out var fastDetail, f.Sig!);
-                            if (fast is not null)
-                            {
-                                Log($"ResolveBySpec: {fastDetail} (hwnd {h}) → 回放目标");
-                                Core.Uia.PlaybackResolve.SetDetail("");
-                                return fast;
-                            }
-                        }
-                        catch { /* 窗口可能已关闭 */ }
-                    }
-                }
+                // ★ rid 不做兜底（2026-12-21 拍板）：rid 只是索引不是身份，重启即变；path+sig 全 drifted
+                //   即拒绝执行该步——叶子挪位/换人由 FindByPathSig 内的"叶子身份重搜自愈"按 type+name 处置，
+                //   救不回就失败，绝不凭 rid 静默换目标。
 
                 // ★ 逐候选全量记录（只留最后一个会掩盖正确窗口上的真实失败原因）
                 var allDetails = string.Join(" ┃ ", candidateDetails);
-                var ridNote = ridFallbackApplicable ? "；rid 二扫亦未命中" : "";
-                Log($"ResolveBySpec: path+sig 判定 drifted → 拒绝执行该步（不做模糊兜底）。逐候选: {allDetails}{ridNote}");
+                Log($"ResolveBySpec: path+sig 判定 drifted → 拒绝执行该步（不做模糊兜底，rid 不参与兜底）。逐候选: {allDetails}");
                 Core.Uia.PlaybackResolve.SetDetail(lastDetail.Length > 0 ? lastDetail : "path+sig drifted");
                 return null;
             }

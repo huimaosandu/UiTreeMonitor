@@ -95,6 +95,17 @@ public static class PathIdentity
     public static string[] DecodeSig(string sig) =>
         string.IsNullOrEmpty(sig) ? Array.Empty<string>() : sig.Split(',');
 
+    /// <summary>叶子层身份放行判据（2026-12-21 拍板，对齐 uamcp fail-closed 语义）：
+    /// 身份 = ControlType + Name（Name 是身份，autoId 只是索引、重启会变，不参与放行）。
+    /// type 相等由调用方先行保证（仅在同一 sig 层 Type 段相符时调用）。
+    /// 录制 Name 为空时退而以 autoId 当身份（录制时唯一可用的非 type 身份段）；
+    /// 两者都空则无从校验，返回 true（与 "-" 跳过层同语义）。注意用真值明文比较，
+    /// 不走 sig 哈希——sig 只存哈希，重搜/自愈需要明文身份。</summary>
+    public static bool LeafIdentityPassed(string recordedName, string recordedAutoId, LayerIdentity actual) =>
+        recordedName.Length > 0 ? actual.Name == recordedName
+        : recordedAutoId.Length > 0 ? actual.AutoId == recordedAutoId
+        : true;
+
     /// <summary>单层比对：期望串 vs 实际身份（实际侧现场编码后逐段比）。</summary>
     public static LayerMatch CompareLayer(string expectedLayer, LayerIdentity actual)
     {
@@ -110,7 +121,9 @@ public static class PathIdentity
     }
 
     /// <summary>逐层判定：期望 sig 逐层串 vs 回放现场走到的实际身份链。
-    /// 规则：type 变 = 漂移（即停）；autoId/name 变 = 弱相符；期望全空层跳过并记账；层数不符 = 弱相符。</summary>
+    /// 规则：type 变 = 漂移（即停）；autoId/name 变 = 弱相符；期望全空层跳过并记账；层数不符 = 弱相符。
+    /// ★ 例外（2026-12-21 拍板）：**叶子层**的 AttrDiff 不适用"弱相符放行"——叶子身份契约
+    ///   （LeafIdentityPassed + 重搜自愈）由 SpecResolver.FindByPathSig 在调用 Verify 前专门处置。</summary>
     public static PathVerdict Verify(IReadOnlyList<string> expectedLayers, IReadOnlyList<LayerIdentity> actualLayers)
     {
         var reasons = new List<string>();

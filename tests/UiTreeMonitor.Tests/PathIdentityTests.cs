@@ -157,6 +157,39 @@ public class PathIdentityTests
         Assert.Contains(v.Reasons, r => r.Contains("层数不符"));
     }
 
+    // ==== 叶子层身份契约（2026-12-21 拍板） ====
+
+    [Fact]
+    public void LeafIdentityPassed_NameIsIdentity_AutoIdIgnored()
+    {
+        // 身份 = ControlType+Name：autoId 变（重启即变的索引）不放行也不拦——Name 对就算认出
+        Assert.True(PathIdentity.LeafIdentityPassed("保存", "btnSave_v1",
+            new LayerIdentity("Button", "btnSave_v2", "保存")));
+        // Name 变 = 目标已换人（本次'面板回放'失败的形态：录制按钮被页面内容替换成 name='无项目'）
+        Assert.False(PathIdentity.LeafIdentityPassed("保存", "btnSave",
+            new LayerIdentity("Button", "btnSave", "无项目")));
+        Assert.False(PathIdentity.LeafIdentityPassed("保存", "btnSave",
+            new LayerIdentity("Button", "btnSave", ""))); // 现场变无名也是换人
+    }
+
+    [Fact]
+    public void LeafIdentityPassed_RecordedNameEmpty_FallsBackToAutoId()
+    {
+        // 录制时 Name 为空：autoId 是当时唯一可用的身份段 → 退化为 type+autoId 判定
+        Assert.True(PathIdentity.LeafIdentityPassed("", "idx42",
+            new LayerIdentity("ListItem", "idx42", "现场才有的名字")));
+        Assert.False(PathIdentity.LeafIdentityPassed("", "idx42",
+            new LayerIdentity("ListItem", "idx99", "现场才有的名字")));
+    }
+
+    [Fact]
+    public void LeafIdentityPassed_BothEmpty_NothingToVerify_Passes()
+    {
+        // 录制时 name/autoId 全空（sig 层只有 type 段）：无从校验，与 "-" 跳过层同语义
+        Assert.True(PathIdentity.LeafIdentityPassed("", "",
+            new LayerIdentity("Pane", "whatever", "随便")));
+    }
+
     // ==== SpecV2.Parse ====
 
     [Fact]
