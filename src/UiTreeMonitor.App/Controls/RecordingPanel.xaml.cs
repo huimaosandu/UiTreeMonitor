@@ -180,6 +180,7 @@ public partial class RecordingPanel : UserControl
             _insertAnchor = null;      // 新录制会话重置插入锚点
             _lastAppendedNode = null;
             RefreshTree();
+            RefreshTaskTitle();
 
             // ★ 先统一设置 _isRecording=true（确保 RecordingStateChanged 传递 true → 启动静默捕获）
             // 无论手动/自动模式，静默捕获（鼠标跟踪+树高亮）都是必需的
@@ -1606,6 +1607,7 @@ public partial class RecordingPanel : UserControl
         _lastAppendedNode = null;
         TxtAutoHint.Visibility = Visibility.Collapsed;
         RefreshTree();
+        RefreshTaskTitle(); // 清空后回到"⚠未保存"
         TxtStatus.Text = "已清空";
         BtnToggleRecord.Content = "● 开始录制";
         BtnToggleRecord.Foreground = System.Windows.Media.Brushes.Black;
@@ -1720,11 +1722,15 @@ public partial class RecordingPanel : UserControl
                     case RecTaskRunState.Completed:
                         foreach (var vm in _vmById.Values)
                             if (vm.Node.IsEnabled) MarkStep(vm.Node, StepMark.Done);
+                        DyeMarksByRunResult(); // 带 ⚠ 警告的行改橙（如采样完成但 0 点）
                         break;
                     case RecTaskRunState.Failed:
                         SettleRunningMarks(exceptNodeId: snap.CurrentNodeId);
                         if (snap.CurrentNodeId is Guid failId && _vmById.TryGetValue(failId, out var failVm))
                             MarkStep(failVm.Node, StepMark.Failed);
+                        // ★ 按 RunResult 复染：并行组/循环容器行在执行流里被落定成绿色，但它们自己的
+                        //   结果写着"失败: …"——终态以结果为准改红（否则"失败行显示绿色"）
+                        DyeMarksByRunResult();
                         break;
                     default: // Cancelled：被打断的那步不标完成，也不标失败（保持原色）
                         SettleRunningMarks(exceptNodeId: snap.CurrentNodeId);
@@ -1835,6 +1841,23 @@ public partial class RecordingPanel : UserControl
 
     // ==== 录制任务（JSON 存于程序目录 RecordingTasks\） ====
 
+    /// <summary>标题行任务名显示：已打开/已保存的任务显名称，未保存（新录制/清空/未打开）显"⚠未保存"。</summary>
+    private void RefreshTaskTitle()
+    {
+        if (_currentTask is null)
+        {
+            TxtTaskName.Text = "任务：⚠未保存";
+            TxtTaskName.Foreground = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xD9, 0x77, 0x06)); // 橙：提醒还未落盘
+        }
+        else
+        {
+            TxtTaskName.Text = $"任务：{_currentTask.Name}";
+            TxtTaskName.Foreground = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0x33, 0x33, 0x33));
+        }
+    }
+
     private static string TaskDir
     {
         get
@@ -1874,6 +1897,7 @@ public partial class RecordingPanel : UserControl
             var file = System.IO.Path.Combine(TaskDir, SafeFileName(task.Name) + ".json");
             System.IO.File.WriteAllText(file, task.ToJson());
             _currentTask = task;
+            RefreshTaskTitle();
             RefreshUI();
             RefreshTree();
             TxtStatus.Text = $"✓ 已创建录制任务 '{task.Name}' → {file}";
@@ -1915,6 +1939,7 @@ public partial class RecordingPanel : UserControl
             _steps.AddRange(task.Steps);
             _stepIndex = -1;
             RefreshTree();
+            RefreshTaskTitle();
             RefreshUI();
             TxtStatus.Text = $"已打开任务 '{task.Name}'（{task.Steps.Count} 个顶层步骤）— 可右键编辑，保存写回 RecordingTasks\\{SafeFileName(task.Name)}.json";
             AppLog.Write("RECORD", $"RecordingTask opened: '{task.Name}' ({task.Steps.Count} top steps) ← {path}");
@@ -1945,6 +1970,7 @@ public partial class RecordingPanel : UserControl
         {
             System.IO.File.WriteAllText(file, task.ToJson());
             RefreshTree();
+            RefreshTaskTitle();
             TxtStatus.Text = $"✓ 任务 '{task.Name}' 已保存 → {file}";
         }
         catch (Exception ex) { TxtStatus.Text = $"✗ 保存失败: {ex.Message}"; }
@@ -2042,8 +2068,8 @@ public partial class RecordingPanel : UserControl
 
     // ==== 步骤树（TreeView 绑定 + 右键编辑） ====
 
-    /// <summary>步骤行的执行状态（颜色标注用）。</summary>
-    public enum StepMark { None, Running, Done, Failed }
+    /// <summary>步骤行的执行状态（颜色标注用）。Warn=执行完成但结果带 ⚠ 警告（如采样 0 点）。</summary>
+    public enum StepMark { None, Running, Done, Warn, Failed }
 
     /// <summary>步骤树行 ViewModel（绑定 DisplayText/Detail/DisabledMark/Children；IsMultiSelected=Shift 范围多选高亮；
     /// IsRunning/IsDone/IsFailed=回放进度颜色标注）。</summary>
@@ -2091,6 +2117,14 @@ public partial class RecordingPanel : UserControl
             private set => SetField(ref _isDone, value, nameof(IsDone));
         }
 
+        private bool _isWarn;
+        /// <summary>执行完成但带 ⚠ 警告（浅橙）。</summary>
+        public bool IsWarn
+        {
+            get => _isWarn;
+            private set => SetField(ref _isWarn, value, nameof(IsWarn));
+        }
+
         private bool _isFailed;
         /// <summary>执行失败（浅红）。</summary>
         public bool IsFailed
@@ -2104,6 +2138,7 @@ public partial class RecordingPanel : UserControl
         {
             IsRunning = mark == StepMark.Running;
             IsDone = mark == StepMark.Done;
+            IsWarn = mark == StepMark.Warn;
             IsFailed = mark == StepMark.Failed;
         }
 
@@ -2162,6 +2197,23 @@ public partial class RecordingPanel : UserControl
         else _runMarks[node.Id] = mark;
         _vmById.TryGetValue(node.Id, out var vm);
         vm?.SetMark(mark);
+    }
+
+    /// <summary>终态按 RunResult 复染已执行过的行："失败: …"开头 → 红（并行组/循环容器行）；
+    /// 含 ⚠ → 橙（完成但有警告，如采样 0 点）；其余保持原标记。
+    /// 只碰 _runMarks 里已有的行（本次回放执行过的），未执行步骤的旧结果不误染。</summary>
+    private void DyeMarksByRunResult()
+    {
+        foreach (var (id, mark) in _runMarks)
+        {
+            if (mark == StepMark.Failed || !_vmById.TryGetValue(id, out var vm)) continue;
+            var r = vm.Node.RunResult;
+            if (string.IsNullOrEmpty(r)) continue;
+            if (r.StartsWith("失败", StringComparison.Ordinal))
+                MarkStep(vm.Node, StepMark.Failed);
+            else if (r.Contains('⚠'))
+                MarkStep(vm.Node, StepMark.Warn);
+        }
     }
 
     /// <summary>把当前所有"执行中"（黄色）的行落定为已完成；失败行保持红色。</summary>

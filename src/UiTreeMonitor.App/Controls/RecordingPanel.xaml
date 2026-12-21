@@ -46,6 +46,10 @@
         <!-- 标题 + 录制模式（自动在前） + 录制控制 -->
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
             <TextBlock Text="操作录制与回放" FontWeight="Bold" FontSize="13" VerticalAlignment="Center"/>
+            <!-- 当前任务名：打开/保存后显名称，新录制/清空后显"⚠未保存"（RefreshTaskTitle 刷新） -->
+            <TextBlock x:Name="TxtTaskName" Text="任务：⚠未保存" Margin="12,0,0,0" VerticalAlignment="Center"
+                       FontWeight="Bold" Foreground="#D97706"
+                       ToolTip="当前编辑的录制任务名；保存任务后显示名称"/>
 
             <!-- 录制模式切换（★录制中也可切换：手动=只录 Actions 对话框操作；自动=事件/输入捕获，按设置的录制模式） -->
             <Border BorderBrush="#CCCCCC" BorderThickness="1" CornerRadius="3" Margin="12,0,0,0" Padding="2">
@@ -110,9 +114,12 @@
                     <Setter Property="Padding" Value="1"/>
                     <Style.Triggers>
                         <!-- 回放/单步状态：
-                             已执行完成 → 浅绿；当前执行中 → 黄；执行失败 → 浅红（优先级由后往前） -->
+                             已执行完成 → 浅绿；带 ⚠ 警告完成 → 浅橙；当前执行中 → 黄；执行失败 → 浅红（优先级由后往前） -->
                         <DataTrigger Binding="{Binding IsDone}" Value="True">
                             <Setter Property="Background" Value="#DCFCE7"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsWarn}" Value="True">
+                            <Setter Property="Background" Value="#FFEDD5"/>
                         </DataTrigger>
                         <DataTrigger Binding="{Binding IsRunning}" Value="True">
                             <Setter Property="Background" Value="#FFE58F"/>

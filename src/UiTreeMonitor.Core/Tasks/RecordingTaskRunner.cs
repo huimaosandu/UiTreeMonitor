@@ -783,7 +783,7 @@ public sealed class RecordingTaskRunner : IDisposable
     /// · 取消语义：回放停止 → 取消令牌贯穿所有子线程（Sleep/动作前检查协作退出），组以取消收场。
     /// · 变量：子线程写任务变量经 _varsGate 串行；last/index 等内置变量按"最后写入者胜"记账（并行无先后契约）。
     /// · 快照/事件：子线程都会 Set() 更新运行快照并触发 StateChanged（引用原子换新，UI 自行调度）——
-    ///   并行期间"当前步骤"显示为任一正在执行的子步骤，属预期。
+    ///   并行期间"当前步骤"显示为任一正在执行的子步骤，属预期；任一分支失败会立即 Set ⚠ 提示（不中断其余分支）。
     /// · UIA COM：每个子线程 SetApartmentState(STA)，元素解析与动作执行都在各自 apartment 内完成。</summary>
     private string ExecuteParallel(StepNode node, List<StepNode> flat, ref int index, int round)
     {
@@ -795,6 +795,7 @@ public sealed class RecordingTaskRunner : IDisposable
 
         var failures = new string?[children.Count]; // 每子步骤一个错误槽（null=成功/取消）
         var cancelled = false;
+        var parallelIndex = index; // ★ ref 参数不能在 lambda 里引用——并行期间 index 不会变（子步骤用各自 localIndex），取副本供失败明示用
         var threads = new Thread[children.Count];
         for (var i = 0; i < children.Count; i++)
         {
@@ -808,7 +809,16 @@ public sealed class RecordingTaskRunner : IDisposable
                     ExecuteNode(child, flat, ref localIndex, round);
                 }
                 catch (OperationCanceledException) { cancelled = true; }
-                catch (Exception ex) { failures[slot] = ex.Message; }
+                catch (Exception ex)
+                {
+                    failures[slot] = ex.Message;
+                    // ★ 状态明示（语义不变：其余分支照常跑完）：任一分支失败立即反映到状态栏，
+                    //   否则失败分支已记"失败"、状态栏还显示"▶ 回放中"，无法区分"还在干活"和"失败后残留"。
+                    var failedCount = failures.Count(f => f is not null);
+                    Set(RecTaskRunState.Running,
+                        $"⚠ {node.DisplayText}：{failedCount}/{children.Count} 个分支已失败，等待其余分支结束…",
+                        index: parallelIndex, round: round, nodeId: node.Id);
+                }
             })
             {
                 IsBackground = true,
