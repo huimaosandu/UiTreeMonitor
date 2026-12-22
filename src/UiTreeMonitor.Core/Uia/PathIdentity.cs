@@ -87,6 +87,11 @@ public static class PathIdentity
         return $"{(typePart.Length == 0 ? "--" : typePart)}.{(aidPart.Length == 0 ? "---" : aidPart)}.{namePart}";
     }
 
+    /// <summary>编码串是否带身份锚（Name 或 AutoId 段有值）：pixels sig[0] 录制端可用性门——
+    /// 仅 type（"xx"）或全空（"-"）的窗运行时会匹配所有同类顶层窗（必 ambiguous 拒跑），
+    /// pixels 窗口身份必须有锚，录制端就拒、不留到回放才失败。</summary>
+    public static bool LayerHasAnchor(string encoded) => !string.IsNullOrEmpty(encoded) && encoded.Contains('.');
+
     /// <summary>编码整条 sig（层间 "," 连接——层内已用 "." 分段，层间不能用同字符）。</summary>
     public static string EncodeSig(IReadOnlyList<LayerIdentity> layers) =>
         string.Join(",", layers.Select(EncodeLayer));

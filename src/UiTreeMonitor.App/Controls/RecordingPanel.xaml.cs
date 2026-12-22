@@ -1270,20 +1270,28 @@ public partial class RecordingPanel : UserControl
             : programmaticName;
 
     /// <summary>pixels 路线记录（spec v3 阶段③，元素已消失/定位属性读不出/无点击语义时的兜底）：
-    /// 两件套身份 = 窗口标题 + 录制时 winrect + 窗口相对动作点 at。回放走 PixelRoute.ReplayClick
-    /// 的 fail-closed 六步链（标题找窗→最小化→尺寸校验→前台化→落点遮挡预检→物理点击），不经 UIA
-    /// ——UIA 贫瘠窗口（tkinter/自绘）也能录能跑（spec-v3-双路线契约方案 §3.3）。
-    /// 落点取不到窗口（桌面空白等）→ spec 留空串，回放 ValidateSpec 显式失败（不静默丢步）。</summary>
+    /// 身份 = sig[0]（窗口层身份，2026-12-22 拍板：认窗与 structure 同规则，标题不参与身份、只留展示）
+    /// + 录制时 winrect + 窗口相对动作点 at。回放走 PixelRoute.ReplayClick 的 fail-closed 六步链
+    /// （sig[0] 认窗→最小化→尺寸校验→前台化→落点遮挡预检→物理点击）。
+    /// 落点取不到窗口（桌面空白等）或窗口身份读不出/无锚（无 Name/AutoId——运行时必 ambiguous）→
+    /// spec 留空串，回放 ValidateSpec 显式失败（不静默丢步、不录无身份的像素步）。</summary>
     private static ActionRecord MakePixelsRecord(InputActionRecord input, string why)
     {
         var (hwnd, title, l, t, w, h) = PixelRouteWin32.WindowAtPoint(input.X, input.Y);
-        var spec = hwnd != IntPtr.Zero
-            ? $"spec:v3|route=pixels|title={Uri.EscapeDataString(title)}|winrect={l},{t},{w},{h}|at={input.X - l},{input.Y - t}"
-            : "";
+        var spec = "";
+        if (hwnd != IntPtr.Zero)
+        {
+            var wl = SpecResolver.ReadWindowIdentity(hwnd);
+            var enc = wl is null ? "" : PathIdentity.EncodeLayer(wl);
+            if (PathIdentity.LayerHasAnchor(enc))
+                spec = $"spec:v3|route=pixels|title={Uri.EscapeDataString(title)}|sig={enc}|winrect={l},{t},{w},{h}|at={input.X - l},{input.Y - t}";
+            else
+                AppLog.Write("RECORD", $"pixels 捕获：窗口「{title}」身份读不出或无锚（sig={enc}），不录像素步（确定性唯一，宁缺毋猜）");
+        }
         return new ActionRecord
         {
             Timestamp = input.Timestamp,
-            ElementName = hwnd != IntPtr.Zero ? $"(pixels·「{title}」)" : "(pixels·窗口未知)",
+            ElementName = spec != "" ? $"(pixels·「{title}」)" : "(pixels·窗口身份不可读)",
             ElementPath = spec,
             PatternName = PixelRoute.ClickPattern,
             MethodName = "Click",

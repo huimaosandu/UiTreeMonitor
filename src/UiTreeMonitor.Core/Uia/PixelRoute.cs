@@ -1,27 +1,32 @@
-// pixels 路线执行（spec-v3-双路线契约方案 §3.3，2026-12-19 拍板定稿）：
-//   窗口标题锚点 + 录制时 rect 尺寸校验 + 前台化 + 落点遮挡预检 + 相对坐标换算物理点击。
-// 全程不经 UIA：EnumWindows 按标题找窗、GetWindowRect 校尺寸、SendInput 真点击
-// ——UIA 贫瘠窗口（tkinter/自绘/GPU）也能录能跑（§1 证据#5 实测）。
+// pixels 路线执行（spec-v3-双路线契约方案 §3.3；窗口身份 2026-12-22 二次拍板：sig[0] 认窗）：
+//   sig[0] 窗口身份 + 录制时 rect 尺寸校验（±5%）+ 前台化 + 落点遮挡预检 + 相对坐标换算物理点击。
+// 认窗 = list_windows 全量枚举（机械动作拿句柄）→ UIA 读窗口元素 → IdentityPassed(sig[0]) 把关
+// ——与 structure 路线同一套身份规则（path[0] 的普通一层），标题/pid/proc 一概不参与身份；
+// 标题只留展示与日志。其余链路仍纯 Win32：GetWindowRect 校尺寸、SendInput 真点击
+// ——UIA 贫瘠窗口的顶层窗仍有默认 HWND 代理（Name=窗口文字、ControlType=Window），能录能跑。
 // fail-closed 与 structure 完全一致：任一层不过=显式失败+原因+错误码，绝不静默点下去。
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using UiTreeMonitor.Core.Models;
+using UIAutomationClient;
 
 namespace UiTreeMonitor.Core.Uia;
 
 /// <summary>pixels 路线的纯逻辑判定（无 Win32/COM 依赖，可单测）。</summary>
 public static class PixelRouteChecks
 {
-    /// <summary>窗口尺寸偏差容差（±10%）：窗口正常微调放行，DPI/分辨率变化显式失败。</summary>
-    public const double SizeTolerance = 0.10;
+    /// <summary>窗口尺寸偏差容差（±5%，2026-12-22 拍板从 10% 收紧）：窗口正常微调放行，DPI/分辨率变化显式失败。</summary>
+    public const double SizeTolerance = 0.05;
 
     /// <summary>pixels spec 结构校验（回放前置门）：null=合法；否则错误说明（提示重录）。</summary>
     public static string? ValidateSpec(SpecFields f)
     {
         if (f.Version != "v3") return $"spec 格式过期（{f.Version}，仅支持 spec:v3），请重新录制该任务";
         if (f.Route != Routes.Pixels) return $"route={f.Route} 不是 pixels 路线（路线错置），请重新录制该步";
+        if (f.Sig is not { Length: > 0 } || string.IsNullOrEmpty(f.Sig[0]))
+            return "pixels spec 缺 sig（窗口身份 sig[0]；2026-12-22 拍板：认窗 = sig[0]，标题不参与身份），请重新录制该步";
         if (!f.HasWinRect) return "pixels spec 缺 winrect（录制时窗口矩形），请重新录制该步";
         if (!f.HasAt) return "pixels spec 缺 at（窗口相对动作点），请重新录制该步";
         return null;
@@ -40,14 +45,14 @@ public static class PixelRouteChecks
         return (true, $"尺寸相符（录制 {recW}x{recH}，当前 {curW}x{curH}）");
     }
 
-    /// <summary>标题候选窗判定（拍板：多候选=停止运行+日志提醒，绝不按 rect 相似度猜一个）。
-    /// 返回错误码（null=唯一命中）+ 给用户的说明。</summary>
-    public static (string? ErrorCode, string Message) CheckCandidates(int count, string title)
+    /// <summary>候选窗判定（拍板：多候选=停止运行+日志提醒，绝不按 rect 相似度猜一个）。
+    /// label = sig[0] 身份串（报错展示用）。返回错误码（null=唯一命中）+ 给用户的说明。</summary>
+    public static (string? ErrorCode, string Message) CheckCandidates(int count, string label)
     {
         if (count <= 0)
-            return ("window_not_found", $"[window_not_found] 找不到标题为「{title}」的窗口——请确认目标窗口已打开（标题须与录制时完全一致）");
+            return ("window_not_found", $"[window_not_found] 找不到身份相符的窗口（sig[0]={label}）——请确认目标窗口已打开，且窗口身份（Name/AutomationId）与录制时一致");
         if (count > 1)
-            return ("window_ambiguous", $"[window_ambiguous] 标题为「{title}」的窗口有 {count} 个（多开），停止运行——候选清单见日志，请关闭多余窗口后重跑");
+            return ("window_ambiguous", $"[window_ambiguous] 身份相符的窗口有 {count} 个（sig[0]={label}，多开或同款窗），停止运行——候选清单见日志，请关闭多余窗口后重跑");
         return (null, "唯一窗口命中");
     }
 
@@ -178,16 +183,24 @@ public static class PixelRouteWin32
     private const uint GaRoot = 2;
     private const int SwRestore = 9;
 
-    /// <summary>枚举可见顶层窗口（标题精确匹配，Ordinal）。</summary>
-    public static List<IntPtr> FindTopWindowsByTitle(string title)
+    /// <summary>枚举可见顶层窗口并按 sig[0] 过滤（2026-12-22 拍板：pixels 认窗与 structure 同规则——
+    /// 枚举只是拿句柄的机械动作，身份由 IdentityPassed(sig[0]) 统一把关；UIA 默认 HWND 代理保证
+    /// 无 provider 的窗也有 Name=窗口文字。每个窗口一个 COM 调用（~0.1ms 级），触发器轮询间隔
+    /// 秒级，开销可忽略）。返回身份相符的窗口清单（多命中由调用方 ambiguous 拒跑）。</summary>
+    public static List<IntPtr> FindTopWindowsBySig(string sig0)
     {
         var hits = new List<IntPtr>();
-        if (string.IsNullOrEmpty(title)) return hits;
+        if (string.IsNullOrEmpty(sig0) || sig0 == "-") return hits;
+        var uia = SpecResolver.CreateUia();
+        if (uia is null) return hits;
         EnumWindows((h, _) =>
         {
             if (!IsWindowVisible(h)) return true;
-            var sb = new StringBuilder(512);
-            if (GetWindowText(h, sb, 512) > 0 && sb.ToString() == title) hits.Add(h);
+            try
+            {
+                if (PathIdentity.IdentityPassed(sig0, SpecResolver.ReadWindowLayer(uia, h))) hits.Add(h);
+            }
+            catch { /* 单窗失败继续枚举 */ }
             return true;
         }, IntPtr.Zero);
         return hits;
@@ -292,10 +305,10 @@ public static class PixelRoute
             return new ActionResult { Success = false, Error = invalid };
         }
 
-        // ① 标题锚点：唯一窗口才继续（多开=停止，拍板不猜）
-        var candidates = PixelRouteWin32.FindTopWindowsByTitle(f.Title);
-        var (errCode, candMsg) = PixelRouteChecks.CheckCandidates(candidates.Count, f.Title);
-        Say($"PixelRoute: 标题「{f.Title}」候选窗 {candidates.Count} 个 → {candMsg}");
+        // ① sig[0] 窗口身份：唯一窗口才继续（多开=停止，拍板不猜）
+        var candidates = PixelRouteWin32.FindTopWindowsBySig(f.Sig![0]);
+        var (errCode, candMsg) = PixelRouteChecks.CheckCandidates(candidates.Count, f.Sig[0]);
+        Say($"PixelRoute: sig[0]={f.Sig[0]}（「{f.Title}」）候选窗 {candidates.Count} 个 → {candMsg}");
         if (candidates.Count > 1)
             foreach (var c in candidates)
                 Say($"PixelRoute:   候选 hwnd={c} title=\"{PixelRouteWin32.GetTitle(c)}\"");

@@ -218,6 +218,20 @@ public class PathIdentityTests
         Assert.False(PathIdentity.IdentityPassed(exp, new LayerIdentity("Window", "whatever", "别的")));
     }
 
+    // ==== LayerHasAnchor（pixels sig[0] 录制端可用性门）====
+
+    [Fact]
+    public void LayerHasAnchor_RequiresNameOrAutoId()
+    {
+        // 有 Name/AutoId 锚 → 可录 pixels 窗口身份
+        Assert.True(PathIdentity.LayerHasAnchor(PathIdentity.EncodeLayer(new LayerIdentity("Window", "", "主窗"))));
+        Assert.True(PathIdentity.LayerHasAnchor(PathIdentity.EncodeLayer(new LayerIdentity("Window", "mainWin", ""))));
+        // 仅 type（"xx"）或全空（"-"）→ 无锚：运行时会匹配所有同类顶层窗（必 ambiguous），录制端就拒
+        Assert.False(PathIdentity.LayerHasAnchor(PathIdentity.EncodeLayer(new LayerIdentity("Window", "", ""))));
+        Assert.False(PathIdentity.LayerHasAnchor("-"));
+        Assert.False(PathIdentity.LayerHasAnchor(""));
+    }
+
     // ==== SpecV2.Parse ====
 
     [Fact]

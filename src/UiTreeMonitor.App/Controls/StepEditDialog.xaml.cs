@@ -1,6 +1,6 @@
 // 步骤编辑弹窗：按 Kind 显示循环/延时/定时/触发器配置区，写回 StepNode
 // 触发器目标元素由蓝框烧杯捕获（随鼠标捕获/录制中悬停点烧杯），弹窗只读展示 + 实时读值验证
-// pixels 帧差通道（spec v3 阶段④）：监控点由"取鼠标落点"现取（窗口标题+winrect+相对点），阈值/去抖可调
+// pixels 帧差通道（spec v3 阶段④）：监控点由"取鼠标落点"现取（sig[0]+winrect+相对点），阈值/去抖可调
 using System;
 using System.Threading.Tasks;
 using System.Windows;
@@ -232,7 +232,7 @@ public partial class StepEditDialog : Window
     private string _elementSpecUsed = "";
 
     // ==== pixels 帧差通道（spec v3 阶段④）====
-    /// <summary>pixels 监控点 spec（spec:v3|route=pixels|title=|winrect=|at=，"取鼠标落点"现取或编辑回显）。</summary>
+    /// <summary>pixels 监控点 spec（spec:v3|route=pixels|title=|sig=|winrect=|at=，"取鼠标落点"现取或编辑回显）。</summary>
     private string _pixelsSpecUsed = "";
     /// <summary>pixels 监控窗口标题（快照展示）。</summary>
     private string _pixelsTitle = "";
@@ -268,7 +268,15 @@ public partial class StepEditDialog : Window
                 TxtError.Text = "该位置没有窗口（桌面空白），未取监控点";
                 return;
             }
-            _pixelsSpecUsed = $"spec:v3|route=pixels|title={Uri.EscapeDataString(title)}|winrect={l},{t},{w},{h}|at={x - l},{y - t}";
+            // sig[0] 窗口身份（2026-12-22 拍板：认窗与 structure 同规则）——读不出/无锚 fail-closed 不取
+            var wl = SpecResolver.ReadWindowIdentity(hwnd);
+            var enc = wl is null ? "" : PathIdentity.EncodeLayer(wl);
+            if (!PathIdentity.LayerHasAnchor(enc))
+            {
+                TxtError.Text = $"窗口「{title}」身份读不出或无锚（sig={enc}），无法录制像素监控点——该窗口没有可用的 Name/AutomationId";
+                return;
+            }
+            _pixelsSpecUsed = $"spec:v3|route=pixels|title={Uri.EscapeDataString(title)}|sig={enc}|winrect={l},{t},{w},{h}|at={x - l},{y - t}";
             _pixelsTitle = title;
             LblPixelsTarget.Text = $"监控点：「{title}」 @({x - l},{y - t})（当前窗 {w}x{h}）";
             TxtError.Foreground = System.Windows.Media.Brushes.Green;

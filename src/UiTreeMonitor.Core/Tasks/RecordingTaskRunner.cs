@@ -942,8 +942,8 @@ public sealed class RecordingTaskRunner : IDisposable
         catch { return false; }
     }
 
-    /// <summary>pixels 帧差触发器（spec-v3-双路线契约方案 §3.5 阶段④）：窗口标题锚点+尺寸校验
-    /// （身份层，与 pixels 动作同一套 PixelRouteChecks，fail-closed 一致）→ PrintWindow 离屏采样
+    /// <summary>pixels 帧差触发器（spec-v3-双路线契约方案 §3.5 阶段④）：sig[0] 窗口身份+尺寸校验
+    /// （身份层，与 pixels 动作同一套 PixelRouteChecks，fail-closed 一致；2026-12-22 拍板：认窗 = sig[0]）→ PrintWindow 离屏采样
     /// 动作点邻域 → 与基线帧差比较，变化占比 ≥ 阈值且连续 N 次采样均超阈（去抖）→ 触发子步骤。
     /// 拍板（2026-12-19）：帧差指纹不通过/不可判（最小化/黑帧/取帧失败/两帧长度不一致）一律只降
     /// warning 记账继续轮询，不判 fail——漏报=少采集一次、误报=多采集一次，只影响触发时机；
@@ -969,9 +969,9 @@ public sealed class RecordingTaskRunner : IDisposable
         {
             _cts.Token.ThrowIfCancellationRequested();
 
-            // 锚点校验（身份层）：标题唯一窗 + 尺寸偏差——失败即抛（与 pixels 动作同口径）
-            var candidates = Uia.PixelRouteWin32.FindTopWindowsByTitle(f.Title);
-            var (errCode, candMsg) = Uia.PixelRouteChecks.CheckCandidates(candidates.Count, f.Title);
+            // 锚点校验（身份层）：sig[0] 唯一窗 + 尺寸偏差——失败即抛（与 pixels 动作同口径）
+            var candidates = Uia.PixelRouteWin32.FindTopWindowsBySig(f.Sig![0]);
+            var (errCode, candMsg) = Uia.PixelRouteChecks.CheckCandidates(candidates.Count, f.Sig[0]);
             if (errCode is not null)
                 throw new InvalidOperationException($"pixels 触发器锚点失败：{candMsg}");
             var hwnd = candidates[0];

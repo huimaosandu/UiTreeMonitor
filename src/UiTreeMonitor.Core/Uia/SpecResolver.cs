@@ -277,6 +277,38 @@ public static class SpecResolver
         return all;
     }
 
+    /// <summary>UIA COM 实例（pixels 路线 sig[0] 认窗共用；初始化失败 null）。</summary>
+    internal static IUIAutomation? CreateUia()
+    {
+        try { return (IUIAutomation)new CUIAutomation(); } catch { return null; }
+    }
+
+    /// <summary>读窗口层身份（pixels 录制端 sig[0] 用）——UIA COM 封装在 Core 内不外泄
+    /// （互操作类型嵌入于本程序集，App 工程不可见）；失败 null，调用方 fail-closed。</summary>
+    public static LayerIdentity? ReadWindowIdentity(IntPtr hwnd)
+    {
+        var uia = CreateUia();
+        if (uia is null) return null;
+        try
+        {
+            var el = uia.ElementFromHandle(hwnd);
+            return el is null ? null : ReadLayer(el);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>读窗口元素一层身份（pixels sig[0] 运行端逐窗把关用；元素取不到/属性炸按全空层——
+    /// 调用方用 IdentityPassed 判定，此处不猜不兜底）。</summary>
+    internal static LayerIdentity ReadWindowLayer(IUIAutomation uia, IntPtr hwnd)
+    {
+        try
+        {
+            var el = uia.ElementFromHandle(hwnd);
+            return el is null ? new LayerIdentity("", "", "") : ReadLayer(el);
+        }
+        catch { return new LayerIdentity("", "", ""); }
+    }
+
     /// <summary>把命中的 raw 元素包装成 A11yElement（PatternActionRunner 需要它）。只包装命中的一个。</summary>
     private static A11yElement? Wrap(IUIAutomationElement el)
     {

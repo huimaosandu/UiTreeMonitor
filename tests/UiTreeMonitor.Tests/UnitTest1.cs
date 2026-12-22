@@ -1721,12 +1721,14 @@ public class SpecV3RouteTests
     [Fact]
     public void SpecV3_Parse_RouteField_PixelsWindowAnchor()
     {
-        // pixels 路线三件套（拍板定稿：标题 + 录制时 rect + 窗口相对动作点；无 proc、无整窗哈希）
+        // pixels 路线身份（2026-12-22 二次拍板：sig[0] 认窗，标题只留展示）+ 录制时 rect + 窗口相对动作点
         var title = Uri.EscapeDataString("WDM 扩束镜光斑检测");
-        var f = SpecV2.Parse($"spec:v3|route=pixels|title={title}|winrect=1920,0,800,600|at=123,45");
+        var f = SpecV2.Parse($"spec:v3|route=pixels|title={title}|sig=ab.cde.fgh|winrect=1920,0,800,600|at=123,45");
         Assert.Equal("v3", f.Version);
         Assert.Equal(Routes.Pixels, f.Route);
         Assert.Equal("WDM 扩束镜光斑检测", f.Title);
+        Assert.NotNull(f.Sig);
+        Assert.Equal(new[] { "ab.cde.fgh" }, f.Sig);
         Assert.True(f.HasWinRect);
         Assert.Equal(1920, f.WinLeft);
         Assert.Equal(0, f.WinTop);
@@ -1804,7 +1806,7 @@ public class SpecV3RouteTests
 public class PixelRouteChecksTests
 {
     private static readonly string PixelsSpec =
-        $"spec:v3|route=pixels|title={Uri.EscapeDataString("WDM 扩束镜")}|winrect=1920,0,800,600|at=123,45";
+        $"spec:v3|route=pixels|title={Uri.EscapeDataString("WDM 扩束镜")}|sig=ab.cde.fgh|winrect=1920,0,800,600|at=123,45";
 
     [Fact]
     public void ValidateSpec_AcceptsWellFormedPixelsSpec()
@@ -1819,7 +1821,8 @@ public class PixelRouteChecksTests
     public void ValidateSpec_RejectsLegacyOrIncomplete()
     {
         Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("spec:v2|proc=a")));                 // 旧格式
-        Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("spec:v3|route=pixels|title=x")));   // 缺 winrect/at
+        Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("spec:v3|route=pixels|title=x")));   // 缺 sig/winrect/at
+        Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("spec:v3|route=pixels|title=x|winrect=0,0,800,600|at=1,2"))); // 缺 sig（2026-12-22 前的旧 pixels spec）
         Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("spec:v3|route=structure|path=0"))); // 路线错置
         Assert.NotNull(PixelRouteChecks.ValidateSpec(SpecV2.Parse("")));                               // 非 spec
     }
@@ -1829,9 +1832,9 @@ public class PixelRouteChecksTests
     {
         var (ok, _) = PixelRouteChecks.CheckWindowSize(800, 600, 800, 600);
         Assert.True(ok);
-        (ok, _) = PixelRouteChecks.CheckWindowSize(800, 600, 760, 570); // 5% / 5% 偏差（窗口微调合法）
+        (ok, _) = PixelRouteChecks.CheckWindowSize(800, 600, 836, 628); // 4.5% / ~4.7% 偏差（窗口微调合法）
         Assert.True(ok);
-        (ok, _) = PixelRouteChecks.CheckWindowSize(800, 600, 880, 660); // 恰在 ±10% 边界
+        (ok, _) = PixelRouteChecks.CheckWindowSize(800, 600, 840, 630); // 恰在 ±5% 边界（不超阈即放行）
         Assert.True(ok);
     }
 
@@ -1849,16 +1852,17 @@ public class PixelRouteChecksTests
     [Fact]
     public void CheckCandidates_NotFound_Ambiguous_Single()
     {
-        var (notFound, m1) = PixelRouteChecks.CheckCandidates(0, "WDM 扩束镜");
+        var sig0 = "ab.cde.fgh";
+        var (notFound, m1) = PixelRouteChecks.CheckCandidates(0, sig0);
         Assert.Equal("window_not_found", notFound);
-        Assert.Contains("WDM 扩束镜", m1);
+        Assert.Contains(sig0, m1);
 
         // 拍板：多候选=停止运行+日志提醒，不按 rect 相似度猜
-        var (ambiguous, m2) = PixelRouteChecks.CheckCandidates(2, "WDM 扩束镜");
+        var (ambiguous, m2) = PixelRouteChecks.CheckCandidates(2, sig0);
         Assert.Equal("window_ambiguous", ambiguous);
         Assert.Contains("2", m2);
 
-        var (ok, _) = PixelRouteChecks.CheckCandidates(1, "WDM 扩束镜");
+        var (ok, _) = PixelRouteChecks.CheckCandidates(1, sig0);
         Assert.Null(ok);
     }
 }
