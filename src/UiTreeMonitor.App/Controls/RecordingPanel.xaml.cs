@@ -1336,8 +1336,9 @@ public partial class RecordingPanel : UserControl
         return $"spec:v3|route=structure|proc={Esc(v2.Value.proc)}|pid={v2.Value.pid}|title={Esc(v2.Value.title)}" +
                $"|path={v2.Value.path}|sig={v2.Value.sig}" +
                $"|autoId={Esc(autoId) ?? ""}|name={Esc(name) ?? ""}|type={type}" +
-               $"|class={Esc(cls) ?? ""}|rect={rectStr}" +
-               (rid.Length > 0 ? $"|rid={rid}" : "");
+               $"|class={Esc(cls) ?? ""}|rect={rectStr}";
+        // ★ rid 不写入 spec（2026-12-22 拍板）：任务持久化 + 被测软件重启是常态，rid 落盘即死数据；
+        //   定位唯一方案 = path+sig。rid 仅剩捕获瞬间内存态用途（烧杯补建）
     }
 
     /// <summary>v2 增强段：窗口身份 + 逐层 path/sig。失败返回 null（调用方返回空串改录坐标）。

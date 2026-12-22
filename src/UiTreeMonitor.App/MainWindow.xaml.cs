@@ -1093,15 +1093,16 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>从鼠标捕获结果构建捕获 spec（spec:v3|route=structure，含逐层 path+sig；
-    /// 回放经 ResolveBySpec 的 path+sig 通道逐层认亲）。★ 定位唯一方案 = path+sig（2026-12-21 拍板）：
-    /// 捕获时刻以 rid 为索引在目标进程可见顶层窗子树找到捕获元素，Core raw walker 补建
-    /// 根→元素 的子索引路径与逐层身份（SpecResolver.BuildPathSigByPid，与回放 FindByPathSig 同层）。
-    /// 旧 WPF 补建以 (0,0) 坐标取窗（MouseCaptureResult X/Y 恒 0）必败且静默降级 rid-only——已废；
-    /// 补建失败一律返回空串 fail-closed，绝不产出 rid-only spec（调用方不插步骤并提示重捕）。</summary>
+    /// <summary>从鼠标捕获结果构建捕获 spec（spec:v3|route=structure，逐层 path+sig；回放经
+    /// ResolveBySpec 的 path+sig 通道逐层认亲）。★ 定位唯一方案 = path+sig（2026-12-21 拍板）：
+    /// 捕获时刻以 rid 为索引在目标进程可见顶层窗子树找到捕获元素（内存态，烧杯点击暴露的唯一
+    /// 句柄），Core raw walker 补建 根→元素 的子索引路径与逐层身份（SpecResolver.BuildPathSigByPid）。
+    /// ★ rid 不写入 spec（2026-12-22 拍板）：任务持久化 + 被测软件重启是常态，rid 落盘即死数据，
+    /// 定位与读值兜底都不消费它。旧 WPF 补建以 (0,0) 坐标取窗（X/Y 恒 0）必败且静默降级
+    /// rid-only——已废；补建失败一律返回空串 fail-closed（调用方不插步骤并提示重捕）。</summary>
     private static string BuildSpecFromCapture(MouseCaptureResult r)
     {
-        if (string.IsNullOrEmpty(r.RuntimeId)) return ""; // 无 rid 索引：捕获元素都找不到，无从补建
+        if (string.IsNullOrEmpty(r.RuntimeId)) return ""; // 无 rid 索引：捕获瞬间都找不到元素，无从补建
         var b = r.BoundingRectangle;
         var rect = b is { } rect2 && rect2.Width > 0 && rect2.Height > 0
             ? $"{rect2.Left},{rect2.Top},{rect2.Right},{rect2.Bottom}" : "";
@@ -1111,7 +1112,6 @@ public partial class MainWindow : Window
         var v2Part = $"|title={Uri.EscapeDataString(title)}|path={string.Join("/", path)}|sig={string.Join(",", sig)}";
         return $"spec:v3|route=structure|proc={Uri.EscapeDataString(r.ProcessName ?? "")}|pid={r.ProcessId}" +
                v2Part +
-               $"|rid={r.RuntimeId}" +
                $"|autoId={Uri.EscapeDataString(r.AutomationId ?? "")}" +
                $"|name={Uri.EscapeDataString(r.Name ?? "")}|type={r.ControlType}" +
                $"|class={Uri.EscapeDataString(r.ClassName ?? "")}|rect={rect}";

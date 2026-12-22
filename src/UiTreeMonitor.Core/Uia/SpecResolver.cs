@@ -47,6 +47,16 @@ public static class SpecResolver
     public static A11yElement? FindByPathSig(IntPtr hwnd, int[] path, string[] sigLayers, SpecQuery leaf,
         out PathVerdict verdict, out string detail)
     {
+        var raw = FindRawByPathSig(hwnd, path, sigLayers, leaf, out verdict, out detail);
+        return raw is null ? null : Wrap(raw);
+    }
+
+    /// <summary>path+sig 定位（raw 内核）：遍历/三态校验/重锚/叶子自愈全在这一个实现里，
+    /// 包装由调用方决定——回放外壳（FindByPathSig）要 A11yElement 执行动作，
+    /// 读值兜底（ReadPatternWithRawFallback）要 raw 元素直读属性（Axe 包装会丢值）。</summary>
+    internal static IUIAutomationElement? FindRawByPathSig(IntPtr hwnd, int[] path, string[] sigLayers, SpecQuery leaf,
+        out PathVerdict verdict, out string detail)
+    {
         verdict = PathVerdict.Empty;
         detail = "";
         if (hwnd == IntPtr.Zero || path.Length == 0 || path.Length != sigLayers.Length) return null;
@@ -152,7 +162,7 @@ public static class SpecResolver
                     Reasons = new[] { rescueDetail },
                 };
                 detail = $"path+sig weak（叶子重锚自愈）：{rescueDetail}";
-                return Wrap(rehomed);
+                return rehomed;
             }
             var leafFail = PathIdentity.Verify(sigLayers, actual) with
             {
@@ -176,10 +186,10 @@ public static class SpecResolver
         {
             case PathVerifyKind.Verified:
                 detail = $"path+sig verified（{verdict.VerifiedLayers} 层，跳过 {verdict.SkippedLayers} 层）";
-                return Wrap(cur);
+                return cur;
             case PathVerifyKind.Weak:
                 detail = $"path+sig weak：{Describe(verdict, sigLayers, actual)}";
-                return Wrap(cur);
+                return cur;
             default:
                 detail = $"path+sig drifted：{Describe(verdict, sigLayers, actual)}{CandidatesSuffix(walker, root, leaf)}";
                 return null;
@@ -188,11 +198,10 @@ public static class SpecResolver
 
     // ==== path+sig 构建（捕获侧）与 raw 读值兜底（回放侧） ====
     // ★ 2026-12-21 拍板：定位唯一方案 = path+sig。烧杯捕获的逐层身份补建收拢到 Core（raw COM
-    //   walker，与回放 FindByPathSig 同一实现层）；rid 只在"找到捕获元素"这一步当索引用，
-    //   产出的 spec 以 path+sig 为定位身份，rid 不再承担定位职责。
+    //   walker，与回放 FindByPathSig 同一实现层）；rid 只在捕获瞬间（内存态、元素还活着）当
+    //   "找到捕获元素"的索引用——不写入 spec（2026-12-22 拍板：UiTreeMonitor 任务持久化、
+    //   被测软件重启是常态，rid 落盘即死数据），读值兜底也不从 rid 取 hwnd（重启必失效）。
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool IsWindow(IntPtr hWnd);
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -203,14 +212,20 @@ public static class SpecResolver
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
-    /// <summary>hwnd 段有效性（rid "42.<hwnd>.…" 解析后的窗口校验；非 hwnd 编码 rid 拒绝）。</summary>
-    internal static bool IsLiveWindow(IntPtr hwnd) => hwnd != IntPtr.Zero && IsWindow(hwnd);
+    /// <summary>读窗口标题（失败/无标题返回空串）。</summary>
+    private static string GetTitleText(IntPtr h)
+    {
+        var sb = new System.Text.StringBuilder(256);
+        return GetWindowText(h, sb, 256) > 0 ? sb.ToString() : "";
+    }
 
     /// <summary>烧杯捕获的逐层身份补建（2026-12-21 拍板：定位唯一方案=path+sig）：
     /// 在目标进程的可见顶层窗子树中按 rid 精确找到捕获元素，记录 窗口根→元素 的层序号与逐层身份。
     /// 旧 WPF 补建以 (0,0) 坐标取窗（MouseCaptureResult X/Y 恒 0，SelectAction 不暴露光标）必败，
     /// 且失败静默降级 rid-only——均已废：补建失败返回 null，调用方 fail-closed 不插步骤，
-    /// 绝不产出 rid-only spec。rid 只在这一步当索引（捕获时刻元素实例的身份证）。</summary>
+    /// 绝不产出 rid-only spec。rid 只在这一步当索引（捕获瞬间、内存态、元素实例还活着）——
+    /// 烧杯点击暴露的唯一句柄就是它，不用它连"捕获的是哪个元素"都无从谈起；
+    /// 补建出的 path+sig 才是落盘身份，rid 不写入 spec（重启即死数据，2026-12-22 拍板）。</summary>
     public static (IntPtr Hwnd, string Title, int[] Path, string[] Sig)? BuildPathSigByPid(uint pid, string rid)
     {
         if (pid == 0 || string.IsNullOrEmpty(rid)) return null;
@@ -222,8 +237,7 @@ public static class SpecResolver
                 if (!IsWindowVisible(h)) return true;
                 GetWindowThreadProcessId(h, out var owner);
                 if (owner != pid) return true;
-                var sb = new System.Text.StringBuilder(256);
-                var title = GetWindowText(h, sb, 256) > 0 ? sb.ToString() : "";
+                var title = GetTitleText(h);
                 if (FindPathSigByRid(h, rid, out var path, out var sig))
                 {
                     hit = (h, title, path, sig);
@@ -284,49 +298,12 @@ public static class SpecResolver
         catch { return false; }
     }
 
-    /// <summary>回放读值兜底（2026-12-21，'监控 value=' 空值根因）：Wrap 的 Axe Patterns 缓存对
+    /// <summary>回放读值兜底（2026-12-21，"监控 value=" 空值根因）：Wrap 的 Axe Patterns 缓存对
     /// Qt 等元素丢 ValuePattern 值，而悬停采集链（raw UIA 直读）一直拿得到——本方法按 spec 的
-    /// path+sig 走 raw walker 直达元素读属性，与悬停链同源。hwnd 由调用方从 rid 段解析并经
-    /// IsLiveWindow 校验。中间层 AttrDiff 按 weak 放行；叶层身份用 LeafIdentityPassed 校验；
-    /// 走不到/身份不符/属性不支持 → null（调用方显式失败，绝不静默落空值）。</summary>
-    public static string? ReadPropertyRaw(IntPtr hwnd, int[] path, string[] sigLayers,
-        string leafName, string leafAutoId, string property)
-    {
-        if (!IsLiveWindow(hwnd) || path.Length == 0 || path.Length != sigLayers.Length) return null;
-        try
-        {
-            var uia = (IUIAutomation)new CUIAutomation();
-            var walker = uia.ControlViewWalker;
-            var cur = uia.ElementFromHandle(hwnd);
-            if (cur is null) return null;
-            for (var i = 1; i < path.Length; i++)
-            {
-                IUIAutomationElement? next = null;
-                var idx = 0;
-                var child = walker.GetFirstChildElement(cur);
-                while (child is not null && idx <= path[i])
-                {
-                    if (idx == path[i]) { next = child; break; }
-                    idx++;
-                    child = walker.GetNextSiblingElement(child);
-                }
-                if (next is null) return null;
-                var m = PathIdentity.CompareLayer(sigLayers[i], ReadLayer(next));
-                if (m == LayerMatch.TypeDiff) return null;
-                if (i == path.Length - 1 && m == LayerMatch.AttrDiff
-                    && !PathIdentity.LeafIdentityPassed(leafName, leafAutoId, ReadLayer(next)))
-                    return null; // 叶子已换人：不读陌生元素的值
-                cur = next;
-            }
-            var (value, error) = LiveElementReader.ReadLive(cur, property);
-            return error.Length == 0 ? value : null;
-        }
-        catch { return null; }
-    }
-
-    /// <summary>TryReadProperty 的 Pattern 属性读取：Axe Patterns 缓存优先，读不到 → raw 兜底
-    /// （spec 的 path+sig；hwnd 从 rid "42.<hwnd>.…" 段解析，IsLiveWindow 校验拒框架 rid）。
-    /// 两层都读不到 → null（调用方决定显式失败）。</summary>
+    /// path+sig **重新定位**（候选窗按 pid/进程名枚举、标题优先排序，与回放定位同口径）到 raw
+    /// 元素后直读属性，与悬停链同源。★ 不从 rid 取 hwnd（2026-12-22 拍板：重启后 rid/hwnd 全变，
+    /// 兜底必须活得过重启——身份只有 path+sig）。走不到/身份不符/属性不支持 → null
+    /// （调用方显式失败"属性不可读"，绝不静默落空值）。</summary>
     public static string? ReadPatternWithRawFallback(A11yElement el, string spec, string property)
     {
         var axe = Uia.EffectProbe.ReadPatternValue(el, property);
@@ -335,12 +312,53 @@ public static class SpecResolver
         {
             var f = SpecV2.Parse(spec);
             if (!f.HasPathSig || f.Sig is null || f.Path is null) return null;
-            var parts = f.RuntimeId.Split('.');
-            if (parts.Length < 2 || !uint.TryParse(parts[1], out var h) || h == 0) return null;
-            var hwnd = (IntPtr)h;
-            return ReadPropertyRaw(hwnd, f.Path, f.Sig, f.Name, f.AutomationId, property);
+            var leaf = new SpecQuery { AutomationId = f.AutomationId, Name = f.Name, ControlType = f.ControlType };
+            foreach (var h in CandidateWindowsBySpec(f))
+            {
+                var raw = FindRawByPathSig(h, f.Path, f.Sig, leaf, out _, out _);
+                if (raw is null) continue;
+                var (value, error) = LiveElementReader.ReadLive(raw, property);
+                if (error.Length == 0) return value;
+            }
+            return null;
         }
         catch { return null; }
+    }
+
+    /// <summary>spec 字段推候选窗（去重保序）：pid 匹配的可见顶层窗 → 进程名匹配的可见顶层窗
+    /// （重启后 pid 已变时靠进程名认亲）；标题与 spec 一致的排最前（只排序不剔除）；
+    /// 排除本工具自身进程。与 MainWindow.CandidateWindows 同口径的 Core 版（读值兜底专用）。</summary>
+    private static List<IntPtr> CandidateWindowsBySpec(SpecFields f)
+    {
+        var selfPid = (uint)Environment.ProcessId;
+        var all = new List<IntPtr>();
+        EnumWindows((h, _) =>
+        {
+            if (!IsWindowVisible(h)) return true;
+            GetWindowThreadProcessId(h, out var owner);
+            if (owner == 0 || owner == selfPid) return true;
+            all.Add(h);
+            return true;
+        }, IntPtr.Zero);
+
+        IEnumerable<IntPtr> seq = all;
+        if (f.Pid > 0)
+            seq = all.Where(h => { GetWindowThreadProcessId(h, out var o); return o == f.Pid; });
+        if (f.Proc.Length > 0)
+        {
+            var byProc = all.Where(h =>
+            {
+                GetWindowThreadProcessId(h, out var o);
+                try { return string.Equals(System.Diagnostics.Process.GetProcessById((int)o).ProcessName, f.Proc, StringComparison.OrdinalIgnoreCase); }
+                catch { return false; }
+            });
+            seq = f.Pid > 0 ? seq.Concat(byProc) : byProc;
+        }
+
+        var distinct = seq.Distinct();
+        return (f.Title.Length > 0
+            ? distinct.OrderBy(h => GetTitleText(h) == f.Title ? 0 : 1)
+            : distinct).ToList();
     }
 
     /// <summary>叶子身份重搜自愈（2026-12-21 拍板，uamcp rehomed 同款语义）：叶子位置上的元素
