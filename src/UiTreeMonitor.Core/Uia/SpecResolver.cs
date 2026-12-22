@@ -6,13 +6,12 @@
 //   这里只读几个必要属性（每个约 0.1ms），229 节点约 150-250ms；命中后只把**那一个**元素
 //   包装成 A11yElement（10ms），交给 PatternActionRunner 执行。
 //
-// ★ 契约（回放契约重构方案 §6.2；叶子契约 2026-12-21 拍板）：只有两条定位通道，全部精确判定，零模糊兜底——
-//   1) FindByPathSig：spec:v2 的逐层 path+sig 身份校验（verified/weak/drifted 三态；中间层 weak 放行，
-//      叶子层身份 = ControlType+Name，不符先重搜自愈、救不回 fail-closed——绝不拿同型的别人执行）。
-//      ★ rid 定位通道已整体删除（2026-12-21 拍板）：rid 只是索引不是身份（hwnd 回收误指、重启即变），
-//      FindByRuntimeId 与其唯一调用方（MainWindow 通道二）一并移除；旧 rid-only spec 显式失败提示重捕。
-//   v1 的属性评分（Score/Find）与全桌面 autoId 搜索（FindGlobalByAutomationId）已删除——
-//   "评分可错命中"正是"点错了也报✓"的来源。
+// ★ 契约（2026-12-22 拍板：确定性唯一）：定位只有一条通道 FindByPathSig——path 逐层下行 +
+//   sig 逐层 IdentityPassed 判定（**全部层一个规则**：ControlType+Name 或 AutomationId+Name
+//   任一组合全等即放行，段录空=通配，"-" 整层跳过）。无 weak 放行、无重锚自愈、无叶子重搜、
+//   无 rid 通道——序号/身份任一漂移即 drifted fail-closed（宁可重录不猜目标）。
+//   v1 的属性评分（Score/Find）、全桌面 autoId 搜索（FindGlobalByAutomationId）、
+//   rid 定位通道（FindByRuntimeId）与三态 weak 语义均已删除。
 using System;
 using System.Collections.Generic;
 using Axe.Windows.Core.Bases;
@@ -21,40 +20,29 @@ using UIAutomationClient;
 
 namespace UiTreeMonitor.Core.Uia;
 
-/// <summary>spec:v2 漂移时同窗候选清单的叶子过滤条件（按 autoId 精确 或 type+name 全等找候选）。</summary>
-public sealed class SpecQuery
-{
-    public string AutomationId { get; init; } = "";
-    public string Name { get; init; } = "";
-    public string ControlType { get; init; } = "";
-}
-
-/// <summary>spec 定位器（path+sig 逐层校验；捕获补建 BuildPathSigByPid；读值兜底 ReadPropertyRaw）。</summary>
+/// <summary>spec 定位器（path+sig 确定性逐层校验；捕获补建 BuildPathSigByPid；读值兜底 ReadPatternWithRawFallback）。</summary>
 public static class SpecResolver
 {
     private const int MaxNodes = 3000;
 
-    /// <summary>spec:v2 定位：从窗口根按 path 层序号下行，逐层比对 sig（PathIdentity.Verify）。
-    /// verified/weak → 返回目标元素（weak 时 detail/verdict 带弱相符原因，由调用方如实记账）；
-    /// drifted → 一个元素都不返回，detail 带逐层差异 + 同窗候选清单（按叶子 autoId 或 type+name 找，≤5 个）。
-    /// ★ 逐层重锚（回放契约重构方案 §6.2）：目标软件重启后子层顺序可能微调（如 Qt 的 SystemMenuBar
-    ///   收进/弹出 TitleBar），序号会整体移位——此时按**身份哈希精确重锚**（本层子元素中 sig 全等的那一个，
-    ///   不是模糊评分），命中则以 weak 记账继续下行；找不到或命中多个 → 真漂移，fail-closed。
-    /// ★ 叶子层身份契约（2026-12-21 拍板，对齐 uamcp fail-closed）：中间层 weak 放行不变；
-    ///   **叶子层不再"属性弱相符放行"**——身份 = ControlType+Name（autoId 只是索引，PathIdentity.LeafIdentityPassed）。
-    ///   type 对但 Name 变 = 目标已换人：先在已验证父容器子树内按 type+name 重搜自愈（唯一命中 → 重锚，
-    ///   等效 uamcp rehomed；不用 rid——rid 只是索引）；0/多个命中 → fail-closed，detail 带录制 vs 现场身份。</summary>
-    public static A11yElement? FindByPathSig(IntPtr hwnd, int[] path, string[] sigLayers, SpecQuery leaf,
+    /// <summary>spec:v2 定位：从窗口根按 path 层序号下行，**全部层统一 IdentityPassed 判定**
+    /// （ControlType+Name 或 AutomationId+Name 组合全等；2026-12-22 拍板：确定性唯一——
+    /// 无 weak 放行、无重锚/重搜自愈，任一层不符即 drifted fail-closed）。
+    /// 仅 verified → 命中；drifted → 一个元素都不返回，detail 带断点层号与录制 vs 现场身份。</summary>
+    public static A11yElement? FindByPathSig(IntPtr hwnd, int[] path, string[] sigLayers,
         out PathVerdict verdict, out string detail)
     {
-        var raw = FindRawByPathSig(hwnd, path, sigLayers, leaf, out verdict, out detail);
+        var raw = FindRawByPathSig(hwnd, path, sigLayers, out verdict, out detail);
         return raw is null ? null : Wrap(raw);
     }
 
-    /// <summary>path+sig 定位（raw 内核）：遍历/三态校验/重锚/叶子自愈全在这一个实现里，
-    /// 包装由调用方决定——回放外壳（FindByPathSig）要 A11yElement 执行动作，
+    /// <summary>path+sig 定位（raw 内核，2026-12-22 拍板：**确定性唯一，全部层一个规则**）——
+    /// 含窗口层在内逐层走 IdentityPassed（ControlType+Name 或 AutomationId+Name 任一组合全等即放行，
+    /// 段录空=通配，"-" 整层跳过）；不符或序号失效一律 drifted fail-closed。
+    /// ★ 没有 weak 放行、没有重锚自愈、没有叶子重搜：确定性优先于容错——序号/身份任一漂移就拒绝
+    /// 执行该步（宁可重录不猜目标）。包装由调用方决定：回放外壳（FindByPathSig）要 A11yElement，
     /// 读值兜底（ReadPatternWithRawFallback）要 raw 元素直读属性（Axe 包装会丢值）。</summary>
-    internal static IUIAutomationElement? FindRawByPathSig(IntPtr hwnd, int[] path, string[] sigLayers, SpecQuery leaf,
+    internal static IUIAutomationElement? FindRawByPathSig(IntPtr hwnd, int[] path, string[] sigLayers,
         out PathVerdict verdict, out string detail)
     {
         verdict = PathVerdict.Empty;
@@ -69,32 +57,26 @@ public static class SpecResolver
         try { root = uia.ElementFromHandle(hwnd); } catch { return null; }
         if (root is null || walker is null) return null;
 
-        // 按 path 逐层下行，沿途收集实际身份（parent 记已验证的叶子父容器——叶子重搜自愈的搜索范围）
+        // 窗口层（path[0]）：枚举窗口只是拿句柄的机械动作，身份校验从这里开始统一把关——
+        // 不符 → 本窗否决，调用方试下一窗
         var actual = new List<LayerIdentity> { ReadLayer(root) };
-
-        // ★ 窗口层（path[0]）也是 path+sig 链的一层（2026-12-22 拍板）：认窗不靠 list_windows+窗口名，
-        //   靠 sig[0]（ControlType+Name 或 AutomationId+Name 任一组合全等即放行）。枚举窗口只是
-        //   拿句柄的机械动作，身份校验在这里统一把关——不符 → 本窗否决，调用方试下一窗。
-        if (!PathIdentity.WindowIdentityPassed(sigLayers[0], actual[0]))
+        if (!PathIdentity.IdentityPassed(sigLayers[0], actual[0]))
         {
             var wl = actual[0];
             verdict = PathVerdict.Empty with
             {
                 Kind = PathVerifyKind.Drifted,
                 DriftedAt = 0,
-                Reasons = new[] { $"窗口层 sig 不符（期望 sig={sigLayers[0]}，实际 type={wl.Type} autoId='{wl.AutoId}' name='{wl.Name}'）" },
+                Reasons = new[] { $"第 0 层（窗口）身份不符（期望 sig={sigLayers[0]}，实际 type={wl.Type} autoId='{wl.AutoId}' name='{wl.Name}'）" },
             };
-            detail = $"窗口不匹配：sig[0] 校验失败（{verdict.Reasons[0]}）";
+            detail = $"path+sig drifted：{verdict.Reasons[0]}";
             return null;
         }
 
-        var resyncNotes = new List<string>();
         var cur = root;
-        IUIAutomationElement? parent = null;
         for (var i = 1; i < path.Length; i++)
         {
             IUIAutomationElement? next = null;
-            var nextIndex = path[i];
             try
             {
                 var idx = 0;
@@ -108,109 +90,44 @@ public static class SpecResolver
             }
             catch { /* 子树枚举失败 */ }
 
-            // ★ 序号所指的子元素存在但身份不符（type 都不对，不是可弱化的属性差异）→ 先试身份重锚
-            var indexHitTypeDiff = next is not null && sigLayers[i] != "-"
-                && PathIdentity.CompareLayer(sigLayers[i], ReadLayer(next)) == LayerMatch.TypeDiff;
-            if (next is not null && !indexHitTypeDiff)
+            if (next is null)
             {
-                parent = cur;
-                actual.Add(ReadLayer(next));
-                cur = next;
-                continue;
-            }
-
-            // ★ 序号走不到（层被增删/移位）→ 逐层身份重锚：在本层**直接子元素**中找 sig 全等的那个。
-            //   全等 = EncodeLayer 哈希完全一致（type/autoId/name 三段全对），不是评分近似；
-            //   恰好一个 → 以 weak 记账继续；零个或多个 → 真漂移/身份歧义，fail-closed。
-            IUIAutomationElement? reanchored = null;
-            var reanchorIndex = -1;
-            var matchCount = 0;
-            if (sigLayers[i] != "-")
-            {
-                try
+                // 序号失效（层被增删/移位）→ drifted，不重锚不猜测
+                verdict = PathVerdict.Empty with
                 {
-                    var idx = 0;
-                    var child = walker.GetFirstChildElement(cur);
-                    while (child is not null)
-                    {
-                        if (PathIdentity.CompareLayer(sigLayers[i], ReadLayer(child)) == LayerMatch.Same)
-                        {
-                            matchCount++;
-                            if (matchCount == 1) { reanchored = child; reanchorIndex = idx; }
-                        }
-                        idx++;
-                        child = walker.GetNextSiblingElement(child);
-                    }
-                }
-                catch { /* 子树枚举失败 */ }
-            }
-            if (reanchored is not null && matchCount == 1)
-            {
-                resyncNotes.Add($"第 {i} 层序号漂移（期望第 {path[i]} 个子元素，实际按身份重锚到第 {reanchorIndex} 个）");
-                parent = cur;
-                actual.Add(ReadLayer(reanchored));
-                cur = reanchored;
-                continue;
-            }
-
-            // 实际层数不够/身份对不上：走不到目标 → 漂移（前缀判定结果一并带出供判读）
-            var shortVerdict = PathIdentity.Verify(sigLayers, actual);
-            var resyncHint = matchCount > 1 ? $"；第 {i} 层身份重锚歧义（{matchCount} 个子元素 sig 全等，无法唯一定位）" : "";
-            verdict = shortVerdict with { Kind = PathVerifyKind.Drifted, DriftedAt = i };
-            detail = $"path 下行在第 {i} 层中断（期望第 {path[i]} 个子元素，实际没有这么多）{resyncHint}；{Describe(shortVerdict, sigLayers, actual)}{CandidatesSuffix(walker, root, leaf)}";
-            return null;
-        }
-
-        // ★ 叶子层身份契约（2026-12-21 拍板）：叶子不再"属性弱相符放行"。
-        //   AttrDiff（type 对、autoId/name 段哈希有差）时按明文身份判定：
-        //   name 对 → 放行（autoId 只是索引，交给 Verify 记 weak 哈希账）；
-        //   name 不对 → 目标已换人——先重搜自愈，救不回就 fail-closed，绝不拿同型的别人执行。
-        var leafMatch = PathIdentity.CompareLayer(sigLayers[^1], actual[^1]);
-        if (leafMatch == LayerMatch.AttrDiff
-            && !PathIdentity.LeafIdentityPassed(leaf.Name, leaf.AutomationId, actual[^1]))
-        {
-            var rehomed = LeafRescue(walker, parent, leaf, out var rescueDetail);
-            if (rehomed is not null)
-            {
-                verdict = new PathVerdict
-                {
-                    Kind = PathVerifyKind.Weak,
-                    VerifiedLayers = actual.Count,
-                    Reasons = new[] { rescueDetail },
+                    Kind = PathVerifyKind.Drifted,
+                    DriftedAt = i,
+                    Reasons = new[] { $"第 {i} 层序号失效（期望第 {path[i]} 个子元素，实际没有这么多；期望 sig={sigLayers[i]}）" },
                 };
-                detail = $"path+sig weak（叶子重锚自愈）：{rescueDetail}";
-                return rehomed;
+                detail = $"path+sig drifted：{verdict.Reasons[0]}";
+                return null;
             }
-            var leafFail = PathIdentity.Verify(sigLayers, actual) with
+
+            var layer = ReadLayer(next);
+            actual.Add(layer);
+            if (!PathIdentity.IdentityPassed(sigLayers[i], layer))
             {
-                Kind = PathVerifyKind.Drifted,
-                DriftedAt = sigLayers.Length - 1,
-                Reasons = new[] { $"叶子身份不符（期望 name='{leaf.Name}' type={leaf.ControlType}，" +
-                                  $"现场该位置 type={actual[^1].Type} autoId='{actual[^1].AutoId}' name='{actual[^1].Name}'）；{rescueDetail}" },
-            };
-            verdict = leafFail;
-            detail = $"path+sig drifted：{leafFail.Reasons[0]}{CandidatesSuffix(walker, root, leaf)}";
-            return null;
+                verdict = PathVerdict.Empty with
+                {
+                    Kind = PathVerifyKind.Drifted,
+                    DriftedAt = i,
+                    Reasons = new[] { $"第 {i} 层身份不符（期望 sig={sigLayers[i]}，实际 type={layer.Type} autoId='{layer.AutoId}' name='{layer.Name}'）" },
+                };
+                detail = $"path+sig drifted：{verdict.Reasons[0]}";
+                return null;
+            }
+            cur = next;
         }
 
-        verdict = PathIdentity.Verify(sigLayers, actual);
-        // ★ 发生过重锚 = 层序号已与录制时不同：verified 也降级为 weak（如实记账，绝不冒充全 verified）
-        if (resyncNotes.Count > 0 && verdict.Kind == PathVerifyKind.Verified)
-            verdict = verdict with { Kind = PathVerifyKind.Weak };
-        var allReasons = verdict.Reasons.Concat(resyncNotes).ToList();
-        verdict = verdict with { Reasons = allReasons };
-        switch (verdict.Kind)
+        var skipped = sigLayers.Count(s => s == "-");
+        verdict = new PathVerdict
         {
-            case PathVerifyKind.Verified:
-                detail = $"path+sig verified（{verdict.VerifiedLayers} 层，跳过 {verdict.SkippedLayers} 层）";
-                return cur;
-            case PathVerifyKind.Weak:
-                detail = $"path+sig weak：{Describe(verdict, sigLayers, actual)}";
-                return cur;
-            default:
-                detail = $"path+sig drifted：{Describe(verdict, sigLayers, actual)}{CandidatesSuffix(walker, root, leaf)}";
-                return null;
-        }
+            Kind = PathVerifyKind.Verified,
+            VerifiedLayers = actual.Count,
+            SkippedLayers = skipped,
+        };
+        detail = $"path+sig verified（{actual.Count} 层，跳过 {skipped} 层）";
+        return cur;
     }
 
     // ==== path+sig 构建（捕获侧）与 raw 读值兜底（回放侧） ====
@@ -329,10 +246,9 @@ public static class SpecResolver
         {
             var f = SpecV2.Parse(spec);
             if (!f.HasPathSig || f.Sig is null || f.Path is null) return null;
-            var leaf = new SpecQuery { AutomationId = f.AutomationId, Name = f.Name, ControlType = f.ControlType };
             foreach (var h in CandidateWindowsBySpec(f))
             {
-                var raw = FindRawByPathSig(h, f.Path, f.Sig, leaf, out _, out _);
+                var raw = FindRawByPathSig(h, f.Path, f.Sig, out _, out _);
                 if (raw is null) continue;
                 var (value, error) = LiveElementReader.ReadLive(raw, property);
                 if (error.Length == 0) return value;
@@ -361,66 +277,6 @@ public static class SpecResolver
         return all;
     }
 
-    /// <summary>叶子身份重搜自愈（2026-12-21 拍板，uamcp rehomed 同款语义）：叶子位置上的元素
-    /// 身份已变（目标挪位/内容换人）时，在**已验证的父容器子树**内按 type+name（明文身份，非哈希）
-    /// 重搜——唯一命中 → 重锚自愈；0 个（目标真没了，如录制按钮已被页面替换）或多个（身份歧义）
-    /// → 不猜，返回 null 并把原因写进 detail。搜索上限 MaxNodes 防大子树拖垮回放。
-    /// 不用 rid 兜底（2026-12-21 拍板：rid 只是索引，重启即变，不承担身份职责）。</summary>
-    private static IUIAutomationElement? LeafRescue(IUIAutomationTreeWalker walker, IUIAutomationElement? parent,
-        SpecQuery leaf, out string detail)
-    {
-        detail = "";
-        if (parent is null) { detail = "叶子为窗口根自身，无父容器可重搜"; return null; }
-        if (leaf.Name.Length == 0) { detail = "录制目标叶子无 Name（无明文身份可重搜）"; return null; }
-
-        var matches = new List<string>();
-        IUIAutomationElement? sole = null;
-        var visited = 0;
-        try
-        {
-            void Walk(IUIAutomationElement el, string pathSoFar)
-            {
-                if (visited >= MaxNodes) return;
-                visited++;
-                var l = ReadLayer(el);
-                if (l.Type == leaf.ControlType && l.Name == leaf.Name)
-                {
-                    matches.Add($"path={pathSoFar} type={l.Type} name='{l.Name}'");
-                    if (matches.Count == 1) sole = el;
-                }
-                if (visited >= MaxNodes || matches.Count > 1) return;
-                var idx = 0;
-                try
-                {
-                    var child = walker.GetFirstChildElement(el);
-                    while (child is not null)
-                    {
-                        Walk(child, $"{pathSoFar}/{idx}");
-                        idx++;
-                        if (visited >= MaxNodes || matches.Count > 1) return;
-                        child = walker.GetNextSiblingElement(child);
-                    }
-                }
-                catch { /* 子树枚举失败 */ }
-            }
-            Walk(parent, "");
-        }
-        catch { /* 重搜失败不影响主结论 */ }
-
-        switch (matches.Count)
-        {
-            case 1:
-                detail = $"父容器子树内按 type+name 重搜唯一命中（{matches[0]}，visited={visited}）→ 重锚自愈";
-                return sole;
-            case 0:
-                detail = $"父容器子树内按 type+name 重搜无命中（visited={visited}）——目标已不在该容器内";
-                return null;
-            default:
-                detail = $"父容器子树内按 type+name 重搜命中 {matches.Count} 个，身份歧义不猜（{string.Join(" | ", matches)}，visited={visited}）";
-                return null;
-        }
-    }
-
     /// <summary>把命中的 raw 元素包装成 A11yElement（PatternActionRunner 需要它）。只包装命中的一个。</summary>
     private static A11yElement? Wrap(IUIAutomationElement el)
     {
@@ -437,57 +293,5 @@ public static class SpecResolver
         try { name = el.CurrentName ?? ""; } catch { }
         try { ct = (int)el.CurrentControlType; } catch { }
         return new LayerIdentity(TreeSampler.ControlTypeName(ct), autoId, name);
-    }
-
-    private static string Describe(PathVerdict v, string[] sigLayers, List<LayerIdentity> actual)
-    {
-        var head = v.Kind switch
-        {
-            PathVerifyKind.Weak => $"已验证 {v.VerifiedLayers} 层（跳过 {v.SkippedLayers} 层）",
-            PathVerifyKind.Drifted => $"第 {v.DriftedAt} 层不符（期望 sig={sigLayers[v.DriftedAt]}，实际 type={actual[v.DriftedAt].Type} autoId='{actual[v.DriftedAt].AutoId}' name='{actual[v.DriftedAt].Name}'）",
-            _ => "verified",
-        };
-        return v.Reasons.Count > 0 && v.Kind != PathVerifyKind.Drifted
-            ? $"{head}；{string.Join("；", v.Reasons)}"
-            : head;
-    }
-
-    /// <summary>漂移时的同窗候选清单（叶子 autoId 精确 或 type+name 全等，≤5 个），让失败一次就给出"该改到哪"。</summary>
-    private static string CandidatesSuffix(IUIAutomationTreeWalker walker, IUIAutomationElement root, SpecQuery leaf)
-    {
-        var wantAutoId = leaf.AutomationId.Length > 0;
-        var wantTypeName = leaf.ControlType.Length > 0 && leaf.Name.Length > 0;
-        if (!wantAutoId && !wantTypeName) return "";
-
-        var found = new List<string>();
-        try
-        {
-            void Walk(IUIAutomationElement el, List<int> pathSoFar)
-            {
-                if (found.Count >= 5) return;
-                var l = ReadLayer(el);
-                var idMatch = wantAutoId && l.AutoId == leaf.AutomationId;
-                var tnMatch = wantTypeName && l.Type == leaf.ControlType && l.Name == leaf.Name;
-                if ((idMatch || tnMatch) && !ReferenceEquals(el, root))
-                    found.Add($"path={string.Join("/", pathSoFar)} type={l.Type} autoId='{l.AutoId}' name='{l.Name}'");
-                if (found.Count >= 5) return;
-                var idx = 0;
-                try
-                {
-                    var child = walker.GetFirstChildElement(el);
-                    while (child is not null)
-                    {
-                        var childPath = new List<int>(pathSoFar) { idx++ };
-                        Walk(child, childPath);
-                        child = walker.GetNextSiblingElement(child);
-                        if (found.Count >= 5) return;
-                    }
-                }
-                catch { /* 子树枚举失败 */ }
-            }
-            Walk(root, new List<int> { 0 });
-        }
-        catch { /* 候选搜索失败不影响主结论 */ }
-        return found.Count > 0 ? $"；同窗候选: [{string.Join(" | ", found)}]" : "";
     }
 }

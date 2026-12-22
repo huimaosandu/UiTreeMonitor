@@ -157,98 +157,65 @@ public class PathIdentityTests
         Assert.Contains(v.Reasons, r => r.Contains("层数不符"));
     }
 
-    // ==== 叶子层身份契约（2026-12-21 拍板） ====
+    // ==== IdentityPassed（全部层统一判据，2026-12-22 拍板：确定性唯一） ====
 
     [Fact]
-    public void LeafIdentityPassed_NameIsIdentity_AutoIdIgnored()
-    {
-        // 身份 = ControlType+Name：autoId 变（重启即变的索引）不放行也不拦——Name 对就算认出
-        Assert.True(PathIdentity.LeafIdentityPassed("保存", "btnSave_v1",
-            new LayerIdentity("Button", "btnSave_v2", "保存")));
-        // Name 变 = 目标已换人（本次'面板回放'失败的形态：录制按钮被页面内容替换成 name='无项目'）
-        Assert.False(PathIdentity.LeafIdentityPassed("保存", "btnSave",
-            new LayerIdentity("Button", "btnSave", "无项目")));
-        Assert.False(PathIdentity.LeafIdentityPassed("保存", "btnSave",
-            new LayerIdentity("Button", "btnSave", ""))); // 现场变无名也是换人
-    }
-
-    [Fact]
-    public void LeafIdentityPassed_RecordedNameEmpty_FallsBackToAutoId()
-    {
-        // 录制时 Name 为空：autoId 是当时唯一可用的身份段 → 退化为 type+autoId 判定
-        Assert.True(PathIdentity.LeafIdentityPassed("", "idx42",
-            new LayerIdentity("ListItem", "idx42", "现场才有的名字")));
-        Assert.False(PathIdentity.LeafIdentityPassed("", "idx42",
-            new LayerIdentity("ListItem", "idx99", "现场才有的名字")));
-    }
-
-    [Fact]
-    public void LeafIdentityPassed_BothEmpty_NothingToVerify_Passes()
-    {
-        // 录制时 name/autoId 全空（sig 层只有 type 段）：无从校验，与 "-" 跳过层同语义
-        Assert.True(PathIdentity.LeafIdentityPassed("", "",
-            new LayerIdentity("Pane", "whatever", "随便")));
-    }
-
-    // ==== WindowIdentityPassed（窗口层 = path[0]，2026-12-22 拍板：sig[0] 认窗） ====
-
-    [Fact]
-    public void WindowIdentityPassed_TypePlusNameCombo_Passes_IgnoringAutoIdDiff()
+    public void IdentityPassed_TypePlusNameCombo_Passes_IgnoringAutoIdDiff()
     {
         // 组合 A：ControlType+Name 全等即放行——autoId 变了不影响（组合判定，非三段全等）
         var exp = PathIdentity.EncodeLayer(new LayerIdentity("Window", "mainWin", "测试面板"));
-        Assert.True(PathIdentity.WindowIdentityPassed(exp, new LayerIdentity("Window", "win_v2", "测试面板")));
+        Assert.True(PathIdentity.IdentityPassed(exp, new LayerIdentity("Window", "win_v2", "测试面板")));
     }
 
     [Fact]
-    public void WindowIdentityPassed_AutoIdPlusNameCombo_Passes_IgnoringTypeDiff()
+    public void IdentityPassed_AutoIdPlusNameCombo_Passes_IgnoringTypeDiff()
     {
         // 组合 B：AutomationId+Name 全等即放行——type 段不同不影响
         var exp = PathIdentity.EncodeLayer(new LayerIdentity("Window", "mainWin", "测试面板"));
-        Assert.True(PathIdentity.WindowIdentityPassed(exp, new LayerIdentity("Pane", "mainWin", "测试面板")));
+        Assert.True(PathIdentity.IdentityPassed(exp, new LayerIdentity("Pane", "mainWin", "测试面板")));
     }
 
     [Fact]
-    public void WindowIdentityPassed_NameDiff_Fails_EvenIfTypeAndAutoIdMatch()
+    public void IdentityPassed_NameDiff_Fails_EvenIfTypeAndAutoIdMatch()
     {
         // Name 段两个组合都要求：名字变了 = 窗口不是那个窗口
         var exp = PathIdentity.EncodeLayer(new LayerIdentity("Window", "mainWin", "测试面板"));
-        Assert.False(PathIdentity.WindowIdentityPassed(exp, new LayerIdentity("Window", "mainWin", "别的窗")));
+        Assert.False(PathIdentity.IdentityPassed(exp, new LayerIdentity("Window", "mainWin", "别的窗")));
     }
 
     [Fact]
-    public void WindowIdentityPassed_BothCombosFail_Fails()
+    public void IdentityPassed_BothCombosFail_Fails()
     {
         // type、autoId 都录了但都不符 → 两个组合都不成立 → 拒绝
         var exp = PathIdentity.EncodeLayer(new LayerIdentity("Window", "mainWin", "测试面板"));
-        Assert.False(PathIdentity.WindowIdentityPassed(exp, new LayerIdentity("Dialog", "otherWin", "测试面板")));
+        Assert.False(PathIdentity.IdentityPassed(exp, new LayerIdentity("Dialog", "otherWin", "测试面板")));
     }
 
     [Fact]
-    public void WindowIdentityPassed_DashLayer_Skips()
+    public void IdentityPassed_DashLayer_Skips()
     {
-        Assert.True(PathIdentity.WindowIdentityPassed("-", new LayerIdentity("Window", "x", "任意")));
+        Assert.True(PathIdentity.IdentityPassed("-", new LayerIdentity("Window", "x", "任意")));
     }
 
     [Fact]
-    public void WindowIdentityPassed_ShortForms_Parsed()
+    public void IdentityPassed_ShortForms_Parsed()
     {
         // 期望串形态容错："xx"（仅 type）、"--.yyy.zzz"（type 缺）
         var typeOnly = PathIdentity.EncodeLayer(new LayerIdentity("Window", "", ""));
-        Assert.True(PathIdentity.WindowIdentityPassed(typeOnly, new LayerIdentity("Window", "a", "b")));
+        Assert.True(PathIdentity.IdentityPassed(typeOnly, new LayerIdentity("Window", "a", "b")));
 
         var noType = $"--.{PathIdentity.HashPart("mainWin", 3)}.{PathIdentity.HashPart("测试面板", 3)}";
-        Assert.True(PathIdentity.WindowIdentityPassed(noType, new LayerIdentity("Window", "mainWin", "测试面板")));
-        Assert.False(PathIdentity.WindowIdentityPassed(noType, new LayerIdentity("Window", "mainWin", "别的")));
+        Assert.True(PathIdentity.IdentityPassed(noType, new LayerIdentity("Window", "mainWin", "测试面板")));
+        Assert.False(PathIdentity.IdentityPassed(noType, new LayerIdentity("Window", "mainWin", "别的")));
     }
 
     [Fact]
-    public void WindowIdentityPassed_OnlyNameRecorded_NameMatchPasses()
+    public void IdentityPassed_OnlyNameRecorded_NameMatchPasses()
     {
         // type/autoId 都没录（录空=通配）：只剩 Name 段校验
         var exp = $"--.---.{PathIdentity.HashPart("测试面板", 3)}";
-        Assert.True(PathIdentity.WindowIdentityPassed(exp, new LayerIdentity("Window", "whatever", "测试面板")));
-        Assert.False(PathIdentity.WindowIdentityPassed(exp, new LayerIdentity("Window", "whatever", "别的")));
+        Assert.True(PathIdentity.IdentityPassed(exp, new LayerIdentity("Window", "whatever", "测试面板")));
+        Assert.False(PathIdentity.IdentityPassed(exp, new LayerIdentity("Window", "whatever", "别的")));
     }
 
     // ==== SpecV2.Parse ====

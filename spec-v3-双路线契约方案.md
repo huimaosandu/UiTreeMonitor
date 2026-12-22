@@ -47,14 +47,14 @@ spec:v3|route=pixels|title=<窗口标题>|winrect=<l,t,w,h>|at=<rx,ry>|frame=<�
 
 ### 3.2 structure 路线：path+sig+rid 三身份
 
-- 沿用已落地的 spec:v2 逐层 path/sig 三态判定（verified/weak/drifted，drifted 一个动作都不发）。
+- 沿用已落地的 spec:v2 逐层 path/sig 判定（**2026-12-22 终版拍板：确定性唯一**——回放定位已无三态：全部层统一 `PathIdentity.IdentityPassed`（ControlType+Name 或 AutomationId+Name 任一组合全等即放行），任一层不符或序号失效即 drifted 一个动作都不发；weak 放行/重锚自愈/叶子重搜 `LeafRescue` 已删，`PathVerifyKind.Weak`/`Verify` 仅存单测底座）。
 - v3 增量：**rid（RuntimeId）入 spec 作第三身份**。rid 的价值边界（2026-12-19 与 uamcp 对照后厘清）：
   - path+sig 是结构哈希，跨重启持久（结构没变就命中）——**持久化不靠 rid**；
   - rid 补的是 path+sig 的原理性盲区：**同实例内 identical 兄弟换位**（列表重排后 path+sig 原样命中另一条同款第 5 行，校验通过但元素已不是捕的那个；rid 认实例本身，能识破）。仅同进程实例内有效；
   - 附带加速（口径修正，2026-12-19）：仅 **hwnd 编码的 rid**（Win32 控件 `[0x2, hwnd, objectId,…]`）能 `ElementFromHandle` 直锚，省逐层验签（约 2-10ms → 0.3-1ms，绝对值小，**不构成采用理由**）；框架元素（WPF/Qt 的 `[42,…]` 不透明 rid）反而要按 rid 做后代搜索，可能比逐层走树更慢。
   - **rid 命中 ≠ 放行（防 hwnd 回收误指）**：旧进程退出后 OS 可能给新进程回收同一 hwnd 值，旧 rid 会命中新窗口里的**另一个控件**。铁律：rid 直锚只产生候选，命中后**仍须过叶子层 sig 校验**，不过 → 退回逐层 path+sig 按三态判定。唯一漏网（hwnd 恰好被复用 + 结构相同 + 目标为同款兄弟）概率趋零且后果不劣于不用 rid 的现状。（2026-12-21：直锚通道连同此铁律一并删除——rid 降级为"仅无 path+sig 捕获 spec 的通道"。）
   - **定位：建议性加速锚**——不命中（含跨重启 rid 变化）退回逐层 path+sig 校验链，三态语义不变，**绝不单独依赖 rid**（RuntimeId 跨进程重启不保证稳定）。捕获端 `spec:v2|…|rid=…` 已在存 rid，边际成本小；若判定 identical 换位盲区不值得养，砍掉 rid 亦成立（代价=列表类目标重排场景的静默换位残余风险）。
-  - **排序契约（2026-12-19 两轮拍板，修订上句"先按 rid 直锚"；2026-12-21 再修订：rid 定位通道整体删除）**：候选窗**标题优先排序**（与 spec title 一致的排最前，只排序不剔除——标题漂移不误杀）→ **path+sig 先行**（第 0 层 sig 不符即 ms 级否定窗口）→ **走完即终**。~~整轮全失败后 rid 统一二扫~~ 已删（2026-12-21 拍板：rid 只是索引不是身份，重启即变，层序漂移救回改由叶子身份重搜自愈承担——`SpecResolver.LeafRescue` 按 type+name 在已验证父容器子树内重锚，不用 rid）。~~无 path+sig 的捕获 spec（截图/触发器）不受影响，rid 仍是其唯一通道~~ **2026-12-21 三次修订：定位唯一方案=path+sig**——烧杯捕获补建收拢 Core（`SpecResolver.BuildPathSigByPid`，按 pid 枚举顶层窗 + raw walker 按 rid 找到捕获元素并补建 path+sig；rid 只在捕获瞬间内存态当索引——烧杯点击暴露的唯一句柄），失败 fail-closed 不插步骤提示重捕，绝不产出 rid-only spec；**2026-12-22 四次修订：rid 不再写入 spec**（任务持久化 + 被测软件重启是常态，rid 落盘即死数据——烧杯/悬停采集的 spec 均不再带 rid 段，旧任务 JSON 里的 rid 解析忽略）；读值 raw 兜底按 spec path+sig **整条链**重新定位（枚举可见顶层窗只是拿句柄的机械动作，**sig[0] 认窗**——ControlType+Name 或 AutomationId+Name 任一组合全等即放行；2026-12-22 拍板：窗口也是 path+sig 链的普通一层，不靠 list_windows+窗口名认窗，pid/进程名/标题一概不参与定位；原 WPF 补建 (0,0) 坐标必败+静默降级 rid-only 是"监控 value= 空值"定位侧根因，已废）。
+  - **排序契约（2026-12-19 两轮拍板，修订上句"先按 rid 直锚"；2026-12-21 再修订：rid 定位通道整体删除）**：候选窗**标题优先排序**（与 spec title 一致的排最前，只排序不剔除——标题漂移不误杀）→ **path+sig 先行**（第 0 层 sig 不符即 ms 级否定窗口）→ **走完即终**。~~整轮全失败后 rid 统一二扫~~ 已删（2026-12-21 拍板：rid 只是索引不是身份，重启即变；~~层序漂移救回改由叶子身份重搜自愈承担~~ 2026-12-22 终版拍板：自愈整体删除，**漂移即 fail-closed 重录**，无任何救回通道）。~~无 path+sig 的捕获 spec（截图/触发器）不受影响，rid 仍是其唯一通道~~ **2026-12-21 三次修订：定位唯一方案=path+sig**——烧杯捕获补建收拢 Core（`SpecResolver.BuildPathSigByPid`，按 pid 枚举顶层窗 + raw walker 按 rid 找到捕获元素并补建 path+sig；rid 只在捕获瞬间内存态当索引——烧杯点击暴露的唯一句柄），失败 fail-closed 不插步骤提示重捕，绝不产出 rid-only spec；**2026-12-22 四次修订：rid 不再写入 spec**（任务持久化 + 被测软件重启是常态，rid 落盘即死数据——烧杯/悬停采集的 spec 均不再带 rid 段，旧任务 JSON 里的 rid 解析忽略）；读值 raw 兜底按 spec path+sig **整条链**重新定位（枚举可见顶层窗只是拿句柄的机械动作，**sig[0] 认窗**——ControlType+Name 或 AutomationId+Name 任一组合全等即放行；2026-12-22 拍板：窗口也是 path+sig 链的普通一层，不靠 list_windows+窗口名认窗，pid/进程名/标题一概不参与定位；原 WPF 补建 (0,0) 坐标必败+静默降级 rid-only 是"监控 value= 空值"定位侧根因，已废）。
 
 ### 3.3 pixels 路线：窗口标题 + 录制时 rect + 窗口相对动作点（2026-12-19 拍板定稿）
 

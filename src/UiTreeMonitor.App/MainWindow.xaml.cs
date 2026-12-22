@@ -1804,23 +1804,16 @@ public partial class MainWindow : Window
             // ★ 目标窗口不是回放的硬前提：录制用"随鼠标捕获"（静默捕获）时并不设置目标窗口。
             var hasTarget = _currentTarget is not null && _currentTarget.Handle != IntPtr.Zero;
 
-            // ★ 通道一：逐层 path+sig 身份校验（verified/weak → 命中，weak 经 PlaybackResolve 记账；
-            //   drifted → 一个动作都不发，逐层差异 + 同窗候选随失败消息带出——fail-closed）。
+            // ★ 唯一定位通道：path+sig 确定性逐层校验（2026-12-22 拍板：全部层一个规则 IdentityPassed——
+            //   ControlType+Name 或 AutomationId+Name 组合全等；仅 verified 命中，drifted 一个动作都不发，
+            //   失败消息带断点层号与录制 vs 现场身份——fail-closed）。
             if (f.HasPathSig)
             {
-                var query = new Core.Uia.SpecQuery
-                {
-                    AutomationId = f.AutomationId,
-                    Name = f.Name,
-                    ControlType = f.ControlType,
-                };
                 var lastDetail = "";
                 var candidateDetails = new List<string>();
                 var candidates = CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb);
 
-                // ★ 标题优先排序（2026-12-19 二轮拍板）：标题与 spec 一致的窗口排最前（只排序不
-                //   剔除——标题漂移不误杀，仍走完整校验链）。弹窗/新窗场景它是第一顺位 ms 级
-                //   verified；无关窗口（德擎/参考臂等）不再挡在前面。GetWindowText 微秒级。
+                // 标题一致者排最前（只排序不剔除——纯加速线索，身份判定全在 sig 逐层校验里）
                 if (f.Title.Length > 0)
                     candidates = candidates
                         .OrderBy(h => Core.Uia.PixelRouteWin32.GetTitle(h) == f.Title ? 0 : 1)
@@ -1830,14 +1823,12 @@ public partial class MainWindow : Window
                 {
                     try
                     {
-                        // ★ v3 排序契约（2026-12-19 根因分析拍板）：path+sig 先行——它沿 path 下行，
-                        //   第 0 层 sig 不符即 ms 级否定一个窗口，与"rid 仅建议性加速锚"定位一致。
-                        var hit = Core.Uia.SpecResolver.FindByPathSig(h, f.Path!, f.Sig!, query, out var verdict, out var vdetail);
+                        // sig[0] 先行：窗口层身份不符即 ms 级否定一个窗口，逐窗试到命中为止
+                        var hit = Core.Uia.SpecResolver.FindByPathSig(h, f.Path!, f.Sig!, out var verdict, out var vdetail);
                         if (hit is not null)
                         {
                             Log($"ResolveBySpec: {vdetail} (hwnd {h}) → 回放目标");
-                            Core.Uia.PlaybackResolve.SetDetail(
-                                verdict.Kind == Core.Uia.PathVerifyKind.Weak ? vdetail : "");
+                            Core.Uia.PlaybackResolve.SetDetail(""); // 仅 verified 命中，无弱相符可记账
                             return hit;
                         }
                         candidateDetails.Add($"hwnd {h}: {vdetail}");
@@ -1846,13 +1837,9 @@ public partial class MainWindow : Window
                     catch { /* 窗口可能已关闭 */ }
                 }
 
-                // ★ rid 不做兜底（2026-12-21 拍板）：rid 只是索引不是身份，重启即变；path+sig 全 drifted
-                //   即拒绝执行该步——叶子挪位/换人由 FindByPathSig 内的"叶子身份重搜自愈"按 type+name 处置，
-                //   救不回就失败，绝不凭 rid 静默换目标。
-
-                // ★ 逐候选全量记录（只留最后一个会掩盖正确窗口上的真实失败原因）
+                // ★ 全 drifted 即拒绝执行该步（2026-12-22 拍板：无 weak/自愈/rid 任何兜底——确定性唯一）
                 var allDetails = string.Join(" ┃ ", candidateDetails);
-                Log($"ResolveBySpec: path+sig 判定 drifted → 拒绝执行该步（不做模糊兜底，rid 不参与兜底）。逐候选: {allDetails}");
+                Log($"ResolveBySpec: path+sig 判定 drifted → 拒绝执行该步（确定性唯一，无任何兜底）。逐候选: {allDetails}");
                 Core.Uia.PlaybackResolve.SetDetail(lastDetail.Length > 0 ? lastDetail : "path+sig drifted");
                 return null;
             }

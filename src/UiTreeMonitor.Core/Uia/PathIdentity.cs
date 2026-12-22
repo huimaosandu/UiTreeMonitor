@@ -95,23 +95,12 @@ public static class PathIdentity
     public static string[] DecodeSig(string sig) =>
         string.IsNullOrEmpty(sig) ? Array.Empty<string>() : sig.Split(',');
 
-    /// <summary>叶子层身份放行判据（2026-12-21 拍板，对齐 uamcp fail-closed 语义）：
-    /// 身份 = ControlType + Name（Name 是身份，autoId 只是索引、重启会变，不参与放行）。
-    /// type 相等由调用方先行保证（仅在同一 sig 层 Type 段相符时调用）。
-    /// 录制 Name 为空时退而以 autoId 当身份（录制时唯一可用的非 type 身份段）；
-    /// 两者都空则无从校验，返回 true（与 "-" 跳过层同语义）。注意用真值明文比较，
-    /// 不走 sig 哈希——sig 只存哈希，重搜/自愈需要明文身份。</summary>
-    public static bool LeafIdentityPassed(string recordedName, string recordedAutoId, LayerIdentity actual) =>
-        recordedName.Length > 0 ? actual.Name == recordedName
-        : recordedAutoId.Length > 0 ? actual.AutoId == recordedAutoId
-        : true;
-
-    /// <summary>窗口层（path[0]）身份放行判据（2026-12-22 拍板）：窗口也是 path+sig 链的普通一层——
-    /// 认窗不靠 list_windows+窗口名，靠 sig[0]；匹配规则 = **ControlType+Name 或 AutomationId+Name
-    /// 任一组合全等即放行**（成熟软件窗口名稳定、厂商 autoId 稳定，二选一给冗余）。段录空=通配；
-    /// 三段全空（"-"）整层跳过。哈希段比较（sig 只存哈希）。期望串形态容错："xx"（仅 type）、
-    /// "--.yyy.zzz"（type 缺）、"xx.yyy.zzz"（全段）。</summary>
-    public static bool WindowIdentityPassed(string expectedLayer, LayerIdentity actual)
+    /// <summary>逐层身份放行判据（2026-12-22 拍板：**全部层统一这一个规则，确定性唯一**）——
+    /// sig = ControlType+AutomationId+Name；**任一组合 ControlType+Name 或 AutomationId+Name
+    /// 全等即放行**（窗口层/中间层/叶子层无差别，没有 weak 放行、没有重锚/重搜自愈：
+    /// 不符即失败，宁可重录不猜目标）。段录空=通配；三段全空（"-"）整层跳过。
+    /// 哈希段比较（sig 只存哈希）。期望串形态容错："xx"（仅 type）、"--.yyy.zzz"（type 缺）。</summary>
+    public static bool IdentityPassed(string expectedLayer, LayerIdentity actual)
     {
         if (expectedLayer == "-") return true;
         var expSegs = expectedLayer.Split('.');
@@ -144,10 +133,9 @@ public static class PathIdentity
         return LayerMatch.AttrDiff;
     }
 
-    /// <summary>逐层判定：期望 sig 逐层串 vs 回放现场走到的实际身份链。
-    /// 规则：type 变 = 漂移（即停）；autoId/name 变 = 弱相符；期望全空层跳过并记账；层数不符 = 弱相符。
-    /// ★ 例外（2026-12-21 拍板）：**叶子层**的 AttrDiff 不适用"弱相符放行"——叶子身份契约
-    ///   （LeafIdentityPassed + 重搜自愈）由 SpecResolver.FindByPathSig 在调用 Verify 前专门处置。</summary>
+    /// <summary>逐层判定：期望 sig 逐层串 vs 实际身份链（三态语义参考实现 + 单测底座；
+    /// 生产定位已统一走 IdentityPassed——2026-12-22 拍板后无 weak 放行，此函数仅保留给
+    /// 既有单测与差异解释，不再参与回放定位）。</summary>
     public static PathVerdict Verify(IReadOnlyList<string> expectedLayers, IReadOnlyList<LayerIdentity> actualLayers)
     {
         var reasons = new List<string>();
