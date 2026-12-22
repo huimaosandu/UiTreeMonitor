@@ -44,7 +44,7 @@
                     <TextBlock Text="{Binding DisplayText}" VerticalAlignment="Center"
                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="  " />
-                    <!-- 灰色运行结果默认缩略（60 字符截断在 StepVm.Detail），全文看日志栏或右键"复制结果" -->
+                    <!-- 灰色运行结果默认缩略（60 字符截断在 StepVm.Detail），全文看日志栏或右键"查看结果" -->
                     <TextBlock Text="{Binding Detail}" Foreground="#888888" FontSize="11" VerticalAlignment="Center"
                                MaxWidth="560" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
@@ -164,22 +164,24 @@
                 </Style>
             </TreeView.ItemContainerStyle>
             <TreeView.ContextMenu>
-                <ContextMenu x:Name="MenuSteps">
-                    <MenuItem Header="▶ 运行此步骤（含子步骤）" Click="MenuRunStep_Click"
+                <!-- 项6：菜单项按右键命中对象分派（MenuSteps_Opened）——步骤行=全菜单；
+                     空白区=仅容器级动作（变量列表/插入组/展开折叠），步骤级项隐藏（少即是明确） -->
+                <ContextMenu x:Name="MenuSteps" Opened="MenuSteps_Opened">
+                    <MenuItem Header="▶ 运行此步骤（含子步骤）" x:Name="MenuRunStep" Click="MenuRunStep_Click"
                               ToolTip="只运行选中步骤（循环/触发器按展开语义执行子树；运行中再点=停止）"/>
-                    <MenuItem Header="✏ 编辑…" Click="MenuEditStep_Click"
-                              ToolTip="编辑选中步骤的配置（动作步骤由录制产生，无编辑项）"/>
+                    <MenuItem Header="✏ 编辑…" x:Name="MenuEditStep" Click="MenuEditStep_Click"
+                              ToolTip="编辑选中步骤的配置（监控步=与录制时同一弹窗；动作步骤由录制产生，无编辑项）"/>
                     <MenuItem Header="📄 变量列表…" Click="MenuVariables_Click"
                               ToolTip="查看/新增/编辑任务变量（变量=步骤间的通用数据总线：步骤输出存进变量，步骤参数以 {变量名} 引用）；内置变量 last/lastOk/index/round/total 无需声明"/>
-                    <MenuItem Header="📋 复制结果" Click="MenuCopyResult_Click"
-                              ToolTip="复制该步骤最近一次执行的结果/错误文本（Shift 多选时复制全部选中行）；右键点中哪行就复制哪行"/>
-                    <Separator/>
+                    <MenuItem Header="🔍 查看结果…" x:Name="MenuViewResult" Click="MenuViewResult_Click"
+                              ToolTip="查看该步骤最近一次执行：结果文本、变量变化（传入=引用到的值 / 传出=被它改写的值）、数据产物（截图/监控文件可打开所在文件夹）"/>
+                    <Separator x:Name="SepStepA"/>
                     <MenuItem Header="🎬 插入动作（自动开录制）" Click="MenuInsertAction_Click"
-                              ToolTip="未录制时自动开始录制（保留现有步骤），此后录制的动作依次插到选中行上方"/>
+                              ToolTip="未录制时自动开始录制（保留现有步骤），此后录制的动作依次插到选中行下方"/>
                     <MenuItem Header="📷 插入截图步骤（元素截图）" Click="MenuInsertScreenshot_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角 ✂ 剪刀按钮 → 选保存目录 → 插入（运行时自动存 img-时间戳.png）"/>
                     <MenuItem Header="🔁 插入循环体（嵌套）" Click="MenuInsertLoop_Click"
-                              ToolTip="插入到选中步骤上方（未选中=根级末尾）；Shift 多选行后按 Tab 可把步骤移入"/>
+                              ToolTip="插入到选中步骤下方（未选中=根级末尾）；Shift 多选行后按 Tab 可把步骤移入"/>
                     <MenuItem Header="⏱ 插入延时" Click="MenuInsertDelay_Click"/>
                     <MenuItem Header="⏰ 插入定时器" Click="MenuInsertTimer_Click"
                               ToolTip="运行到此步时等待到指定年月日时分秒再继续"/>
@@ -195,14 +197,17 @@
                               ToolTip="组内子步骤各自线程并发执行（如 采集数据、截图1、截图2 同时跑），全部结束才继续；插入后 Shift 多选行按 Tab 移入作为子步骤；任一子步骤失败=组失败"/>
                     <MenuItem Header="⚗ 插入触发器（元素监控）" Click="MenuInsertTrigger_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角烧杯按钮后弹编辑"/>
-                    <Separator/>
-                    <MenuItem Header="⬆ 上移" Click="MenuMoveUp_Click"/>
-                    <MenuItem Header="⬇ 下移" Click="MenuMoveDown_Click"/>
-                    <MenuItem Header="📂 移入上方循环/并行组/触发器" Click="MenuMoveIntoContainer_Click"
+                    <Separator x:Name="SepStepB"/>
+                    <MenuItem Header="⬆ 上移" x:Name="MenuMoveUp" Click="MenuMoveUp_Click"/>
+                    <MenuItem Header="⬇ 下移" x:Name="MenuMoveDown" Click="MenuMoveDown_Click"/>
+                    <MenuItem Header="📂 移入上方循环/并行组/触发器" x:Name="MenuMoveInto" Click="MenuMoveIntoContainer_Click"
                               ToolTip="把选中步骤移动到其上方最近的 循环/并行组/触发器 容器内"/>
-                    <Separator/>
-                    <MenuItem Header="🚦 启用/禁用" Click="MenuToggleEnabled_Click"/>
-                    <MenuItem Header="🗑 删除" Click="MenuDeleteStep_Click"/>
+                    <Separator x:Name="SepStepC"/>
+                    <MenuItem Header="🚦 启用/禁用" x:Name="MenuToggleEnabled" Click="MenuToggleEnabled_Click"/>
+                    <MenuItem Header="🗑 删除" x:Name="MenuDeleteStep" Click="MenuDeleteStep_Click"/>
+                    <Separator x:Name="SepExpand" Visibility="Collapsed"/>
+                    <MenuItem Header="⊕ 全部展开" x:Name="MenuExpandAll" Click="MenuExpandAll_Click"/>
+                    <MenuItem Header="⊖ 全部折叠" x:Name="MenuCollapseAll" Click="MenuCollapseAll_Click"/>
                 </ContextMenu>
             </TreeView.ContextMenu>
         </TreeView>

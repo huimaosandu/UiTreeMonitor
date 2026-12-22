@@ -71,6 +71,11 @@ public sealed class RecordingTaskRunner : IDisposable
     private readonly Dictionary<string, string> _vars = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>任务变量并发锁（并行组子线程与主回放线程共用）。</summary>
     private readonly object _varsGate = new();
+    /// <summary>监控采样收集（项3 自动保存）：ExecuteMonitorStep 按步勾选 AutoSaveData 收集，
+    /// Run() 收尾统一落盘 CSV/HTML（MonitorDataExport）。并行组子线程并发收集 → 持 _varsGate 追加。</summary>
+    private readonly List<MonitorStepSample> _monitorSamples = new();
+    /// <summary>任一监控步勾选了自动生成 HTML 报告（随采样一并落盘）。</summary>
+    private volatile bool _monitorWantsReport;
 
     /// <summary>任务变量只读视图（测试/UI 展示用）。每次取快照副本——并行组运行期间后台线程仍在写入，
     /// 直接暴露活字典会与 _varsGate 的加锁纪律打架。</summary>
@@ -154,6 +159,23 @@ public sealed class RecordingTaskRunner : IDisposable
             AppLog.Write("TASK", $"RecordingTask '{Task.Name}' FAILED: {ex.Message}");
             Set(RecTaskRunState.Failed, "失败", error: ex.Message);
         }
+        // 项3：监控采样自动落盘——完成/失败/停止三条出口都生成（已采到的数据不随任务失败丢掉）
+        FinalizeMonitorData();
+    }
+
+    /// <summary>任务收尾：把收集到的监控采样落盘（CSV + 可选 HTML 报告），产物路径回填到勾选保存的
+    /// 监控步（LastArtifacts → 查看结果弹窗"打开所在文件夹"）。无采样/落盘失败不产生文件，不抛。</summary>
+    private void FinalizeMonitorData()
+    {
+        List<MonitorStepSample> samples;
+        bool report;
+        lock (_varsGate) { samples = new List<MonitorStepSample>(_monitorSamples); report = _monitorWantsReport; }
+        if (samples.Count == 0) return;
+        var paths = MonitorDataExport.Generate(Task.Name, report, samples);
+        if (paths.Count == 0) return;
+        foreach (var n in FlattenEnabled(Task.Steps))
+            if (n.Monitor is { AutoSaveData: true })
+                n.LastArtifacts.AddRange(paths);
     }
 
     /// <summary>任务变量声明注入：变量是步骤间的通用数据总线，声明表给总线预置初值（步骤运行期可覆盖）。
@@ -191,17 +213,59 @@ public sealed class RecordingTaskRunner : IDisposable
             _vars["round"] = round.ToString();
         }
 
+        var varsBefore = VarsSnapshot(); // 项2：步骤级变量 diff 的"执行前"一侧
         try
         {
             ExecuteKind(node, flat, ref index, round);
+            node.LastVarChanges = ComputeVarChanges(node, varsBefore, VarsSnapshot());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             node.RunResult = $"失败: {ex.Message}"; // ★ 统一记账（失败分支）：各 ExecuteXxx 不再自行写结果
             SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 last（任务随即中止）
+            node.LastVarChanges = ComputeVarChanges(node, varsBefore, VarsSnapshot()); // 失败步也记账（引用/改写一并呈现）
             if (ex is StepFailureException) throw; // 子步骤失败已带上下文，原样上抛（防逐层包成"步骤[循环]失败: 步骤[子]失败: …"）
             throw new StepFailureException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
         }
+    }
+
+    /// <summary>步骤级变量 diff（项2 查看结果弹窗）：
+    /// 改写/新增 = 执行后值与执行前不同（内置 last/lastOk/index/round/total 除外——每步自动维护，列出来全是噪音）；
+    /// 引用 = 步骤配置文本里 {引用} 到且执行前存在的变量（Before==After 呈现为"传入"）。
+    /// 并行组内多分支并发写入时 diff 为最后写入者胜的合并结果（弹窗注明"并行期间仅供参考"）。</summary>
+    private static List<VarChange> ComputeVarChanges(
+        StepNode node, IReadOnlyDictionary<string, string> before, IReadOnlyDictionary<string, string> after)
+    {
+        var changes = new List<VarChange>();
+        foreach (var (name, val) in after)
+        {
+            if (name is "last" or "lastOk" or "index" or "round" or "total") continue;
+            if (!before.TryGetValue(name, out var old) || old != val)
+                changes.Add(new VarChange(name, old ?? VarChangeTracker.MissingSentinel, val));
+        }
+        foreach (var name in ReferencedVarNames(node).Distinct(StringComparer.OrdinalIgnoreCase))
+            if (before.TryGetValue(name, out var v)
+                && !changes.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                changes.Add(new VarChange(name, v, v)); // 只读引用：前后一致，弹窗按"传入"呈现
+        return changes;
+    }
+
+    /// <summary>步骤配置文本里 {变量} 引用到的名字（按 Kind 取相关字段；项2"传入"区）。</summary>
+    private static IEnumerable<string> ReferencedVarNames(StepNode node)
+    {
+        IEnumerable<string> texts = node.Kind switch
+        {
+            StepKinds.Action => node.Action?.Parameters?.Select(p => p?.ToString() ?? "") ?? Enumerable.Empty<string>(),
+            StepKinds.Screenshot => new[] { node.ScreenshotDir, node.ScreenshotFile },
+            StepKinds.Notification => new[] { node.NotifyTitle, node.NotifyText },
+            StepKinds.Prompt => new[] { node.PromptTitle, node.PromptText, node.PromptDefault },
+            StepKinds.Calc => new[] { node.CalcExpression },
+            StepKinds.SetVar => new[] { node.VarValue },
+            StepKinds.Condition => new[] { node.ConditionLeft, node.ConditionRight },
+            _ => Enumerable.Empty<string>(),
+        };
+        return texts.SelectMany(t => TaskExpression.VarPattern.Matches(t ?? ""))
+            .Select(mm => mm.Groups[1].Value);
     }
 
     /// <summary>步骤失败（已带"步骤 [显示名] 失败"上下文并完成 RunResult 记账）。
@@ -757,6 +821,7 @@ public sealed class RecordingTaskRunner : IDisposable
         if (!shotOk)
             throw new InvalidOperationException($"截图失败: {shotFile}");
         SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last
+        node.LastArtifacts.Add(shotFile); // 项2：产物路径供查看结果弹窗"打开所在文件夹"
         AppLog.Write("TASK", $"Screenshot step OK: '{node.ScreenshotName}' → {shotFile}");
         return $"已保存 {shotFile}";
     }
@@ -786,12 +851,42 @@ public sealed class RecordingTaskRunner : IDisposable
         var values = m.Extractors.Count > 0
             ? m.Extractors.Select(r => ValueExtractor.ExtractOne(raw, r)).ToList()
             : new List<string> { raw ?? "" };
+        var warn = "";
+        var rawValue = raw; // 非 null 本地副本：raw 被 lambda 捕获后编译器丢失非空状态（CS8602）
+        // 项1 存量兼容：旧版录制端示例带 Axe 展示引号（"679.769"），编译出的锚点正则要求值带字面引号，
+        // 而运行时读值已剥引号（StripNodeValueDisplay）→ 裸值永不匹配。裸值不中时对 引号包裹形态 再试一次，
+        // 命中即注记（旧任务免重录；用户重新编辑提取规则圈标记后自然迁移，注记随之消失）。
+        if (m.Extractors.Count > 0 && rawValue.Length > 0 && values.All(string.IsNullOrEmpty))
+        {
+            var retried = m.Extractors.Select(r => ValueExtractor.ExtractOne("\"" + rawValue + "\"", r)).ToList();
+            if (retried.Any(v => v.Length > 0))
+            {
+                values = retried;
+                warn = "（旧版引号锚点经兼容通道命中——建议重新编辑提取规则）";
+                AppLog.Write("TASK", $"Monitor 兼容: '{m.ElementName}.{m.Property}' 裸值不中、引号包裹形态命中（旧版锚点规则，重编辑后提示消失）");
+            }
+        }
         var value = values[0];
+        if (value.Length == 0 && rawValue.Length > 0)
+        {
+            // ★ 项1 fail-closed 记账：提取无匹配曾静默返回空串冒充数据（变量列全空、日志还写 OK——
+            // 10/10 轮复现的根因链）。空串语义保留（提取器"保持列对齐"契约不变），但结果与日志显式注记。
+            warn = $"（⚠ 提取不匹配：原始值 '{rawValue}' 对提取规则无命中，值1 落空串）";
+            AppLog.Write("TASK", $"⚠ Monitor 提取不匹配: '{m.ElementName}.{m.Property}' 原始值 '{rawValue}' 规则无命中（值1 落空串——检查提取规则或重新圈标记）");
+        }
         SetTaskVar(node.VarName, value);
+        // 项5a：值2..N 以 {名.2}..{名.N} 存变量（点号子引用，TaskExpression.VarPattern 已放行；值1 兼容 {名}）
+        for (var i = 1; i < values.Count; i++)
+            SetTaskVar($"{node.VarName}.{i + 1}", values[i]);
         SetLastVars(true, value);
+        if (m.AutoSaveData) // 项3：采样收集（并行组并发 → 持锁追加），Run() 收尾统一落盘
+        {
+            lock (_varsGate) _monitorSamples.Add(new MonitorStepSample(DateTime.Now, node.VarName, values));
+            if (m.AutoReport) _monitorWantsReport = true;
+        }
         var extra = values.Count > 1 ? $"（值1..值{values.Count}：{string.Join(" | ", values)}）" : "";
-        AppLog.Write("TASK", $"Monitor step OK: '{m.ElementName}'.{m.Property} → {{{node.VarName}}} = {value}{extra}");
-        return $"{node.VarName} = {value}{extra}";
+        AppLog.Write("TASK", $"Monitor step OK: '{m.ElementName}'.{m.Property} → {{{node.VarName}}} = {value}{extra}{warn}");
+        return $"{node.VarName} = {value}{extra}{warn}";
     }
 
     /// <summary>并行组步骤：子步骤各自 STA 线程并发执行，全部结束后组步骤才继续。

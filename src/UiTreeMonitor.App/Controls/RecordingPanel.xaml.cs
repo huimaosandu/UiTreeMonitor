@@ -46,7 +46,8 @@ public partial class RecordingPanel : UserControl
     private int _stepIndex = -1;
     private StepVm? _selectedVm;        // 步骤树当前选中节点（右键操作目标）
     private StepVm? _anchorVm;          // Shift 范围多选锚点（上次单选项）
-    private StepVm? _contextVm;         // 右键命中的行（"复制结果"用它，未命中则回落到 _selectedVm）
+    private StepVm? _contextVm;         // 右键命中的行（"查看结果"/菜单分派用它，未命中则回落到 _selectedVm）
+    private bool _listSelected;         // 项7：选中列表控件本身（空白点击态；灰框指示，行选中时清除）
     private bool _triggerPickSolo;      // 触发器捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获
     private bool _screenshotPickSolo;   // 截图捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获并恢复烧杯
     /// <summary>任务变量声明表（无打开任务时的编辑缓冲；"保存为新任务"时随任务落盘）。</summary>
@@ -872,7 +873,7 @@ public partial class RecordingPanel : UserControl
     /// <summary>统一追加记录（UIA 事件/输入语义化/坐标回退共用）：
     /// replacePrevious=true 时若链路上最后一条同元素（spec 忽略 rect 抖动）同 Pattern 同方法 → 原位替换（值类合并去抖）。
     /// ★ 树形步骤为 UI 主数据（_steps）；_script.Records 同步维护（旧格式导出/计数兼容）。
-    /// ★ "插入动作"锚点（_insertAnchor）生效时：新动作依次插到锚点之后（选中行上方连续插入），并推进锚点。</summary>
+    /// ★ "插入动作"锚点（_insertAnchor）生效时：新动作依次插到锚点之后（选中行下方连续插入，项5b 同语义），并推进锚点。</summary>
     private void AppendRecord(ActionRecord record, bool replacePrevious, string source, string? statusText = null)
     {
         var merged = false;
@@ -2277,7 +2278,7 @@ public partial class RecordingPanel : UserControl
         public required StepNode Node { get; init; }
         public List<StepVm> Children { get; init; } = new();
         public string DisplayText => Node.DisplayText;
-        // 灰色结果默认缩略（60 字符），长定位串/解析注记不撑行；全文在实时日志栏或右键"复制结果"
+        // 灰色结果默认缩略（60 字符），长定位串/解析注记不撑行；全文在实时日志栏或右键"查看结果"
         public string Detail
         {
             get
@@ -2436,6 +2437,12 @@ public partial class RecordingPanel : UserControl
     private void TvSteps_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
         _selectedVm = e.NewValue as StepVm;
+        // 项7：行选中恢复 → 撤掉列表选中指示（灰框只在"选中列表本身"态显示）
+        if (_selectedVm is not null && _listSelected)
+        {
+            _listSelected = false;
+            TvSteps.BorderThickness = new System.Windows.Thickness(0);
+        }
         if (_selectedVm is not null)
         {
             _anchorVm = _selectedVm; // Shift 范围多选的锚点跟随最近一次单选
@@ -2452,11 +2459,36 @@ public partial class RecordingPanel : UserControl
     /// <summary>Shift+点击：从锚点（上次单选）到点击行的可见范围全部标记多选（阻止默认单选跳变）。</summary>
     private void TvSteps_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Shift) return;
+        if (System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Shift)
+        {
+            // 项7：点击步骤列表空白处 = 选中列表控件本身（清行选择 + 灰框指示）；
+            // 此时右键=容器级菜单（项6），运行/编辑等步骤级操作自然不可用——语义自洽。再点行即恢复。
+            if (VmFromPoint(e.GetPosition(TvSteps)) is not null) return;
+            e.Handled = true;
+            ClearTreeViewSelection(TvSteps);
+            _selectedVm = null;
+            _listSelected = true;
+            TvSteps.Focus();
+            TvSteps.BorderBrush = System.Windows.Media.Brushes.Gray;
+            TvSteps.BorderThickness = new System.Windows.Thickness(1);
+            TxtStatus.Text = "已选中步骤列表（右键空白=插入等容器级操作；点击步骤行恢复步骤选中）";
+            return;
+        }
         var vm = VmFromPoint(e.GetPosition(TvSteps));
         if (vm is null) return;
         e.Handled = true; // 阻止 TreeView 默认单选改变（保持多选集）
         SelectRange(_anchorVm ?? _selectedVm, vm);
+    }
+
+    /// <summary>递归清除 TreeView 全部行选中（TreeView 不支持 SelectedItem=null，只能逐容器置回）。</summary>
+    private static void ClearTreeViewSelection(ItemsControl parent)
+    {
+        foreach (var obj in parent.Items)
+            if (parent.ItemContainerGenerator.ContainerFromItem(obj) is TreeViewItem tvi)
+            {
+                tvi.IsSelected = false;
+                ClearTreeViewSelection(tvi);
+            }
     }
 
     /// <summary>Tab：把多选（或单选）步骤批量移入上方最近的循环/触发器容器。</summary>
@@ -2513,65 +2545,73 @@ public partial class RecordingPanel : UserControl
     private void TvSteps_MouseRightButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         // TreeView 右键默认不改变选中：保持 _selectedVm（未选中时操作目标=根级末尾）
-        // 但"复制结果"要复制用户右键点中的那一行，所以单独记一份命中行
+        // 但"查看结果/复制结果"要作用于用户右键点中的那一行，菜单分派也按命中行判定——单独记一份
         _contextVm = VmFromPoint(e.GetPosition(TvSteps));
     }
 
-    /// <summary>右键"复制结果"：把步骤最近一次执行的结果/错误文本复制到剪贴板（多选时复制全部）。</summary>
-    private void MenuCopyResult_Click(object sender, RoutedEventArgs e)
+    /// <summary>项6：右键菜单按命中对象分派——步骤行=全菜单；空白区=仅容器级动作
+    /// （变量列表/插入组/全部展开折叠），步骤级项隐藏（不是置灰——少即是明确）。</summary>
+    private void MenuSteps_Opened(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            var vms = FlattenVms(TvSteps.ItemsSource as List<StepVm>)
-                .Where(v => v.IsMultiSelected)
-                .ToList();
-            if (vms.Count == 0)
-            {
-                var one = _contextVm ?? _selectedVm;
-                if (one is null) { TxtStatus.Text = "先在步骤树里选中一行（或多选）再复制结果"; return; }
-                vms.Add(one);
-            }
-
-            var sb = new System.Text.StringBuilder();
-            foreach (var vm in vms)
-            {
-                var n = vm.Node;
-                var idx = (vm.IndexText ?? "").Trim();
-                sb.AppendLine($"{(idx.Length > 0 ? idx + " " : "")}{n.DisplayText}");
-                if (n.Kind == StepKinds.Action && n.Action is { } a)
-                {
-                    sb.AppendLine($"  状态: {(a.Success ? "成功" : "失败")}");
-                    if (a.ElementName.Length > 0) sb.AppendLine($"  元素: {a.ElementName}");
-                    sb.AppendLine($"  结果: {(string.IsNullOrWhiteSpace(a.Result) ? "(无返回值)" : a.Result)}");
-                }
-                else
-                {
-                    var d = n.DetailText;
-                    if (!string.IsNullOrWhiteSpace(d)) sb.AppendLine($"  结果: {d}");
-                }
-                sb.AppendLine();
-            }
-
-            var text = sb.ToString().TrimEnd();
-            if (text.Length == 0) { TxtStatus.Text = "该步骤还没有可复制的内容"; return; }
-            System.Windows.Clipboard.SetText(text);
-            TxtStatus.Text = $"已复制 {vms.Count} 个步骤的结果到剪贴板（{text.Length} 字符）";
-        }
-        catch (Exception ex)
-        {
-            TxtStatus.Text = $"复制结果失败: {ex.Message}";
-        }
+        var onRow = _contextVm is not null;
+        System.Windows.Visibility vis = onRow ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        MenuRunStep.Visibility = vis;
+        MenuEditStep.Visibility = vis;
+        MenuViewResult.Visibility = vis;
+        SepStepB.Visibility = vis;
+        MenuMoveUp.Visibility = vis;
+        MenuMoveDown.Visibility = vis;
+        MenuMoveInto.Visibility = vis;
+        SepStepC.Visibility = vis;
+        MenuToggleEnabled.Visibility = vis;
+        MenuDeleteStep.Visibility = vis;
+        // 展开折叠只在空白菜单出现（行菜单已有步骤级操作，再加通用项反而长）
+        System.Windows.Visibility expandVis = onRow ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+        SepExpand.Visibility = expandVis;
+        MenuExpandAll.Visibility = expandVis;
+        MenuCollapseAll.Visibility = expandVis;
     }
 
-    // ---- 右键菜单：插入控制节点（插入到选中步骤上方；未选中→根级末尾） ----
+    /// <summary>全部展开/折叠（容器级动作，空白右键菜单）。</summary>
+    private void MenuExpandAll_Click(object sender, RoutedEventArgs e) => SetAllRowsExpanded(true);
+    private void MenuCollapseAll_Click(object sender, RoutedEventArgs e) => SetAllRowsExpanded(false);
+
+    private void SetAllRowsExpanded(bool expanded)
+    {
+        foreach (var obj in TvSteps.Items)
+            if (TvSteps.ItemContainerGenerator.ContainerFromItem(obj) is TreeViewItem tvi)
+                SetSubtreeExpanded(tvi, expanded);
+    }
+
+    private static void SetSubtreeExpanded(TreeViewItem item, bool expanded)
+    {
+        item.IsExpanded = expanded;
+        foreach (var obj in item.Items)
+            if (item.ItemContainerGenerator.ContainerFromItem(obj) is TreeViewItem child)
+                SetSubtreeExpanded(child, expanded);
+    }
+
+    /// <summary>右键"查看结果"（项2）：弹窗展示该步骤最近一次执行——结果文本 + 变量变化（传入/传出）
+    /// + 数据产物（打开所在文件夹）；弹窗内保留"复制结果文本"按钮（原复制入口的延续）。</summary>
+    private void MenuViewResult_Click(object sender, RoutedEventArgs e)
+    {
+        var vm = _contextVm ?? _selectedVm;
+        if (vm is null) { TxtStatus.Text = "先在步骤树里选中一行再查看结果"; return; }
+        var dlg = new ViewResultDialog(vm.Node, vm.IndexText ?? "", vm.DisplayText)
+        { Owner = Window.GetWindow(this) };
+        dlg.ShowDialog();
+    }
+
+    // ---- 右键菜单：插入控制节点（项5b 统一契约：插到选中步骤下方；未选中→根级末尾） ----
 
     private (List<StepNode> List, int Index) ResolveInsertPosition()
     {
         if (_selectedVm is null)
             return (_steps, _steps.Count); // 未选中：根级末尾（录制中新动作会续在其后）
-        // 选中任意节点（含容器）：插到它父列表中它的上方（同级之前）
+        // 选中任意节点（含容器）：插到它父列表中它的下方（同级之后）——20261222 项5b 拍板：
+        // 全部插入入口（右键插入/插入动作锚点/触发器/监控/截图捕获）统一"下方"语义，不留混合态
         var parentList = FindParentList(_selectedVm.Node, _steps, out var idx);
-        return parentList is not null ? (parentList, idx) : (_steps, _steps.Count);
+        return parentList is not null ? (parentList, idx + 1) : (_steps, _steps.Count);
     }
 
     private static List<StepNode>? FindParentList(StepNode node, List<StepNode> list, out int index)
@@ -2629,18 +2669,24 @@ public partial class RecordingPanel : UserControl
     private bool EditMonitorDialog(StepNode node)
     {
         var m = node.Monitor!;
-        var dlg = new AddMonitorDialog(m.Property, "", GetExtractMarker?.Invoke(), null,
+        // 项4：编辑界面与录制（插入）时同一弹窗、同一形态——传实时读到的裸值作示例（与运行时读值
+        // 同过 StripNodeValueDisplay 的形态），规则行可在当前真实值上重新圈标记，无需先跑一次任务
+        var sample = RecordingTaskRunner.TryReadProperty(ResolveElement, m.ElementSpec, m.Property, out var live)
+            ? live ?? "" : "";
+        var dlg = new AddMonitorDialog(m.Property, "", GetExtractMarker?.Invoke(), sample,
             stepMode: true, prefill: m, varName: node.VarName)
         { Owner = Window.GetWindow(this) };
         if (dlg.ShowDialog() != true || !dlg.Confirmed) return false;
         m.Property = dlg.MonitorProperty;
         m.Extractors = dlg.Extractors.ToList();
+        m.AutoSaveData = dlg.AutoSaveData; // 项3：自动保存/报告勾选随编辑写回
+        m.AutoReport = dlg.AutoReport;
         node.VarName = dlg.VarName;
         return true;
     }
 
     /// <summary>烧杯捕获完成（MainWindow OnSnapshotAddTarget 调用，UI 线程）：弹触发器编辑。
-    /// 确认后按"上方插入"规则加入步骤树。</summary>
+    /// 确认后按"下方插入"规则（ResolveInsertPosition，项5b）加入步骤树。</summary>
     internal void OnTriggerElementCaptured(string spec, string elementName)
     {
         try
@@ -2674,7 +2720,7 @@ public partial class RecordingPanel : UserControl
     }
 
     /// <summary>监控采样目标捕获完成（MainWindow OnSnapshotAddTarget 监控分叉调用，UI 线程）：
-    /// monitor=null=用户取消配置。确认后按"上方插入"规则加入步骤树（录制不中断）。
+    /// monitor=null=用户取消配置。确认后按"下方插入"规则（项5b）加入步骤树（录制不中断）。
     /// varName=弹窗"存入变量"值（单拍语义：读到并提取的值存入该变量，回放时 Runner 落 StepNode.VarName）。</summary>
     internal void OnMonitorElementCaptured(string spec, string elementName, MonitorStepSpec? monitor, string varName)
     {

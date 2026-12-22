@@ -92,6 +92,10 @@ public partial class AddMonitorDialog : Window
     public string VarName { get; private set; } = "";
     /// <summary>值提取规则（锚点正则 / 正则），空=记录原始值。</summary>
     public IReadOnlyList<string> Extractors { get; private set; } = Array.Empty<string>();
+    /// <summary>项3：自动保存采样数据（回放结束生成带时间戳 CSV，落 RecordingData\）。</summary>
+    public bool AutoSaveData { get; private set; }
+    /// <summary>项3：随 CSV 一并生成 HTML 绘图报告（依赖自动保存）。</summary>
+    public bool AutoReport { get; private set; }
     /// <summary>保存策略：每 N 个采样点批量写盘（未按点保存时=int.MaxValue，即不启用）。</summary>
     public int SaveBatchPoints { get; private set; } = 1;
     /// <summary>保存策略：最长 T 秒写盘一次（未按时间保存时=0，即不启用）。</summary>
@@ -132,9 +136,10 @@ public partial class AddMonitorDialog : Window
         _rules.Add(new ExtractRuleItem(_marker, TxtSampleValue.Text));
         ExtractRules.ItemsSource = _rules;
         TxtExtractHint.Text = $"规则：点「插入标记」在示例值中要提取部分的前后各插一次 {_marker}" +
-            $"（如 Value = \"{_marker}614.466{_marker}\" → 614.466，程序解析两处标记位置生成规则）；" +
-            "或把文本改为 re:(\\d+\\.?\\d*) 形式的正则（取第一捕获组）。多条规则依次产出 值1、值2…；删除全部规则则记录原始值。" +
-            "标记夹在任意位置均可提取，值类型自动识别（数值可画数据图，文本/布尔仅采集）。";
+            $"（如 {_marker}614.466{_marker} → 614.466，程序解析两处标记位置生成规则）；" +
+            "或把文本改为 re:(\\d+\\.?\\d*) 形式的正则（取第一捕获组）。多条规则依次产出 值1、值2…" +
+            "（值1 存变量，值2..N 以 {变量名.2}..{变量名.N} 存入，供后续步骤引用）；删除全部规则则记录原始值。" +
+            "示例值与回放读到的值同形态（裸值，无引号/前缀）；标记夹在任意位置均可提取，值类型自动识别（数值可画数据图，文本/布尔仅采集）。";
 
         // 保存策略候选联动：切换单选时启用/禁用对应输入
         RbSaveByPoints.Checked += (_, _) => SetSaveModeEnabled(byPoints: true);
@@ -156,6 +161,7 @@ public partial class AddMonitorDialog : Window
             PnlSave.Visibility = Visibility.Collapsed;
             TxtSaveHint.Visibility = Visibility.Collapsed;
             TxtTaskOnlyHint.Visibility = Visibility.Collapsed;
+            PnlMonitorExport.Visibility = Visibility.Visible; // 项3：步骤模式的自动保存/报告勾选（任务模式有自己的保存面板）
         }
         if (prefill is not null)
             PrefillForEdit(prefill);
@@ -171,6 +177,8 @@ public partial class AddMonitorDialog : Window
             foreach (var rx in m.Extractors)
                 _rules.Add(new ExtractRuleItem(_marker, $"re:{rx}"));
         }
+        ChkAutoSaveData.IsChecked = m.AutoSaveData; // 项3：勾选态随编辑回显
+        ChkAutoReport.IsChecked = m.AutoReport;
     }
 
     /// <summary>
@@ -309,6 +317,9 @@ public partial class AddMonitorDialog : Window
                 TxtVarName.SelectAll();
                 return;
             }
+            // 项3：自动保存/报告勾选（报告依赖保存；只勾报告=不生效）
+            AutoSaveData = ChkAutoSaveData.IsChecked == true;
+            AutoReport = AutoSaveData && ChkAutoReport.IsChecked == true;
         }
 
         // 值提取规则：编译为锚点正则（无效行剔除，保持顺序，去重）

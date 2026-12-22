@@ -149,15 +149,38 @@ public sealed class MonitorStepSpec
     public string ElementName { get; set; } = "";
     /// <summary>监控目标属性（Properties 属性名或 Pattern 子属性路径，如 ValuePattern.Value）。</summary>
     public string Property { get; set; } = "ValuePattern.Value";
-    /// <summary>值提取规则（锚点正则 / re:正则），空=存原始值。多条依次产出 值1..值N，值1 存变量。</summary>
+    /// <summary>值提取规则（锚点正则 / re:正则），空=存原始值。多条依次产出 值1..值N，值1 存变量
+    /// （{varName}），值2..N 存 {varName.2}..{varName.N}（TaskExpression.VarPattern 的点号子引用）。</summary>
     public List<string> Extractors { get; set; } = new();
+    /// <summary>回放结束后自动保存采样数据为 CSV（文件落 <see cref="MonitorDataExport.SaveDirectory"/>）。</summary>
+    public bool AutoSaveData { get; set; } = false;
+    /// <summary>随数据一并生成 HTML 绘图报告（数值列画折线；依赖 AutoSaveData，联动勾选）。</summary>
+    public bool AutoReport { get; set; } = false;
 
     /// <summary>深拷贝（同 ElementTriggerSpec.Clone 的新增字段纪律：漏字段=保存即静默丢配置）。</summary>
     public MonitorStepSpec Clone() => new()
     {
         ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
         Extractors = new List<string>(Extractors),
+        AutoSaveData = AutoSaveData, AutoReport = AutoReport,
     };
+}
+
+/// <summary>VarChange.Before 的"执行前不存在"哨兵（变量值本身可以是任意字符串，不能用空串判新）。</summary>
+public static class VarChangeTracker
+{
+    public const string MissingSentinel = "\u0000__missing__";
+}
+
+/// <summary>单个变量在一次步骤执行前后的变化（查看结果弹窗的"传入/传出"区，项2）。
+/// 会话态不入任务文件（StepNode.LastVarChanges）。</summary>
+public sealed record VarChange(string Name, string Before, string After)
+{
+    /// <summary>该变量是本步新产生的（执行前不存在）。</summary>
+    public bool IsNew => Before == VarChangeTracker.MissingSentinel;
+
+    /// <summary>呈现分类（查看结果弹窗）：改写=传出（被本步改写）；新增=本步产生；引用=传入（只读引用）。</summary>
+    public string KindText => IsNew ? "新增" : Before == After ? "引用" : "改写";
 }
 
 /// <summary>树形步骤节点（loop/trigger/condition 可含子步骤=多层嵌套）。</summary>
@@ -224,6 +247,15 @@ public sealed class StepNode
     /// <summary>最近一次运行结果（通知/弹窗步骤的应答与输入；非序列化——运行态不入任务文件）。</summary>
     [JsonIgnore]
     public string RunResult { get; set; } = "";
+
+    /// <summary>最近一次执行的变量变化（传入=引用到的旧值 / 传出=被本步改写的新值；项2 查看结果弹窗）。
+    /// Runner 在 ExecuteNode 前后各取 VarsSnapshot 比对产出；会话态不入任务文件。</summary>
+    [JsonIgnore]
+    public List<VarChange>? LastVarChanges { get; set; }
+
+    /// <summary>最近一次执行的数据产物路径（截图 png / 监控 csv·html，项2"打开所在文件夹"；会话态）。</summary>
+    [JsonIgnore]
+    public List<string> LastArtifacts { get; set; } = new();
 
     /// <summary>列表显示主文本（TreeView 行）。</summary>
     [JsonIgnore]

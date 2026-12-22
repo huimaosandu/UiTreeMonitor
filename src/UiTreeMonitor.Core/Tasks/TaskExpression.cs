@@ -10,8 +10,10 @@ namespace UiTreeMonitor.Core.Tasks;
 /// <summary>任务变量引用与算术表达式求值。</summary>
 public static class TaskExpression
 {
-    /// <summary>变量引用形如 {name}，名字 = 字母/下划线开头，后接字母/数字/下划线。</summary>
-    public static readonly Regex VarPattern = new(@"\{([A-Za-z_][A-Za-z0-9_]*)\}", RegexOptions.Compiled);
+    /// <summary>变量引用形如 {name}，名字 = 字母/下划线开头，后接字母/数字/下划线。
+    /// 另支持监控多值子引用 {name.2}..{name.N}（点号后只能跟数字——监控步第 2..N 条提取规则
+    /// 的产出变量，见 RecordingTaskRunner.ExecuteMonitorStep；点号名不由用户声明，IsValidVarName 不放行）。</summary>
+    public static readonly Regex VarPattern = new(@"\{([A-Za-z_][A-Za-z0-9_]*(?:\.[0-9]+)?)\}", RegexOptions.Compiled);
 
     private static readonly Regex VarNamePattern = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
 

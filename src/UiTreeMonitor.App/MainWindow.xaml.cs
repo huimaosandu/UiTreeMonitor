@@ -417,8 +417,55 @@ public partial class MainWindow : Window
         if (item is not null) item.IsSelected = true;
     }
 
+    private void RecTaskList_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        // 项8：点击列表空白 = 选中列表控件本身（清行选择；右键空白仍有 添加任务/清空录制任务）
+        if (ItemsControl.ContainerFromElement(RecTaskList, e.OriginalSource as DependencyObject) is not null)
+            return; // 命中任务行 → 交给正常行选中逻辑
+        RecTaskList.SelectedItem = null;
+        RecTaskList.Focus();
+        TxtStatus.Text = "已选中任务列表（右键空白可添加任务 / 清空录制任务）";
+    }
+
+    /// <summary>清空录制任务（项8）：只移除未固定的任务（📌 固定契约已存在：RecTaskEntry.Pinned），
+    /// 运行中的任务跳过；只从列表移除、不删 json 文件（RecordingTasks\ 留档，可重新添加）。</summary>
+    private void MenuRecTaskClearAll_Click(object sender, RoutedEventArgs e)
+    {
+        var removable = _recTaskEntries.Where(x => !x.Pinned).ToList();
+        var running = removable.Where(x => x.Runner is not null
+            && x.Runner.Snapshot.State is Core.Tasks.RecTaskRunState.Running
+                or Core.Tasks.RecTaskRunState.WaitingTimer
+                or Core.Tasks.RecTaskRunState.WaitingTrigger).ToList();
+        var targets = removable.Except(running).ToList();
+        if (targets.Count == 0)
+        {
+            TxtStatus.Text = running.Count > 0
+                ? "没有可清空的任务（未固定的任务都在运行中，已跳过）"
+                : "没有可清空的任务（列表里只有固定任务）";
+            return;
+        }
+        var names = string.Join("\n", targets.Select(x => $"  · {x.Name}"));
+        var msg = $"将清空 {targets.Count} 个未固定的录制任务：\n{names}\n\n"
+                  + (running.Count > 0 ? $"另有 {running.Count} 个运行中的任务将被跳过。\n" : "")
+                  + "任务文件保留在 RecordingTasks\\ 文件夹（可重新添加）。确定清空？";
+        if (MessageBox.Show(this, msg, "清空录制任务", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
+            return;
+        foreach (var entry in targets)
+        {
+            entry.Runner?.Dispose();
+            _recTaskEntries.Remove(entry);
+        }
+        TxtStatus.Text = $"已清空 {targets.Count} 个录制任务（固定任务保留；任务文件未删除）";
+        Log($"RecTask list cleared: removed={targets.Count}, skippedRunning={running.Count}");
+    }
+
     private void RecTaskContextMenu_Opened(object sender, RoutedEventArgs e)
     {
+        var clearCount = _recTaskEntries.Count(x => !x.Pinned);
+        MenuRecTaskClearAll.IsEnabled = clearCount > 0; // 项8：无可清对象时置灰（固定任务不计入）
+        MenuRecTaskClearAll.ToolTip = clearCount > 0
+            ? $"移除 {clearCount} 个未固定的任务（只移出列表，不删任务文件）"
+            : "没有未固定的任务可清空";
         if (RecTaskList.SelectedItem is not RecTaskEntry sel)
         {
             MenuRecTaskPin.IsEnabled = false;
@@ -1149,6 +1196,8 @@ public partial class MainWindow : Window
                             ElementName = name,
                             Property = pickDlg.MonitorProperty,
                             Extractors = pickDlg.Extractors.ToList(),
+                            AutoSaveData = pickDlg.AutoSaveData, // 项3：自动保存/报告随插入落配置
+                            AutoReport = pickDlg.AutoReport,
                         };
                         RecordingPanel.OnMonitorElementCaptured(spec, name, monitor, pickDlg.VarName);
                     }
@@ -1664,8 +1713,12 @@ public partial class MainWindow : Window
             foreach (var pat in pats)
             {
                 if (pat.SubProperties.Count > 0)
+                    // 项1 双端同形态：示例值与运行时同过 StripNodeValueDisplay（剥前缀、引号、枚举后缀）——
+                    // 旧实现只剥"属性名 = "前缀（StripPropPrefix），用户在带引号示例上圈标记编译出引号锚点，
+                    // 运行时读值已是裸值 → 锚点永不匹配、提取静默落空串（20261222 归因闭环的修复点）。
                     options.AddRange(pat.SubProperties.Select(sp => new TargetOption($"{pat.Name}.{sp.Name}",
-                        StripPropPrefix(sp.Name, sp.FullValue))));
+                        UiTreeMonitor.Core.Uia.EffectProbe.StripNodeValueDisplay(StripPropPrefix(sp.Name, sp.FullValue))
+                            ?? StripPropPrefix(sp.Name, sp.FullValue))));
                 else
                     options.Add(new TargetOption(pat.Name, pat.Value));
             }

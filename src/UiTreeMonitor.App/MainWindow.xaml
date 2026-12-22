@@ -209,11 +209,16 @@
                                         <MenuItem Header="固定到托盘" x:Name="MenuRecTaskPin" IsCheckable="True" Click="MenuRecTaskPin_Click"/>
                                         <Separator/>
                                         <MenuItem Header="移除（仅列表）" Click="MenuRecTaskRemove_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="🧹 清空录制任务（保留固定）" x:Name="MenuRecTaskClearAll"
+                                                  Click="MenuRecTaskClearAll_Click"
+                                                  ToolTip="移除全部未固定的任务（只移出列表，不删任务文件；运行中的任务跳过）"/>
                                     </ContextMenu>
                                 </GroupBox.ContextMenu>
                                 <!-- Background=White 保证空白区域命中右键；行样式与监控任务列表一致（内容拉伸对齐） -->
                                 <ListView x:Name="RecTaskList" SelectionMode="Single" Background="White"
                                           MouseRightButtonUp="RecTaskList_MouseRightButtonUp"
+                                          PreviewMouseLeftButtonDown="RecTaskList_PreviewMouseLeftButtonDown"
                                           MouseDoubleClick="RecTaskList_MouseDoubleClick">
                                     <ListView.ItemContainerStyle>
                                         <Style TargetType="ListViewItem">
