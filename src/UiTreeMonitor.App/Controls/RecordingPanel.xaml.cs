@@ -23,15 +23,16 @@ using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Axe.Windows.Core.Bases;
 using UiTreeMonitor.Core;
 using UiTreeMonitor.Core.Models;
+using UiTreeMonitor.Core.Sampler;
 using UiTreeMonitor.Core.Tasks;
 using UiTreeMonitor.Core.Uia;
+using UIAutomationClient;
 
 namespace UiTreeMonitor.App.Controls;
 
@@ -67,23 +68,23 @@ public partial class RecordingPanel : UserControl
     //   连续文本键进入 pending，800ms 停顿/回车/非文本键/鼠标动作触发 flush——此刻所有键已被目标处理，
     //   读到的是终值，生成一条 SetValue(merge)，既解决时序又天然合并连击。
     private DispatcherTimer? _keyDebounce;     // 防抖定时器（停顿 800ms → flush）
-    private AutomationElement? _pendingKeyElem; // 防抖中的键入目标元素（null=解析失败，flush 时重试解析链）
+    private IUIAutomationElement? _pendingKeyElem; // 防抖中的键入目标元素（null=解析失败，flush 时重试解析链）
     private string _pendingKeyName = "", _pendingKeyProc = "", _pendingKeyType = "";
     private DateTime _pendingKeyAt = DateTime.MinValue; // 最近一次文本键时刻
 
     // ★ KeyDown 焦点解析失败回退链缓存：FocusedElement 对 Qt 等自绘窗口实测返回 null（不抛异常），
     //   回退"最近一次鼠标动作命中的元素"（键入前刚点击过输入框，命中率极高）
-    private AutomationElement? _recentClickElem;
+    private IUIAutomationElement? _recentClickElem;
     private DateTime _recentClickTick = DateTime.MinValue;
 
     // ★ 鼠标"按下"瞬间的元素快照（弹出菜单/页内弹层在"抬起"时就被目标关闭，
     //   等 Up 回调再解析必然拿到 null 或新页面元素 —— Chromium 弹出菜单录制丢步的根因）
-    private AutomationElement? _primedElem;
+    private IUIAutomationElement? _primedElem;
     private string _primedName = "", _primedCtrlType = "";
     private int _primedPid;
     private string? _primedSpec;
     // ★ 按下时刻探测到的点击语义（与 spec 同理：Chromium 菜单项抬手即关，
-    //   Up 时 GetSupportedPatterns() 返回空数组且不抛异常 → 只能退化成坐标）。
+    //   Up 时 Pattern 全集探测为空且不抛异常 → 只能退化成坐标）。
     private string? _primedPattern, _primedMethod;
     private int _primedX, _primedY;
     private DateTime _primedTick = DateTime.MinValue;
@@ -379,16 +380,16 @@ public partial class RecordingPanel : UserControl
     {
         try
         {
-            var elem = AutomationElement.FromPoint(new Point(input.X, input.Y));
+            var elem = UiaGateway.ElementFromPoint(input.X, input.Y); // 20261222 阶段B：原生 interop（托管桥会污染全进程原生通道 Name）
             if (elem is null) return;
 
-            _primedPid = elem.Current.ProcessId;
+            _primedPid = elem.CurrentProcessId;
             if (_primedPid == Environment.ProcessId) { _primedElem = null; return; } // 自己 UI 不预热
-            _primedName = elem.Current.Name ?? "";
-            _primedCtrlType = elem.Current.ControlType?.ProgrammaticName ?? "";
+            try { _primedName = elem.CurrentName ?? ""; } catch { _primedName = ""; }
+            try { _primedCtrlType = TreeSampler.ControlTypeName(elem.CurrentControlType); } catch { _primedCtrlType = ""; }
             _primedSpec = BuildSpec(elem);
             // ★ 点击语义也要在"按下"时刻探测完：同一个 Chromium 菜单项，Up 后
-            //   GetSupportedPatterns() 返回空数组且不抛异常（实测连续三次录制，
+            //   Pattern 全集探测返回空且不抛异常（实测连续三次录制，
             //   只有第一次 supported=[InvokePattern] 成功，其余都是 []→坐标）。
             (_primedPattern, _primedMethod) = ProbeClickAction(elem);
             _primedElem = elem;
@@ -424,21 +425,22 @@ public partial class RecordingPanel : UserControl
             //   典型场景：数字框键入 → 点 OK → OK 的 Invoke 记录前必须已有 SetValue(终值)）
             if (input.Kind != InputActionKind.KeyDown) FlushPendingKeys(reason: "mouse");
 
-            // ★ 元素解析全程防御（FromPoint 也不例外）：点击"关闭弹窗"类按钮时目标窗口瞬间销毁，
-            //   FromPoint 对销毁中元素直接抛 ElementNotAvailable——若不捕获会吞掉整个动作
+            // ★ 元素解析全程防御（ElementFromPoint 也不例外）：点击"关闭弹窗"类按钮时目标窗口瞬间销毁，
+            //   interop 对销毁中元素读属性直接抛 COMException——若不捕获会吞掉整个动作
             //   （连坐标兜底都丢）。解析失败 → elem=null/pid=0 → 语义化跳过、坐标记录保底。
             // ★ KeyDown 走回退链：FocusedElement 对 Qt 等自绘窗口实测返回 null（不抛异常）→
-            //   历史上在此静默丢弃（日志零痕迹）；依次回退：最近鼠标命中元素(15s) → 鼠标位置 FromPoint
-            AutomationElement? elem = null;
+            //   历史上在此静默丢弃（日志零痕迹）；依次回退：最近鼠标命中元素(15s) → 鼠标位置 ElementFromPoint
+            IUIAutomationElement? elem = null;
             int pid = 0;
             string elemName = "", ctrlType = "", procName = "";
             string? specAtClick = null;   // ★ 元素新鲜时刻的定位 spec（见下方说明）
             string? primedPattern = null, primedMethod = null;  // ★ 按下时刻探测到的点击语义
             try
             {
+                // 20261222 阶段B：原生 interop（托管桥 FromPoint 会污染全进程原生通道 Name）
                 elem = input.Kind == InputActionKind.KeyDown
                     ? TryResolveKeyTarget()
-                    : AutomationElement.FromPoint(new Point(input.X, input.Y)); // 拖动取按下点元素
+                    : UiaGateway.ElementFromPoint(input.X, input.Y); // 拖动取按下点元素
             }
             catch (Exception ex)
             {
@@ -448,9 +450,9 @@ public partial class RecordingPanel : UserControl
             {
                 if (elem is not null)
                 {
-                    pid = elem.Current.ProcessId;
-                    elemName = elem.Current.Name ?? "";
-                    ctrlType = elem.Current.ControlType?.ProgrammaticName ?? "";
+                    pid = elem.CurrentProcessId;
+                    try { elemName = elem.CurrentName ?? ""; } catch { }
+                    try { ctrlType = TreeSampler.ControlTypeName(elem.CurrentControlType); } catch { }
                     procName = Process.GetProcessById(pid).ProcessName;
 
                     // ★ 定位 spec 必须在这里抓（点击后**立刻**，元素还新鲜）。
@@ -638,7 +640,7 @@ public partial class RecordingPanel : UserControl
     /// - 左键拖动：起点元素 RangeValuePattern 终值 → SetValue(merge)；无 → 不记录
     /// - 右键/右键拖动/其他键（Tab/方向/F 键等）：无 UIA 语义等价，不记录（Tab 先 flush 键入）
     /// </summary>
-    private void HandleUiaSemanticInput(InputActionRecord input, AutomationElement? elem,
+    private void HandleUiaSemanticInput(InputActionRecord input, IUIAutomationElement? elem,
         int pid, string elemName, string procName, string ctrlType, string? specAtClick,
         string? primedPattern, string? primedMethod)
     {
@@ -935,7 +937,7 @@ public partial class RecordingPanel : UserControl
     /// 左键拖动 → 起点元素 RangeValuePattern 抬起时刻终值 SetValue（merge）。
     /// 元素不支持对应 Pattern 或读取失败 → 返回 false（调用方回退坐标记录）。
     /// </summary>
-    private bool TryBuildSemanticRecord(InputActionRecord input, AutomationElement? elem,
+    private bool TryBuildSemanticRecord(InputActionRecord input, IUIAutomationElement? elem,
         string elemName, string procName, string ctrlType, string? specOverride,
         string? primedPattern, string? primedMethod,
         out bool clickProbeFailed, out ActionRecord record, out bool replacePrevious)
@@ -950,9 +952,10 @@ public partial class RecordingPanel : UserControl
             {
                 case InputActionKind.MouseLeftClick:
                 {
-                    // ★ 窗口级元素点击（标题栏/空白客户区 FromPoint 命中 Window）：Qt 窗口误报 InvokePattern，
+                    // ★ 窗口级元素点击（标题栏/空白客户区 ElementFromPoint 命中 Window）：Qt 窗口误报 InvokePattern，
                     //   记录只会成为回放垃圾步骤（日志实锤：点主窗口空白 → Invoke on Window 被回放）→ 不录
-                    if (ctrlType.EndsWith(".Window", StringComparison.Ordinal))
+                    //   （20261222 阶段B：ctrlType 已是 TreeSampler 短名，"Window" 全等判定）
+                    if (ctrlType == "Window")
                     {
                         var wkey = $"{procName}|{elemName}|click-window";
                         if (_patternProbeLogged.TryAdd(wkey, 1))
@@ -970,7 +973,7 @@ public partial class RecordingPanel : UserControl
                     }
 
                     // ★ 语义化失败也不能静默丢步：Chromium 弹出菜单项"抬起即关"，此时
-                    //   GetSupportedPatterns() 返回**空数组且不抛异常**（日志实锤：MenuItem 'New issue'
+                    //   Pattern 全集探测返回**空且不抛异常**（日志实锤：MenuItem 'New issue'
                     //   supported=[]）。以前这里直接 break → 用户明明点了菜单项，第 2 步却没有。
                     //   现在一律留一条 pixels 物理点击步骤（标题+winrect+相对点），回放真点击。
                     //   唯一例外：命中纯文本叶子（Text/StaticText），点它没有可执行语义，录下来只是噪声。
@@ -994,9 +997,10 @@ public partial class RecordingPanel : UserControl
                     //   按钮焦点 → Invoke（表单提交）。RangeValue 是 Qt QDoubleSpinBox/QSlider 等
                     //   数字控件的关键通道（它们没有 ValuePattern），此前缺失导致数字框回车无记录。
                     if (input.VkCode != 0x0D) break;
-                    if (elem.TryGetCurrentPattern(ValuePattern.Pattern, out var vpo) && vpo is ValuePattern vp && !vp.Current.IsReadOnly)
+                    var vp = GetPattern<IUIAutomationValuePattern>(elem, PatternIds.Value);
+                    if (vp is not null && vp.CurrentIsReadOnly == 0)
                     {
-                        var value = vp.Current.Value;
+                        var value = vp.CurrentValue;
                         if (value is not null)
                         {
                             replacePrevious = true;
@@ -1005,16 +1009,17 @@ public partial class RecordingPanel : UserControl
                             return true;
                         }
                     }
-                    if (elem.TryGetCurrentPattern(RangeValuePattern.Pattern, out var rpo) && rpo is RangeValuePattern rp && !rp.Current.IsReadOnly)
+                    var rp = GetPattern<IUIAutomationRangeValuePattern>(elem, PatternIds.RangeValue);
+                    if (rp is not null && rp.CurrentIsReadOnly == 0)
                     {
-                        var value = rp.Current.Value;
+                        var value = rp.CurrentValue;
                         replacePrevious = true;
                         record = BuildSemantic(elem, "RangeValuePattern", "SetValue", new object?[] { value },
                             result: $"{procName} {ShortType(ctrlType)} → {value}", elemName, input.Timestamp, specOverride);
                         return true;
                     }
                     // 回车且焦点无值类 Pattern（按钮焦点）→ Invoke（表单提交语义）
-                    if (elem.TryGetCurrentPattern(InvokePattern.Pattern, out _))
+                    if (GetPattern<IUIAutomationInvokePattern>(elem, PatternIds.Invoke) is not null)
                     {
                         replacePrevious = false;
                         record = BuildSemantic(elem, "InvokePattern", "Invoke", null,
@@ -1028,9 +1033,10 @@ public partial class RecordingPanel : UserControl
                 case InputActionKind.MouseLeftDrag:
                 {
                     // 拖动：抬起时刻起点元素（滑块）的 RangeValue 已是终值（merge 合并拖动过程）
-                    if (elem.TryGetCurrentPattern(RangeValuePattern.Pattern, out var rpo) && rpo is RangeValuePattern rp && !rp.Current.IsReadOnly)
+                    var rp = GetPattern<IUIAutomationRangeValuePattern>(elem, PatternIds.RangeValue);
+                    if (rp is not null && rp.CurrentIsReadOnly == 0)
                     {
-                        var value = rp.Current.Value;
+                        var value = rp.CurrentValue;
                         replacePrevious = true;
                         record = BuildSemantic(elem, "RangeValuePattern", "SetValue", new object?[] { value },
                             result: $"{procName} {ShortType(ctrlType)} → {value}", elemName, input.Timestamp, specOverride);
@@ -1048,7 +1054,7 @@ public partial class RecordingPanel : UserControl
     /// <param name="specOverride">**点击发生瞬间**抓到的定位 spec（见 OnInputAction）。Chromium 弹出菜单项
     /// 在点击后几百毫秒就失效，此时才去读 Name/ControlType/Rect 全是空（实测只剩 RuntimeId 侥幸可读），
     /// 所以必须在元素还新鲜的那一刻先抓一份，语义化时直接用。传 null 表示没抓到，按当下现读。</param>
-    private static ActionRecord BuildSemantic(AutomationElement elem, string pattern, string method,
+    private static ActionRecord BuildSemantic(IUIAutomationElement elem, string pattern, string method,
         object?[]? parameters, string result, string elemName, DateTime timestamp,
         string? specOverride = null) => new()
     {
@@ -1063,38 +1069,39 @@ public partial class RecordingPanel : UserControl
     };
 
     /// <summary>
-    /// 点击语义探测：**直接读元素实际支持的 Pattern 全集**（`GetSupportedPatterns()`），
+    /// 点击语义探测：**直接读元素实际支持的 Pattern 全集**（interop 无批量查询 API，
+    /// 按 UiaPatternCatalog.All 全表逐个试，见 SupportedPatterns），
     /// 再按 UiaPatternCatalog.ClickActions 的优先级挑一个"点一下这个元素"最贴切的动作用，
     /// 并把真实 Pattern 名 + 该元素支持的全部 Pattern 写进脚本。
     /// 之所以不能固定枚举几类：浏览器/Chromium 的自绘控件、Win32 老控件、Qt 自绘控件的
     /// 能力组合千差万别（只有 ExpandCollapse、只有 LegacyIAccessible、只有 SelectionItem…），
     /// 固定探测链必然漏；能力全集同时进 Result，回放失败时一眼能看出该元素到底能干什么。
     /// </summary>
-    private bool TryBuildClickSemantic(AutomationElement elem, string elemName, string procName,
+    private bool TryBuildClickSemantic(IUIAutomationElement elem, string elemName, string procName,
         string ctrlType, DateTime ts, int ptX, int ptY, string? specOverride,
         string? primedPattern, string? primedMethod,
         out bool probeFailed, out ActionRecord record)
     {
         record = null!;
         var failed = false;
+        var walker = UiaGateway.CreateUia().ControlViewWalker; // 20261222 阶段B：原生 interop walker（父链上溯/下钻共用）
 
-        // ① 先试 FromPoint 命中的元素本身
+        // ① 先试 ElementFromPoint 命中的元素本身
         var hit = TryOn(elem, elemName, ctrlType, specOverride);
         if (hit is not null) { record = hit; probeFailed = failed; return true; }
         if (failed) { probeFailed = true; return false; }  // 元素已失效 → 调用方走坐标兜底
 
-        // ② FromPoint 在 Qt / Chromium 上常常返回最上层的 **Text**（Qt 树项的文字、网页里的链接文字），
+        // ② ElementFromPoint 在 Qt / Chromium 上常常返回最上层的 **Text**（Qt 树项的文字、网页里的链接文字），
         //    真正可交互的是它的祖先（TreeItem / ListItem / Hyperlink）。沿父链向上找第一个"高置信
         //    可点击"的祖先再试一次——否则点树项永远录不出步骤
         //    （日志实锤：elem='树项目' type=ControlType.Text，而它父链上的 TreeItem 有 SelectionItem）。
-        AutomationElement? ancestor = null;
+        IUIAutomationElement? ancestor = null;
         try
         {
-            var walker = TreeWalker.ControlViewWalker;
             var cur = elem;
             for (var i = 0; i < 6 && cur is not null; i++)
             {
-                cur = walker.GetParent(cur);
+                cur = walker.GetParentElement(cur);
                 if (cur is null) break;
                 if (HasHighConfidenceClickPattern(cur)) { ancestor = cur; break; }
             }
@@ -1105,8 +1112,8 @@ public partial class RecordingPanel : UserControl
         {
             var ancName = elemName;
             var ancType = ctrlType;
-            try { var n = ancestor.Current.Name; if (!string.IsNullOrEmpty(n)) ancName = n; } catch { }
-            try { var t = ancestor.Current.ControlType?.ProgrammaticName; if (!string.IsNullOrEmpty(t)) ancType = t; } catch { }
+            try { var n = ancestor.CurrentName; if (!string.IsNullOrEmpty(n)) ancName = n; } catch { }
+            try { var t = TreeSampler.ControlTypeName(ancestor.CurrentControlType); if (!string.IsNullOrEmpty(t)) ancType = t; } catch { }
 
             // ★ 祖先必须现读 spec：叶子的 spec 会定位到 Text 上，回放点它等于没点
             hit = TryOn(ancestor, ancName, ancType, null);
@@ -1120,7 +1127,7 @@ public partial class RecordingPanel : UserControl
             }
         }
 
-        // ②½ FromPoint 在 XAML 岛（Win11 任务栏/开始菜单）上穿不进去：命中测试只返回顶层容器
+        // ②½ ElementFromPoint 在 XAML 岛（Win11 任务栏/开始菜单）上穿不进去：命中测试只返回顶层容器
         //    （实测 WPF 与 raw UIA ElementFromPoint 在任务栏按钮中心都只回 Shell_TrayWnd Pane，
         //    supported=[]；按钮的 Pattern 全集只有树遍历能看到）。向下做"点在矩形内"最深命中
         //    搜索（ControlView，深度≤6，每层只走含点的分支），对最深命中及其上溯 2 层逐个试
@@ -1133,8 +1140,8 @@ public partial class RecordingPanel : UserControl
             {
                 var dName = elemName;
                 var dType = ctrlType;
-                try { var n = walkCur.Current.Name; if (!string.IsNullOrEmpty(n)) dName = n; } catch { }
-                try { var t = walkCur.Current.ControlType?.ProgrammaticName; if (!string.IsNullOrEmpty(t)) dType = t; } catch { }
+                try { var n = walkCur.CurrentName; if (!string.IsNullOrEmpty(n)) dName = n; } catch { }
+                try { var t = TreeSampler.ControlTypeName(walkCur.CurrentControlType); if (!string.IsNullOrEmpty(t)) dType = t; } catch { }
                 hit = TryOn(walkCur, dName, dType, null);
                 if (hit is not null)
                 {
@@ -1144,12 +1151,12 @@ public partial class RecordingPanel : UserControl
                     probeFailed = failed;
                     return true;
                 }
-                try { walkCur = TreeWalker.ControlViewWalker.GetParent(walkCur); } catch { walkCur = null; }
+                try { walkCur = walker.GetParentElement(walkCur); } catch { walkCur = null; }
                 if (ReferenceEquals(walkCur, elem)) walkCur = null; // 上溯不越过 FromPoint 命中层
             }
         }
 
-        // ③ 按下时刻缓存的语义：Up 时刻 Chromium 菜单项已销毁，GetSupportedPatterns() 返回空数组
+        // ③ 按下时刻缓存的语义：Up 时刻 Chromium 菜单项已销毁，Pattern 全集探测返回空
         //   （实测连续三次录制 New issue，只有第一次 supported=[InvokePattern]，其余全 []→坐标）。
         //   Down 那一刻元素一定还在，那次探测就是唯一可靠的依据。
         if (primedPattern is not null)
@@ -1169,19 +1176,14 @@ public partial class RecordingPanel : UserControl
 
         /// <summary>在某一个元素上按 ClickActions 优先级挑点击语义（成功返回记录，否则 null）。
         /// 每个 Pattern 独立容错：Toggle 状态 / ExpandCollapse 状态读不到不影响其它能力。</summary>
-        ActionRecord? TryOn(AutomationElement target, string targetName, string targetType, string? spec)
+        ActionRecord? TryOn(IUIAutomationElement target, string targetName, string targetType, string? spec)
         {
             var shortType = ShortType(targetType);
             try
             {
-                // ★ 元素支持的 Pattern 全集（WAF 内部同样是拿全表逐个试，这里一次拿到，不再自己维护探测链）
-                var supported = target.GetSupportedPatterns();
-                var ids = new HashSet<int>();
-                var names = new List<string>();
-                foreach (var pat in supported)
-                {
-                    try { ids.Add(pat.Id); names.Add(pat.ProgrammaticName); } catch { /* 单个 pattern 读不到 */ }
-                }
+                // ★ 元素支持的 Pattern 全集（interop 无批量查询 API，按 All 全表逐个试，
+                //   WAF 内部同样是拿全表逐个试，这里一次拿到，不再自己维护探测链）
+                var (ids, names) = SupportedPatterns(target);
                 var capability = names.Count > 0 ? string.Join(",", names) : "(none)";
 
                 foreach (var action in UiaPatternCatalog.ClickActions)
@@ -1195,8 +1197,8 @@ public partial class RecordingPanel : UserControl
                         // Toggle 是翻转：把点击后的状态写进脚本，回放时能核对（UIA 没有 SetState，无法自动纠偏）
                         try
                         {
-                            if (target.TryGetCurrentPattern(TogglePattern.Pattern, out var tObj) && tObj is TogglePattern tp)
-                                extra = $"→{tp.Current.ToggleState}";
+                            if (GetPattern<IUIAutomationTogglePattern>(target, PatternIds.Toggle) is { } tp)
+                                extra = $"→{ToggleName((int)tp.CurrentToggleState)}";
                         }
                         catch { /* 状态读不到 */ }
                     }
@@ -1207,8 +1209,8 @@ public partial class RecordingPanel : UserControl
                         var collapsed = false;
                         try
                         {
-                            if (target.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var ecObj) && ecObj is ExpandCollapsePattern ecp)
-                                collapsed = ecp.Current.ExpandCollapseState == ExpandCollapseState.Collapsed;
+                            if (GetPattern<IUIAutomationExpandCollapsePattern>(target, PatternIds.ExpandCollapse) is { } ecp)
+                                collapsed = (int)ecp.CurrentExpandCollapseState == 0; // 0=Collapsed（interop 枚举按值判）
                         }
                         catch { /* 状态读不到按展开处理 */ }
                         method = collapsed ? "Collapse" : "Expand";
@@ -1225,18 +1227,12 @@ public partial class RecordingPanel : UserControl
 
     /// <summary>高置信"点击语义"Pattern：Invoke(10000) / SelectionItem(10010) / ExpandCollapse(10005) / Toggle(10015)。
     /// ★ 刻意不含 LegacyIAccessible(10018)：Pane/Window/Custom 这类容器几乎都报它，沿父链上会误判到容器上。</summary>
-    private static bool HasHighConfidenceClickPattern(AutomationElement el)
+    private static bool HasHighConfidenceClickPattern(IUIAutomationElement el)
     {
         try
         {
-            foreach (var p in el.GetSupportedPatterns())
-            {
-                try
-                {
-                    if (p.Id is 10000 or 10010 or 10005 or 10015) return true;
-                }
-                catch { /* 单个 pattern 读不到 */ }
-            }
+            var (ids, _) = SupportedPatterns(el);
+            return ids.Contains(10000) || ids.Contains(10010) || ids.Contains(10005) || ids.Contains(10015);
         }
         catch { /* 元素已销毁 */ }
         return false;
@@ -1244,18 +1240,14 @@ public partial class RecordingPanel : UserControl
 
     /// <summary>按下时刻探测一次"点击语义"（与 UP 现场探测共用同一张优先级表），
     /// 供 UP 后元素已销毁时降级使用——Chromium 弹出菜单项抬手即关，
-    /// `GetSupportedPatterns()` 会返回空数组且不抛异常，此时只有按下时刻的结果可信。
+    /// 抬手后全表探测返回空集且不抛异常，此时只有按下时刻的结果可信。
     /// ★ ExpandCollapse 的方向取"点击前状态的反面"：点击会翻转展开状态，
     ///   而 UP 现场探测是"点击后读状态直接取"，两者等价，这里不再受"点击后元素消失"影响。</summary>
-    private static (string? Pattern, string? Method) ProbeClickAction(AutomationElement el)
+    private static (string? Pattern, string? Method) ProbeClickAction(IUIAutomationElement el)
     {
         try
         {
-            var ids = new HashSet<int>();
-            foreach (var p in el.GetSupportedPatterns())
-            {
-                try { if (p.Id > 0) ids.Add(p.Id); } catch { /* 单个 pattern 读不到 */ }
-            }
+            var (ids, _) = SupportedPatterns(el);
             if (ids.Count == 0) return (null, null);
 
             foreach (var action in UiaPatternCatalog.ClickActions)
@@ -1264,12 +1256,12 @@ public partial class RecordingPanel : UserControl
                 var method = action.MethodName;
                 if (action.Kind == UiaPatternCatalog.ClickKind.ExpandCollapse)
                 {
-                    // WPF 的 ExpandCollapseState 没有 Indeterminate 成员，用布尔折叠三种状态
+                    // interop 枚举按值判（Collapsed=0/Expanded=1/PartiallyExpanded=2/LeafNode=3）
                     var expanded = false;
                     try
                     {
-                        if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var o) && o is ExpandCollapsePattern ecp)
-                            expanded = ecp.Current.ExpandCollapseState == ExpandCollapseState.Expanded;
+                        if (GetPattern<IUIAutomationExpandCollapsePattern>(el, PatternIds.ExpandCollapse) is { } ecp)
+                            expanded = (int)ecp.CurrentExpandCollapseState == 1;
                     }
                     catch { /* 状态读不到按展开处理 */ }
                     // 点击前 Expanded → 点击后收起 → Collapse；其余（Collapsed/PartiallyExpanded/Leaf）→ Expand
@@ -1298,34 +1290,71 @@ public partial class RecordingPanel : UserControl
             ? programmaticName["ControlType.".Length..]
             : programmaticName;
 
+    // ==== interop Pattern 探针（20261222 阶段B：托管桥 → 原生 interop 迁移配套） ====
+    // WPF 桥的 GetSupportedPatterns()/TryGetCurrentPattern 在 interop 上没有对应物
+    // （COM IUIAutomationElement 没有"批量查询支持哪些 Pattern"的 API），照 Axe.Windows/WAF
+    // 同款手法按 UiaPatternCatalog.All 全表逐个试。
+
+    /// <summary>元素实际支持的 Pattern 全集：id 集合 + 能力名清单（诊断/脚本记录用，
+    /// 名称与托管桥 ProgrammaticName 同口径，如 "InvokePattern"）。</summary>
+    private static (HashSet<int> Ids, List<string> Names) SupportedPatterns(IUIAutomationElement el)
+    {
+        var ids = new HashSet<int>();
+        var names = new List<string>();
+        foreach (var kv in UiaPatternCatalog.All)
+        {
+            try
+            {
+                if (el.GetCurrentPattern(kv.Key) is null) continue;
+                ids.Add(kv.Key);
+                names.Add(kv.Value);
+            }
+            catch { /* 单个 Pattern 查询失败按不支持算 */ }
+        }
+        return (ids, names);
+    }
+
+    /// <summary>按 PatternId 取强类型 Pattern（托管桥 TryGetCurrentPattern 等价物）；
+    /// 不支持/元素已销毁返回 null。</summary>
+    private static T? GetPattern<T>(IUIAutomationElement el, int patternId) where T : class
+    {
+        try { return el.GetCurrentPattern(patternId) as T; }
+        catch { return null; }
+    }
+
+    /// <summary>ToggleState → 显示名（interop 枚举按值判：0=Off/1=On/2=Indeterminate，LiveElementReader 同口径）。</summary>
+    private static string ToggleName(int s) => s switch { 1 => "On", 2 => "Indeterminate", _ => "Off" };
+
     /// <summary>XAML 岛下钻：从命中元素向下找"点在矩形内"的最深 ControlView 后代（深度≤maxDepth）。
     /// 每层只走含点的分支（代价 O(每层兄弟数) 次 rect 读）。命中测试（ElementFromPoint）对
     /// Win11 任务栏等 XAML 岛只返回顶层容器，树遍历才能看到真按钮（实测：WPF/raw FromPoint
     /// 都回 Shell_TrayWnd Pane，而树搜能看到 TaskListButton 全集）。</summary>
-    private static AutomationElement? FindDeepestAtPoint(AutomationElement root, int x, int y, int maxDepth = 6)
+    private static IUIAutomationElement? FindDeepestAtPoint(IUIAutomationElement root, int x, int y, int maxDepth = 6)
     {
-        var walker = TreeWalker.ControlViewWalker;
-        AutomationElement? deepest = null;
+        IUIAutomationElement? deepest = null;
+        IUIAutomationTreeWalker? walker = null;
+        try { walker = UiaGateway.CreateUia().ControlViewWalker; } catch { return null; } // 20261222 阶段B：原生 interop walker
         try
         {
             var cur = root;
             for (var depth = 0; depth < maxDepth && cur is not null; depth++)
             {
-                AutomationElement? next = null;
+                IUIAutomationElement? next = null;
                 try
                 {
-                    var child = walker.GetFirstChild(cur);
+                    var child = walker.GetFirstChildElement(cur);
                     while (child is not null)
                     {
                         var contains = false;
                         try
                         {
-                            var r = child.Current.BoundingRectangle;
-                            contains = x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
+                            // interop tagRECT 为物理像素，与钩子来的 x/y 同口径（托管桥的 Rect 是 DIP）
+                            var r = child.CurrentBoundingRectangle;
+                            contains = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
                         }
                         catch { /* 单个孩子 rect 读不到按不含点算 */ }
                         if (contains) { next = child; break; }
-                        child = walker.GetNextSibling(child);
+                        child = walker.GetNextSiblingElement(child);
                     }
                 }
                 catch { /* 子树枚举失败按当前命中算 */ }
@@ -1370,25 +1399,26 @@ public partial class RecordingPanel : UserControl
         };
     }
 
-    /// <summary>与回放 ResolveBySpec 对齐的 WPF 元素 spec（spec:v3|route=structure，spec-v3-双路线契约方案 §3.1）。
-    /// ★ 必须**逐字段读** `AutomationElementInformation`：Chromium 弹出菜单项只要有一个属性读不到，
-    ///   整包 `elem.Current` 就抛异常（原来 catch 后只剩空壳 spec）。
+    /// <summary>与回放 ResolveBySpec 对齐的元素 spec（spec:v3|route=structure，spec-v3-双路线契约方案 §3.1）。
+    /// ★ 必须**逐字段读** Current* 属性：Chromium 弹出菜单项只要有一个属性读不到，
+    ///   整个元素就报废（原来 catch 后只剩空壳 spec）。
     /// ★ v2 契约：窗口身份（proc/pid/title）+ 从窗口根到目标的逐层 path/sig——位置升级为身份，
     ///   回放逐层校验漂移。v2 增强段构建失败 → 返回空串（调用方改录坐标），绝不做无逐层身份的
     ///   属性快照 spec（回放端已无模糊兜底通道，无身份的 spec 必然失败）。</summary>
-    private static string BuildSpec(AutomationElement elem)
+    private static string BuildSpec(IUIAutomationElement elem)
     {
         string autoId = "", name = "", type = "", cls = "", rectStr = "", rid = "";
 
-        try { autoId = elem.Current.AutomationId ?? ""; } catch { }
-        try { name = elem.Current.Name ?? ""; } catch { }
-        try { type = ShortType(elem.Current.ControlType?.ProgrammaticName ?? ""); } catch { }
-        try { cls = elem.Current.ClassName ?? ""; } catch { }
+        try { autoId = elem.CurrentAutomationId ?? ""; } catch { }
+        try { name = elem.CurrentName ?? ""; } catch { }
+        try { type = TreeSampler.ControlTypeName(elem.CurrentControlType); } catch { }
+        try { cls = elem.CurrentClassName ?? ""; } catch { }
         try
         {
-            var r = elem.Current.BoundingRectangle;
-            if (!r.IsEmpty && r.Width > 0 && r.Height > 0)
-                rectStr = $"{(int)r.Left},{(int)r.Top},{(int)r.Right},{(int)r.Bottom}";
+            // interop tagRECT 为物理像素（托管桥的 Rect 是 DIP）——与钩子坐标/回放端同口径
+            var r = elem.CurrentBoundingRectangle;
+            if (r.right > r.left && r.bottom > r.top)
+                rectStr = $"{r.left},{r.top},{r.right},{r.bottom}";
         }
         catch { }
         try
@@ -1420,24 +1450,25 @@ public partial class RecordingPanel : UserControl
 
     /// <summary>v2 增强段：窗口身份 + 逐层 path/sig。失败返回 null（调用方返回空串改录坐标）。
     /// 爬升上限 24 层；窗口层自身是 path[0]=0，其余每层为该元素在父层子元素中的序号（0 基，与回放下行一致）。</summary>
-    private static (string proc, uint pid, string title, string path, string sig)? TryBuildSpecV2Parts(AutomationElement elem)
+    private static (string proc, uint pid, string title, string path, string sig)? TryBuildSpecV2Parts(IUIAutomationElement elem)
     {
         try
         {
-            var els = new List<AutomationElement>();
+            var walker = UiaGateway.CreateUia().ControlViewWalker; // 20261222 阶段B：原生 interop walker（与回放 FindRawByPathSig 同款）
+            var els = new List<IUIAutomationElement>();
             IntPtr hwnd = IntPtr.Zero;
-            AutomationElement? winEl = null;
+            IUIAutomationElement? winEl = null;
             var cur = elem;
             for (int i = 0; i < 24; i++)
             {
                 els.Add(cur);
                 try
                 {
-                    var h = cur.Current.NativeWindowHandle;
+                    var h = cur.CurrentNativeWindowHandle;
                     if (h != IntPtr.Zero) { hwnd = h; winEl = cur; break; }
                 }
                 catch { /* 元素销毁中，继续向父级找 */ }
-                var parent = TreeWalker.ControlViewWalker.GetParent(cur);
+                var parent = walker.GetParentElement(cur);
                 if (parent is null) break;
                 cur = parent;
             }
@@ -1449,7 +1480,7 @@ public partial class RecordingPanel : UserControl
             var proc = "";
             try { proc = Process.GetProcessById((int)pid).ProcessName ?? ""; } catch { /* 进程已退出 */ }
             var title = "";
-            try { title = winEl.Current.Name ?? ""; } catch { }
+            try { title = winEl.CurrentName ?? ""; } catch { }
 
             // path：每层在父层子元素中的序号（按 RuntimeId 认亲，不受 Name 变化影响）
             var path = new int[els.Count];
@@ -1458,13 +1489,13 @@ public partial class RecordingPanel : UserControl
             {
                 var childRid = string.Join(".", els[i].GetRuntimeId() ?? Array.Empty<int>());
                 var idx = 0;
-                var child = TreeWalker.ControlViewWalker.GetFirstChild(els[i - 1]);
+                var child = walker.GetFirstChildElement(els[i - 1]);
                 var found = -1;
                 while (child is not null)
                 {
                     if (string.Join(".", child.GetRuntimeId() ?? Array.Empty<int>()) == childRid) { found = idx; break; }
                     idx++;
-                    child = TreeWalker.ControlViewWalker.GetNextSibling(child);
+                    child = walker.GetNextSiblingElement(child);
                 }
                 if (found < 0) return null; // 爬升中途树变了：降级 v1，不冒险录错 path
                 path[i] = found;
@@ -1474,9 +1505,9 @@ public partial class RecordingPanel : UserControl
             foreach (var el in els)
             {
                 string t = "", a = "", n = "";
-                try { t = ShortType(el.Current.ControlType?.ProgrammaticName ?? ""); } catch { }
-                try { a = el.Current.AutomationId ?? ""; } catch { }
-                try { n = el.Current.Name ?? ""; } catch { }
+                try { t = TreeSampler.ControlTypeName(el.CurrentControlType); } catch { }
+                try { a = el.CurrentAutomationId ?? ""; } catch { }
+                try { n = el.CurrentName ?? ""; } catch { }
                 layers.Add(new LayerIdentity(t, a, n));
             }
 
@@ -1500,20 +1531,21 @@ public partial class RecordingPanel : UserControl
     ///   与钩子快照的 WindowFromPoint 同源可比。
     /// ★ 不能"爬到 parent 为 null 才停"——那样会爬过顶层窗口到达桌面根：日志实锤根元素返回伪句柄 65548
     ///   （恒定非零），与真实窗口句柄永不相等，导致所有正常点击被误判"窗口已销毁"全变 coord 定位。</summary>
-    private static IntPtr TopLevelHwndOf(AutomationElement e)
+    private static IntPtr TopLevelHwndOf(IUIAutomationElement e)
     {
         try
         {
+            var walker = UiaGateway.CreateUia().ControlViewWalker; // 20261222 阶段B：原生 interop walker
             var cur = e;
             for (int i = 0; i < 16; i++)
             {
                 try
                 {
-                    var h = cur.Current.NativeWindowHandle;
+                    var h = cur.CurrentNativeWindowHandle;
                     if (h != IntPtr.Zero) return h;
                 }
                 catch { /* 元素销毁中，继续向父级找 */ }
-                var parent = TreeWalker.ControlViewWalker.GetParent(cur);
+                var parent = walker.GetParentElement(cur);
                 if (parent is null) break;
                 cur = parent;
             }
@@ -1523,14 +1555,15 @@ public partial class RecordingPanel : UserControl
     }
 
     /// <summary>语义化失败探针：同元素（pid+name）只打一次其支持的 Pattern 列表（诊断 tk/Qt 控件能力用）。</summary>
-    private void LogPatternProbe(AutomationElement elem, string elemName, string ctrlType, string procName, string tag)
+    private void LogPatternProbe(IUIAutomationElement elem, string elemName, string ctrlType, string procName, string tag)
     {
         try
         {
             var key = $"{procName}|{elemName}";
             if (_patternProbeLogged.ContainsKey(key)) return;
             _patternProbeLogged[key] = 1;
-            var patterns = string.Join(",", elem.GetSupportedPatterns().Select(p => p.ProgrammaticName));
+            var (_, names) = SupportedPatterns(elem);
+            var patterns = names.Count > 0 ? string.Join(",", names) : "(none)";
             AppLog.Write("RECORD", $"[semantic-probe] {tag}: elem='{TruncLog(elemName, 40)}' type={ctrlType} proc={procName} supported=[{patterns}] → 坐标回退");
         }
         catch { /* 探针失败无碍 */ }
@@ -1540,7 +1573,7 @@ public partial class RecordingPanel : UserControl
 
     /// <summary>文本键进入防抖 pending：重置 800ms 定时器，停顿到期 flush 读终值。
     /// elem 为 null（焦点解析失败）也 pending——flush 时重试解析链（此时目标可能已可读）。</summary>
-    private void QueuePendingKey(AutomationElement? elem, string elemName, string procName, string ctrlType)
+    private void QueuePendingKey(IUIAutomationElement? elem, string elemName, string procName, string ctrlType)
     {
         _pendingKeyElem = elem;
         _pendingKeyName = elemName; _pendingKeyProc = procName; _pendingKeyType = ctrlType;
@@ -1577,8 +1610,9 @@ public partial class RecordingPanel : UserControl
             {
                 try
                 {
-                    name = elem.Current.Name ?? ""; type = elem.Current.ControlType?.ProgrammaticName ?? "";
-                    proc = Process.GetProcessById(elem.Current.ProcessId).ProcessName;
+                    name = elem.CurrentName ?? "";
+                    type = TreeSampler.ControlTypeName(elem.CurrentControlType);
+                    proc = Process.GetProcessById(elem.CurrentProcessId).ProcessName;
                 }
                 catch { }
             }
@@ -1592,9 +1626,10 @@ public partial class RecordingPanel : UserControl
         try
         {
             // 值类终值：Value 优先（文本框），RangeValue 次之（QDoubleSpinBox/QSlider 等数字控件）
-            if (elem.TryGetCurrentPattern(ValuePattern.Pattern, out var vpo) && vpo is ValuePattern vp && !vp.Current.IsReadOnly)
+            var vp = GetPattern<IUIAutomationValuePattern>(elem, PatternIds.Value);
+            if (vp is not null && vp.CurrentIsReadOnly == 0)
             {
-                var value = vp.Current.Value;
+                var value = vp.CurrentValue;
                 if (value is not null)
                 {
                     var rec = BuildSemantic(elem, "ValuePattern", "SetValue", new object?[] { value },
@@ -1610,9 +1645,10 @@ public partial class RecordingPanel : UserControl
                     return;
                 }
             }
-            if (elem.TryGetCurrentPattern(RangeValuePattern.Pattern, out var rpo) && rpo is RangeValuePattern rp && !rp.Current.IsReadOnly)
+            var rp = GetPattern<IUIAutomationRangeValuePattern>(elem, PatternIds.RangeValue);
+            if (rp is not null && rp.CurrentIsReadOnly == 0)
             {
-                var value = rp.Current.Value;
+                var value = rp.CurrentValue;
                 var rec = BuildSemantic(elem, "RangeValuePattern", "SetValue", new object?[] { value },
                     result: $"{proc} {ShortType(type)} → {value}", name, _pendingKeyAt);
                 if (string.IsNullOrEmpty(rec.ElementPath))
@@ -1637,22 +1673,22 @@ public partial class RecordingPanel : UserControl
     /// <summary>KeyDown 焦点元素解析链：FocusedElement → 最近鼠标命中元素(15s) → 鼠标位置 FromPoint。
     /// ★ Qt/tkinter 等自绘窗口 FocusedElement 实测返回 null（不抛异常）——正是键盘输入整体丢失的根因：
     ///   历史代码 elem=null 时静默 return，日志零痕迹。键入场景鼠标通常刚点过输入框/仍停在其上，回退命中率高。</summary>
-    private AutomationElement? TryResolveKeyTarget()
+    private IUIAutomationElement? TryResolveKeyTarget()
     {
-        AutomationElement? elem = null;
-        try { elem = AutomationElement.FocusedElement; } catch { /* 焦点窗口销毁等，走回退 */ }
+        IUIAutomationElement? elem = null;
+        try { elem = UiaGateway.FocusedElement(); } catch { /* 焦点窗口销毁等，走回退 */ }
         if (elem is not null) return elem;
 
         if (_recentClickElem is not null && (DateTime.Now - _recentClickTick).TotalSeconds < 15)
         {
-            try { _ = _recentClickElem.Current.ProcessId; return _recentClickElem; }
+            try { _ = _recentClickElem.CurrentProcessId; return _recentClickElem; }
             catch { _recentClickElem = null; } // 元素已销毁，继续回退
         }
         try
         {
             GetCursorPos(out var pt);
-            var byCursor = AutomationElement.FromPoint(new Point(pt.X, pt.Y));
-            AppLog.Write("RECORD", "KeyDown: FocusedElement null → 回退 FromPoint(鼠标位置)");
+            var byCursor = UiaGateway.ElementFromPoint(pt.X, pt.Y);
+            AppLog.Write("RECORD", "KeyDown: FocusedElement null → 回退 ElementFromPoint(鼠标位置)");
             return byCursor;
         }
         catch { return null; }

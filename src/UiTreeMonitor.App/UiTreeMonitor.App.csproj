@@ -25,6 +25,17 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
 
+  <!-- UIAutomation COM interop（20261222 阶段B：录制端 RecordingPanel 托管桥→原生 interop 迁移。
+       必须与 Core 引用**同一份** DLL 且同样 EmbedInteropTypes——NoPIA 嵌入类型按 GUID 等价，
+       两边才能把 UiaGateway 返回的元素当同一类型用） -->
+  <ItemGroup>
+    <Reference Include="Interop.UIAutomationClient">
+      <SpecificVersion>False</SpecificVersion>
+      <EmbedInteropTypes>True</EmbedInteropTypes>
+      <HintPath>..\UiTreeMonitor.Core\lib\Interop.UIAutomationClient.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
   <!-- 窗口标题栏图标（WPF Resource，供 MainWindow Icon 引用） -->
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
