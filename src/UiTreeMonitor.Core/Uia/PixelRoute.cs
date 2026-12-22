@@ -297,6 +297,15 @@ public static class PixelRoute
     {
         void Say(string m) => log?.Invoke(m);
 
+        // 空 spec = 录制端 LayerHasAnchor 门拒录后留下的"不可执行记录"（2026-12-22：任务栏等
+        // XAML 岛窗口读不出身份）——给可行动文案，不报误导性的"spec 格式过期"。
+        if (string.IsNullOrWhiteSpace(spec))
+        {
+            var emptyMsg = "[capture_invalid] 该像素步录制时窗口读不到身份（Name/AutomationId 全空，如任务栏/XAML 岛窗口），无法回放——请删除该步，或改为点击可语义化（structure）的目标";
+            Say($"PixelRoute: {emptyMsg}");
+            return new ActionResult { Success = false, Error = emptyMsg };
+        }
+
         var f = SpecV2.Parse(spec);
         var invalid = PixelRouteChecks.ValidateSpec(f);
         if (invalid is not null)

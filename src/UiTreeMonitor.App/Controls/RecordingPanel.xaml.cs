@@ -962,8 +962,8 @@ public partial class RecordingPanel : UserControl
                     // ★ 按点击语义优先级探测真实 Pattern（不能默认 Invoke）：
                     //   Chromium 的菜单项/自绘按钮常常只有 ExpandCollapse、没有 Invoke，
                     //   以前一律只认 Invoke → 这些点击要么被丢弃、要么回放必然失败。
-                    if (TryBuildClickSemantic(elem, elemName, procName, ctrlType, input.Timestamp, specOverride,
-                            primedPattern, primedMethod, out clickProbeFailed, out record))
+                    if (TryBuildClickSemantic(elem, elemName, procName, ctrlType, input.Timestamp, input.X, input.Y,
+                            specOverride, primedPattern, primedMethod, out clickProbeFailed, out record))
                     {
                         replacePrevious = false;
                         return true;
@@ -1071,7 +1071,7 @@ public partial class RecordingPanel : UserControl
     /// 固定探测链必然漏；能力全集同时进 Result，回放失败时一眼能看出该元素到底能干什么。
     /// </summary>
     private bool TryBuildClickSemantic(AutomationElement elem, string elemName, string procName,
-        string ctrlType, DateTime ts, string? specOverride,
+        string ctrlType, DateTime ts, int ptX, int ptY, string? specOverride,
         string? primedPattern, string? primedMethod,
         out bool probeFailed, out ActionRecord record)
     {
@@ -1117,6 +1117,35 @@ public partial class RecordingPanel : UserControl
                     $" → '{TruncLog(ancName, 30)}'({ShortType(ancType)}) {record.PatternName}.{record.MethodName}");
                 probeFailed = failed;
                 return true;
+            }
+        }
+
+        // ②½ FromPoint 在 XAML 岛（Win11 任务栏/开始菜单）上穿不进去：命中测试只返回顶层容器
+        //    （实测 WPF 与 raw UIA ElementFromPoint 在任务栏按钮中心都只回 Shell_TrayWnd Pane，
+        //    supported=[]；按钮的 Pattern 全集只有树遍历能看到）。向下做"点在矩形内"最深命中
+        //    搜索（ControlView，深度≤6，每层只走含点的分支），对最深命中及其上溯 2 层逐个试
+        //    语义——点任务栏图标由此录成 structure（身份齐全：Name+AutomationId+Invoke）。
+        var deep = FindDeepestAtPoint(elem, ptX, ptY);
+        if (deep is not null && !ReferenceEquals(deep, elem))
+        {
+            var walkCur = deep;
+            for (var up = 0; up < 3 && walkCur is not null; up++)
+            {
+                var dName = elemName;
+                var dType = ctrlType;
+                try { var n = walkCur.Current.Name; if (!string.IsNullOrEmpty(n)) dName = n; } catch { }
+                try { var t = walkCur.Current.ControlType?.ProgrammaticName; if (!string.IsNullOrEmpty(t)) dType = t; } catch { }
+                hit = TryOn(walkCur, dName, dType, null);
+                if (hit is not null)
+                {
+                    record = hit;
+                    AppLog.Write("RECORD", $"[semantic-probe] click 下钻命中(命中测试穿不透的容器，XAML 岛): " +
+                        $"'{TruncLog(dName, 30)}'({ShortType(dType)}) {record.PatternName}.{record.MethodName}");
+                    probeFailed = failed;
+                    return true;
+                }
+                try { walkCur = TreeWalker.ControlViewWalker.GetParent(walkCur); } catch { walkCur = null; }
+                if (ReferenceEquals(walkCur, elem)) walkCur = null; // 上溯不越过 FromPoint 命中层
             }
         }
 
@@ -1268,6 +1297,46 @@ public partial class RecordingPanel : UserControl
         programmaticName.StartsWith("ControlType.", StringComparison.Ordinal)
             ? programmaticName["ControlType.".Length..]
             : programmaticName;
+
+    /// <summary>XAML 岛下钻：从命中元素向下找"点在矩形内"的最深 ControlView 后代（深度≤maxDepth）。
+    /// 每层只走含点的分支（代价 O(每层兄弟数) 次 rect 读）。命中测试（ElementFromPoint）对
+    /// Win11 任务栏等 XAML 岛只返回顶层容器，树遍历才能看到真按钮（实测：WPF/raw FromPoint
+    /// 都回 Shell_TrayWnd Pane，而树搜能看到 TaskListButton 全集）。</summary>
+    private static AutomationElement? FindDeepestAtPoint(AutomationElement root, int x, int y, int maxDepth = 6)
+    {
+        var walker = TreeWalker.ControlViewWalker;
+        AutomationElement? deepest = null;
+        try
+        {
+            var cur = root;
+            for (var depth = 0; depth < maxDepth && cur is not null; depth++)
+            {
+                AutomationElement? next = null;
+                try
+                {
+                    var child = walker.GetFirstChild(cur);
+                    while (child is not null)
+                    {
+                        var contains = false;
+                        try
+                        {
+                            var r = child.Current.BoundingRectangle;
+                            contains = x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
+                        }
+                        catch { /* 单个孩子 rect 读不到按不含点算 */ }
+                        if (contains) { next = child; break; }
+                        child = walker.GetNextSibling(child);
+                    }
+                }
+                catch { /* 子树枚举失败按当前命中算 */ }
+                if (next is null) break;
+                deepest = next;
+                cur = next;
+            }
+        }
+        catch { /* 根读不到按无下钻算 */ }
+        return deepest;
+    }
 
     /// <summary>pixels 路线记录（spec v3 阶段③，元素已消失/定位属性读不出/无点击语义时的兜底）：
     /// 身份 = sig[0]（窗口层身份，2026-12-22 拍板：认窗与 structure 同规则，标题不参与身份、只留展示）
