@@ -55,7 +55,7 @@ public partial class MainWindow : Window
     private TargetWindowInfo? _currentTarget;
     private DispatcherTimer? _drainTimer;
     private bool _silentCapturing; // 静默捕获模式（录制用：鼠标跟踪+树高亮+Details刷新，无捕获框/烧杯）
-    private bool _observeCapture;   // 随窗口捕获（仅观察）：复用静默捕获链但纯蓝框无烧杯，不挂录制监听
+    private bool _observeCapture;   // 随鼠标捕获（仅观察）：复用静默捕获链但纯蓝框无烧杯，不挂录制监听
     private MouseCaptureResult? _lastHoverResult; // 当前悬停选中的元素（烧杯按钮回调用）
     private bool _screenshotPicking;  // 截图目标拾取中（蓝框右上角已临时切换为剪刀）：烧杯回调走截图分叉
     private bool _screenshotPickSolo; // 截图拾取由右键插入发起且为此单独启动了静默捕获：完成后停止并恢复烧杯图标
@@ -710,9 +710,9 @@ public partial class MainWindow : Window
             var modeText = isAuto ? "(自动模式)" : "(手动模式)";
             TxtStatus.Text = recording ? $"● 操作录制…{modeText}" : "录制已停止";
 
-            // 随窗口捕获（仅观察）按钮：录制期间禁用（录制有自己的带烧杯捕获，二者不叠加）
+            // 随鼠标捕获（仅观察）按钮：录制期间禁用（录制有自己的带烧杯捕获，二者不叠加）
             BtnObserveCapture.IsEnabled = !recording;
-            if (!recording) BtnObserveCapture.Content = "随窗口捕获";
+            if (!recording) BtnObserveCapture.Content = "随鼠标捕获";
 
             // 录制模式：自动启动/停止静默捕获（鼠标跟踪+树高亮，无捕获框）
             if (recording)
@@ -931,14 +931,14 @@ public partial class MainWindow : Window
         {
             if (_observeCapture)
             {
-                // 随窗口捕获（观察）在跑，录制/插入拾取开始：就地升级为带烧杯的录制模式
+                // 随鼠标捕获（观察）在跑，录制/插入拾取开始：就地升级为带烧杯的录制模式
                 //（同一捕获链不重启——结果事件与树定位一直在岗，只换蓝框形态与烧杯回调）
                 _observeCapture = false;
                 var drv = HollowHighlightDriver.GetDefaultInstance();
                 drv.HighlighterMode = HighlighterMode.HighlighterBeakerTooltip;
                 drv.SetCallBackForSnapshot(new Action(OnSnapshotAddTarget));
-                BtnObserveCapture.Content = "随窗口捕获";
-                Log("随窗口捕获 → 升级为录制捕获（烧杯入口恢复）");
+                BtnObserveCapture.Content = "随鼠标捕获";
+                Log("随鼠标捕获 → 升级为录制捕获（烧杯入口恢复）");
             }
             return;
         }
@@ -976,14 +976,14 @@ public partial class MainWindow : Window
         Log("静默捕获已停止");
     }
 
-    // ========== 随窗口捕获（仅观察：随鼠标蓝框+树定位+Details，要蓝框不要漏斗/烧杯，不参与录制） ==========
+    // ========== 随鼠标捕获（仅观察：随鼠标蓝框+树定位+Details，要蓝框不要漏斗/烧杯，不参与录制） ==========
     private void BtnObserveCapture_Click(object sender, RoutedEventArgs e)
     {
         if (_observeCapture) { StopObserveCapture(); return; }
         StartObserveCapture();
     }
 
-    /// <summary>启动随窗口捕获（观察模式）：复用静默捕获同一条链（结果事件→树定位→Details→悬停窗口自动抓树），
+    /// <summary>启动随鼠标捕获（观察模式）：复用静默捕获同一条链（结果事件→树定位→Details→悬停窗口自动抓树），
     /// 两处不同——① 蓝框用 Highlighter 模式（纯蓝框，右上角无烧杯按钮）且不接烧杯回调（无入口永不触发录制语义）；
     /// ② 结果处理按观察分支走（不自动挂录制监听）。录制中按钮禁用（录制有自己的带烧杯捕获）。</summary>
     private void StartObserveCapture()
@@ -1000,10 +1000,10 @@ public partial class MainWindow : Window
         _mouseCapture.ResultProduced += OnCaptureResult;
         _mouseCapture.Start();
         BtnObserveCapture.Content = "停止捕获";
-        Log("随窗口捕获已启动（仅观察：蓝框无烧杯，树随悬停窗口自动抓取定位，不参与录制）");
+        Log("随鼠标捕获已启动（仅观察：蓝框无烧杯，树随悬停窗口自动抓取定位，不参与录制）");
     }
 
-    /// <summary>停止随窗口捕获（观察模式独立启停；录制开始会先就地升级为录制捕获，不走这里）。</summary>
+    /// <summary>停止随鼠标捕获（观察模式独立启停；录制开始会先就地升级为录制捕获，不走这里）。</summary>
     private void StopObserveCapture()
     {
         if (!_observeCapture) return;
@@ -1013,8 +1013,8 @@ public partial class MainWindow : Window
         _mouseCapture.Stop();
         ClearHighlight();
         try { HollowHighlightDriver.GetDefaultInstance().Clear(); } catch { /* 忽略清理失败 */ }
-        BtnObserveCapture.Content = "随窗口捕获";
-        Log("随窗口捕获已停止");
+        BtnObserveCapture.Content = "随鼠标捕获";
+        Log("随鼠标捕获已停止");
     }
 
     /// <summary>
@@ -1025,7 +1025,7 @@ public partial class MainWindow : Window
     private void OnSnapshotAddTarget()
     {
         // ★ 静默分支：烧杯=步骤目标选定（录制中随时可点）
-        //   ★ 随窗口捕获（仅观察）纯蓝框无烧杯，此回调不应触发；防御性直接吞掉
+        //   ★ 随鼠标捕获（仅观察）纯蓝框无烧杯，此回调不应触发；防御性直接吞掉
         if (_observeCapture) return;
         if (_silentCapturing)
         {
@@ -1232,6 +1232,39 @@ public partial class MainWindow : Window
             return;
         }
 
+        // ★ 随鼠标捕获观察分支：XAML 岛（Win11 任务栏/开始菜单）FromPoint 穿不透，捕获只回岛外壳
+        //   （Shell_TrayWnd Pane，supported=[]，20 秒悬停只产 1 帧就是停壳不动的实锤）——与录制端
+        //   语义探测 ②½ 同一根因同一修法：捕获矩形中心向下做"点在矩形内"最深 ControlView 命中，
+        //   身份/矩形/rid 全部换成最深命中，蓝框/Details/树定位（runtime 精确）跟着到真按钮。
+        if (_observeCapture && el is not null && result.BoundingRectangle is { } capRect)
+        {
+            try
+            {
+                using var session = UiTreeMonitor.Core.Uia.UiaSession.Create(); // UI 线程是 STA
+                var cx = capRect.Left + capRect.Width / 2;
+                var cy = capRect.Top + capRect.Height / 2;
+                var deep = session.FindDeepestAtPoint(el, cx, cy);
+                if (deep is not null)
+                {
+                    var deepName = TreeSampler.ReadName(deep);
+                    var deepType = TreeSampler.ControlTypeName(TreeSampler.ReadControlTypeId(deep));
+                    Log($"[OBSERVE] XAML 岛下钻: '{Trunc(deepName ?? "", 40)}'({deepType}) rid={Trunc(TreeSampler.ReadRuntimeId(deep) ?? "", 30)}");
+                    el = deep;
+                    result = result with
+                    {
+                        Name = deepName,
+                        ControlType = deepType,
+                        AutomationId = TreeSampler.ReadAutomationId(deep),
+                        ClassName = TreeSampler.ReadClassName(deep),
+                        BoundingRectangle = deep.BoundingRectangle is { Width: > 0, Height: > 0 } dr
+                            ? dr : result.BoundingRectangle,
+                        RuntimeId = TreeSampler.ReadRuntimeId(deep),
+                    };
+                }
+            }
+            catch { /* 下钻失败沿用原捕获，不影响观察链 */ }
+        }
+
         // ★ 静默/正常捕获统一：蓝框+烧杯+文字（静默模式的烧杯=触发器入口，OnSnapshotAddTarget 分叉处理）
         driver.SetElement(el);
         _lastHoverResult = result; // 供烧杯按钮回调（OnSnapshotAddTarget）取当前悬停元素
@@ -1239,7 +1272,7 @@ public partial class MainWindow : Window
         // ★ 自动录制补挂：录制开始时可能无目标（监听器以自由模式启动或未启动），
         //   悬停到目标元素后自动升级/切换监听（兑现"悬停后监听自动生效"的提示）；
         //   同时传悬停元素 ElementContext id（EventListenerCore 爬到顶层窗口做窗口级挂载）
-        //   ★ 随窗口捕获（仅观察）不走这里：_silentCapturing 复用但不参与录制（不挂监听）
+        //   ★ 随鼠标捕获（仅观察）不走这里：_silentCapturing 复用但不参与录制（不挂监听）
         if (_silentCapturing && !_observeCapture && result.ProcessId != 0)
             RecordingPanel.TryAttachAutoListener(result.ProcessId, result.ElementContextId);
 

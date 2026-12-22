@@ -96,6 +96,35 @@ public sealed class UiaSession : IDisposable
         catch { return null; }
     }
 
+    /// <summary>XAML 岛下钻：从起点向下找"点在矩形内"的最深 ControlView 后代（深度≤maxDepth）。
+    /// ElementFromPoint 在 Win11 任务栏/开始菜单等 XAML 岛上穿不透（实测 WPF/raw 双通道都只回
+    /// 岛外壳，如 Shell_TrayWnd Pane，supported=[]），真按钮只有树遍历可见——观察捕获与录制端
+    /// 语义探测（②½）同一根因同一修法。起点即最深命中（无更深后代）返回 null，调用方沿用原捕获。</summary>
+    public A11yElement? FindDeepestAtPoint(A11yElement start, int x, int y, int maxDepth = 6)
+    {
+        A11yElement? deepest = null;
+        var cur = start;
+        for (var depth = 0; depth < maxDepth && cur is not null; depth++)
+        {
+            A11yElement? next = null;
+            var child = GetFirstChild(cur);
+            while (child is not null && next is null)
+            {
+                try
+                {
+                    var r = child.BoundingRectangle;
+                    if (x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom) next = child;
+                }
+                catch { /* 单个孩子矩形读不到按不含点算 */ }
+                if (next is null) child = GetNextSibling(child);
+            }
+            if (next is null) break;
+            deepest = next;
+            cur = next;
+        }
+        return deepest;
+    }
+
     /// <summary>从屏幕坐标获取该点处的元素（鼠标捕获用）。</summary>
     public A11yElement? GetElementFromPoint(int x, int y)
     {
