@@ -69,7 +69,9 @@ public partial class MainWindow : Window
     private DispatcherTimer? _searchTimer;                            // 输入防抖（200ms）
 
     // ========== 捕获→树定位 ==========
-    private DateTime _lastAutoRecaptureAt = DateTime.MinValue;         // 定位失败自动重抓树的节流时间
+    // 定位失败自动重抓树的节流时间（★按进程分桶：全局单变量会被"其他窗口的 miss"消耗——
+    // 先悬停 A 窗 miss、再悬停任务栏 miss，3 秒窗内被静默吞掉，2026-12-22 日志实锤 1.66s/2.4s 两例）
+    private readonly Dictionary<int, DateTime> _lastAutoRecaptureAtByPid = new();
     private bool _selectionFromCapture;                                // 本次选中由捕获触发（Details/Actions 不被覆盖）
     private bool _detailsLocked; // 烧杯按钮点击后锁定 Details 不再刷新
     // Details 面板当前显示元素的定位约束（右键添加监控时作目标元素，两条路径都会更新：
@@ -1279,13 +1281,12 @@ public partial class MainWindow : Window
         // ★ Details 跟随鼠标捕获刷新（未锁定时）
         if (!_detailsLocked) ApplyDetails(el, result);
 
-        // 未加载树或目标进程变化 → 自动抓新窗口树
+        // 未加载树或目标进程变化 → 自动抓新窗口树（选窗照"点在谁身上抓谁"，见 SelectCaptureWindow）
         if (_currentTree is null || _currentTarget is null || _currentTarget.ProcessId != result.ProcessId)
         {
-            var win = WindowEnumerator.EnumerateWindows()
-                .FirstOrDefault(x => x.ProcessId == result.ProcessId);
+            var win = SelectCaptureWindow(result);
             if (win is not null)
-                CaptureTree(new TargetWindowInfo(win.ProcessId, win.Handle, win.ProcessName, win.Title));
+                CaptureTree(win);
             // ★ 树是异步抓的，同一元素悬停只产一次结果——若只 continue，抓树完成后将再无结果
             //   进来定位。先用现有树尝试（多数未命中），抓树完成后由 ApplyTree 对 _lastHoverResult 补定位
             TryHighlightCaptureResult(result);
@@ -1350,6 +1351,23 @@ public partial class MainWindow : Window
     /// <summary>悬停/烧杯路径共用：在当前树中定位捕获元素并展开+高亮。
     /// 定位顺序：RuntimeId（精确）→ 矩形（完全相等）→ 容差 → 属性。
     /// 全部落空且树已过期时自动后台重抓一次（节流 3s），重抓完成由 ApplyTree 补定位。</summary>
+    /// <summary>自动抓树选窗："点在谁身上抓谁"。Win32 WindowFromPoint（捕获矩形中心）→ 顶层根窗，
+    /// 找不到再按 pid 兜底。旧写法 FirstOrDefault(pid) 在多窗进程（explorer：副屏任务栏/Progman/
+    /// 若干顶层窗）上是抽签——抓回来的树跟悬停目标对不上，任务栏按钮永远定位不到（2026-12-22 实锤）；
+    /// XAML 岛元素 NativeWindowHandle=0（实测），元素自身拿不到 hwnd，只能按点定窗。</summary>
+    private TargetWindowInfo? SelectCaptureWindow(MouseCaptureResult result)
+    {
+        IntPtr pointHwnd = IntPtr.Zero;
+        if (result.BoundingRectangle is { } rc)
+            pointHwnd = UiTreeMonitor.Core.Uia.PixelRouteWin32.RootWindowAtPoint(
+                rc.Left + rc.Width / 2, rc.Top + rc.Height / 2);
+        var wins = WindowEnumerator.EnumerateWindows();
+        var win = pointHwnd != IntPtr.Zero
+            ? wins.FirstOrDefault(x => x.Handle == pointHwnd) ?? wins.FirstOrDefault(x => x.ProcessId == result.ProcessId)
+            : wins.FirstOrDefault(x => x.ProcessId == result.ProcessId);
+        return win is null ? null : new TargetWindowInfo(win.ProcessId, win.Handle, win.ProcessName, win.Title);
+    }
+
     private void TryHighlightCaptureResult(MouseCaptureResult result)
     {
         if (_currentTree is null)
@@ -1375,14 +1393,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 定位失败：树可能过期（元素重建/页面切换/滚动）。同一进程下自动重抓一次（节流）。
+        // 定位失败：树可能过期（元素重建/页面切换/滚动），也可能当前树抓错了窗口
+        // （旧 pid 抽签遗留——同 pid 下重抓必须朝落点窗口，而不是把错窗口再抓一遍）。
+        // 同一进程下自动重抓一次（节流，按进程分桶）。
         var now = DateTime.Now;
+        var lastRecaptureAt = _lastAutoRecaptureAtByPid.TryGetValue(result.ProcessId, out var t) ? t : DateTime.MinValue;
         if (_currentTarget is not null && _currentTarget.ProcessId == result.ProcessId
-            && (now - _lastAutoRecaptureAt).TotalSeconds > 3)
+            && (now - lastRecaptureAt).TotalSeconds > 3)
         {
-            _lastAutoRecaptureAt = now;
+            _lastAutoRecaptureAtByPid[result.ProcessId] = now;
             Log($"[HIGHLIGHT] miss → 自动重抓树 (name={result.Name} type={result.ControlType} rid={result.RuntimeId})");
-            CaptureTree(_currentTarget, force: true);   // 必须绕过缓存，否则"重抓"只是复用旧树，永远自愈不了
+            var target = SelectCaptureWindow(result) ?? _currentTarget;
+            CaptureTree(target, force: true);   // 必须绕过缓存，否则"重抓"只是复用旧树，永远自愈不了
             TxtCaptureStatus.Text = $"{result.ProcessName} — 树已过期，正在重新抓取…";
             return;
         }
