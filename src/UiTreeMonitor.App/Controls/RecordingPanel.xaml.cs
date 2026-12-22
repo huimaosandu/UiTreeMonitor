@@ -1186,6 +1186,17 @@ public partial class RecordingPanel : UserControl
                 var (ids, names) = SupportedPatterns(target);
                 var capability = names.Count > 0 ? string.Join(",", names) : "(none)";
 
+                // ★ DoDefaultAction 不算可保证的点击（20261222 拍板）：Win11 任务栏按钮实测
+                //   只有 LegacyIAccessible，DoDefaultAction 调用后前台纹丝不动（探针实锤空操作），
+                //   录成语义步回放=静默无效。只有 LegacyIAccessible、没有 Invoke/Toggle/
+                //   SelectionItem/ExpandCollapse 之一 → 放弃语义，调用方落 pixels 物理点击。
+                if (!ids.Contains(PatternIds.Invoke) && !ids.Contains(PatternIds.Toggle)
+                    && !ids.Contains(PatternIds.SelectionItem) && !ids.Contains(PatternIds.ExpandCollapse))
+                {
+                    LogPatternProbe(target, targetName, targetType, procName, "legacy-only-no-op");
+                    return null;
+                }
+
                 foreach (var action in UiaPatternCatalog.ClickActions)
                 {
                     if (!ids.Contains(action.PatternId)) continue;
@@ -1249,6 +1260,11 @@ public partial class RecordingPanel : UserControl
         {
             var (ids, _) = SupportedPatterns(el);
             if (ids.Count == 0) return (null, null);
+            // ★ 与 TryOn 同规则：只有 LegacyIAccessible 的元素 DoDefaultAction 是空操作
+            //  （20261222 任务栏按钮探针实锤）——按下时刻缓存也不录语义，交给 pixels 兜底
+            if (!ids.Contains(PatternIds.Invoke) && !ids.Contains(PatternIds.Toggle)
+                && !ids.Contains(PatternIds.SelectionItem) && !ids.Contains(PatternIds.ExpandCollapse))
+                return (null, null);
 
             foreach (var action in UiaPatternCatalog.ClickActions)
             {
