@@ -85,7 +85,7 @@ public sealed class TreeSampler
         var order = new List<int>();
         int idCounter = 0;
 
-        var com = new CUIAutomation();
+        var com = UiaGateway.CreateCom(); // 20261222 收口：全仓唯一工厂（UiaGateway）
         try
         {
             var uia = (IUIAutomation)com;

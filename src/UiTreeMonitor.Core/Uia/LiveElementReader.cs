@@ -46,7 +46,7 @@ public static class LiveElementReader
     public static (IUIAutomationElement? Element, string Reason) FindByIndexPath(IntPtr hwnd, int[] indexPath)
     {
         if (hwnd == IntPtr.Zero) return (null, "窗口句柄无效");
-        var com = new CUIAutomation();
+        var com = UiaGateway.CreateCom(); // 20261222 收口：全仓唯一工厂（UiaGateway）
         try
         {
             var uia = (IUIAutomation)com;

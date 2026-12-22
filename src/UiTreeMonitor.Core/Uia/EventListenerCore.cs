@@ -232,7 +232,7 @@ public sealed class EventListenerCore : IDisposable
 
         try
         {
-            _comRoot = new CUIAutomation();
+            _comRoot = UiaGateway.CreateCom(); // 20261222 收口：全仓唯一工厂（UiaGateway）
             _uia = (IUIAutomation)_comRoot;
 
             // ★ 挂载元素三档解析（见文件头注释）

@@ -50,7 +50,7 @@ public static class SpecResolver
         if (hwnd == IntPtr.Zero || path.Length == 0 || path.Length != sigLayers.Length) return null;
 
         IUIAutomation? uia;
-        try { uia = (IUIAutomation)new CUIAutomation(); } catch { return null; }
+        try { uia = UiaGateway.CreateUia(); } catch { return null; } // 20261222 收口：全仓唯一工厂
         IUIAutomationTreeWalker? walker;
         try { walker = uia.ControlViewWalker; } catch { return null; }
         IUIAutomationElement? root;
@@ -191,7 +191,7 @@ public static class SpecResolver
         sig = Array.Empty<string>();
         try
         {
-            var uia = (IUIAutomation)new CUIAutomation();
+            var uia = UiaGateway.CreateUia(); // 20261222 收口：全仓唯一工厂
             var walker = uia.ControlViewWalker;
             var root = uia.ElementFromHandle(hwnd);
             if (root is null) return false;
@@ -280,7 +280,7 @@ public static class SpecResolver
     /// <summary>UIA COM 实例（pixels 路线 sig[0] 认窗共用；初始化失败 null）。</summary>
     internal static IUIAutomation? CreateUia()
     {
-        try { return (IUIAutomation)new CUIAutomation(); } catch { return null; }
+        try { return UiaGateway.CreateUia(); } catch { return null; } // 20261222 收口：全仓唯一工厂
     }
 
     /// <summary>读窗口层身份（pixels 录制端 sig[0] 用）——UIA COM 封装在 Core 内不外泄

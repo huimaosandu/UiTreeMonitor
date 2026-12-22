@@ -37,7 +37,7 @@ public sealed class UiaSession : IDisposable
         if (thread.GetApartmentState() != ApartmentState.STA)
             throw new InvalidOperationException("UiaSession 必须在 STA 线程创建（UIA COM 要求）");
 
-        var comRoot = new CUIAutomation();
+        var comRoot = UiaGateway.CreateCom(); // 20261222 收口：全仓唯一工厂（UiaGateway）
         IUIAutomation uia = (IUIAutomation)comRoot;
         return new UiaSession(comRoot, uia, context: null);
     }
@@ -51,7 +51,7 @@ public sealed class UiaSession : IDisposable
     /// </summary>
     public static void WarmUpNative()
     {
-        var comRoot = new CUIAutomation();
+        var comRoot = UiaGateway.CreateCom(); // 20261222 收口：全仓唯一工厂（UiaGateway）
         try
         {
             var uia = (IUIAutomation)comRoot;
