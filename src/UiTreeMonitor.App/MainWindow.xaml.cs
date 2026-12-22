@@ -812,6 +812,11 @@ public partial class MainWindow : Window
             {
                 // 快速路径：raw UIA walker（190 节点 ~120ms；Axe 包装版要 ~2s）
                 snap = new TreeSampler().CaptureWindowFast(target);
+                // ★ RCA 诊断（2026-12-22 任务栏树根 Name='任务栏'丢失）：抓完立即回显源头事实——
+                //   传给采样的 hwnd、根节点 Name 与 RuntimeId（raw HWND 元素 Name=窗口标题''、
+                //   provider 片段根 Name='任务栏'，一次区分"采样层就空"还是"显示层丢失"）
+                if (snap.Nodes.TryGetValue(snap.RootId, out var rNode))
+                    Dispatcher.Invoke(() => Log($"[FASTCAP] hwnd=0x{target.Handle:X} pid={target.ProcessId} rootName={(rNode.Name ?? "<null>")} rootRid={rNode.RuntimeId ?? "<null>"}"));
             }
             catch (Exception ex)
             {
@@ -2075,8 +2080,12 @@ public partial class MainWindow : Window
     {
         try
         {
-            // ★ 预热 UIA：访问 RootElement 确保 UIA COM 已初始化（STA 线程）
-            var _ = System.Windows.Automation.AutomationElement.RootElement;
+            // ★ 预热 UIA：确保 UIA COM 已初始化（STA 线程）。
+            // 20261222 RCA：必须走原生 COM（UiaSession.WarmUpNative）——旧写法摸
+            // System.Windows.Automation（托管桥）会把旧 shim UIAutomationClient.dll 加载进进程，
+            // 此后所有原生通道对 hwnd 元素的 Name 降级为窗口标题，任务栏树根 Name='任务栏'
+            // 被吞成 class 名（E5 单变量实锤，AI 纯 COM 通道不受影响）。
+            UiTreeMonitor.Core.Uia.UiaSession.WarmUpNative();
             Log($"InitDesktopElementContext → OK (UIA COM initialized)");
         }
         catch (Exception ex)

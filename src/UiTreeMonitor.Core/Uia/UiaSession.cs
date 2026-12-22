@@ -42,6 +42,27 @@ public sealed class UiaSession : IDisposable
         return new UiaSession(comRoot, uia, context: null);
     }
 
+    /// <summary>
+    /// 原生 COM 预热 UIA（进程内第一次 UIA 调用走这里，只允许走原生通道）。
+    /// ★ 20261222 RCA：绝不能用旧托管桥 System.Windows.Automation 预热——它把旧 shim
+    ///   UIAutomationClient.dll 加载进进程后，此后所有原生 COM 通道（含 axe）对 hwnd 元素的
+    ///   Name 一律降级为窗口标题（Shell_TrayWnd 无标题 → 任务栏树根显示成 class 名，
+    ///   provider 给的 Name='任务栏' 丢失；E5 单变量实锤：摸一次托管桥后三通道全灭）。
+    /// </summary>
+    public static void WarmUpNative()
+    {
+        var comRoot = new CUIAutomation();
+        try
+        {
+            var uia = (IUIAutomation)comRoot;
+            var _ = uia.GetRootElement();
+        }
+        finally
+        {
+            try { Marshal.FinalReleaseComObject(comRoot); } catch { }
+        }
+    }
+
     /// <summary>从窗口句柄获取根元素（包装为 A11yElement）。</summary>
     public A11yElement? GetRootFromHandle(IntPtr hwnd)
     {
