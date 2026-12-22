@@ -55,6 +55,7 @@ public partial class MainWindow : Window
     private TargetWindowInfo? _currentTarget;
     private DispatcherTimer? _drainTimer;
     private bool _silentCapturing; // 静默捕获模式（录制用：鼠标跟踪+树高亮+Details刷新，无捕获框/烧杯）
+    private bool _observeCapture;   // 随窗口捕获（仅观察）：复用静默捕获链但纯蓝框无烧杯，不挂录制监听
     private MouseCaptureResult? _lastHoverResult; // 当前悬停选中的元素（烧杯按钮回调用）
     private bool _screenshotPicking;  // 截图目标拾取中（蓝框右上角已临时切换为剪刀）：烧杯回调走截图分叉
     private bool _screenshotPickSolo; // 截图拾取由右键插入发起且为此单独启动了静默捕获：完成后停止并恢复烧杯图标
@@ -709,6 +710,10 @@ public partial class MainWindow : Window
             var modeText = isAuto ? "(自动模式)" : "(手动模式)";
             TxtStatus.Text = recording ? $"● 操作录制…{modeText}" : "录制已停止";
 
+            // 随窗口捕获（仅观察）按钮：录制期间禁用（录制有自己的带烧杯捕获，二者不叠加）
+            BtnObserveCapture.IsEnabled = !recording;
+            if (!recording) BtnObserveCapture.Content = "随窗口捕获";
+
             // 录制模式：自动启动/停止静默捕获（鼠标跟踪+树高亮，无捕获框）
             if (recording)
                 StartSilentCapture();
@@ -922,7 +927,21 @@ public partial class MainWindow : Window
     /// <summary>启动静默捕获（录制模式/触发器目标捕获用：鼠标跟踪+树高亮+Details刷新，蓝框带烧杯按钮）。</summary>
     private void StartSilentCapture()
     {
-        if (_silentCapturing) return;
+        if (_silentCapturing)
+        {
+            if (_observeCapture)
+            {
+                // 随窗口捕获（观察）在跑，录制/插入拾取开始：就地升级为带烧杯的录制模式
+                //（同一捕获链不重启——结果事件与树定位一直在岗，只换蓝框形态与烧杯回调）
+                _observeCapture = false;
+                var drv = HollowHighlightDriver.GetDefaultInstance();
+                drv.HighlighterMode = HighlighterMode.HighlighterBeakerTooltip;
+                drv.SetCallBackForSnapshot(new Action(OnSnapshotAddTarget));
+                BtnObserveCapture.Content = "随窗口捕获";
+                Log("随窗口捕获 → 升级为录制捕获（烧杯入口恢复）");
+            }
+            return;
+        }
         _silentCapturing = true;
         _detailsLocked = false;
         // ★ 静默模式同样显示烧杯（原为无烧杯的 HighlighterTooltip）：录制中/插入触发器时
@@ -957,6 +976,47 @@ public partial class MainWindow : Window
         Log("静默捕获已停止");
     }
 
+    // ========== 随窗口捕获（仅观察：随鼠标蓝框+树定位+Details，要蓝框不要漏斗/烧杯，不参与录制） ==========
+    private void BtnObserveCapture_Click(object sender, RoutedEventArgs e)
+    {
+        if (_observeCapture) { StopObserveCapture(); return; }
+        StartObserveCapture();
+    }
+
+    /// <summary>启动随窗口捕获（观察模式）：复用静默捕获同一条链（结果事件→树定位→Details→悬停窗口自动抓树），
+    /// 两处不同——① 蓝框用 Highlighter 模式（纯蓝框，右上角无烧杯按钮）且不接烧杯回调（无入口永不触发录制语义）；
+    /// ② 结果处理按观察分支走（不自动挂录制监听）。录制中按钮禁用（录制有自己的带烧杯捕获）。</summary>
+    private void StartObserveCapture()
+    {
+        if (_silentCapturing) return; // 录制/插入拾取已在跑：不叠加（按钮此时禁用，防御性兜底）
+        _observeCapture = true;
+        _silentCapturing = true;      // 复用 _silentCapturing 的结果处理语义（DRAIN 日志/树定位/自动抓树）
+        _detailsLocked = false;
+        var driver = HollowHighlightDriver.GetDefaultInstance();
+        driver.HighlighterMode = HighlighterMode.Highlighter; // 要蓝框不要漏斗：纯蓝框，右上角无按钮
+        driver.SetCallBackForSnapshot(null);
+        driver.IsEnabled = true;
+        _mouseCapture.ResultProduced -= OnCaptureResult;
+        _mouseCapture.ResultProduced += OnCaptureResult;
+        _mouseCapture.Start();
+        BtnObserveCapture.Content = "停止捕获";
+        Log("随窗口捕获已启动（仅观察：蓝框无烧杯，树随悬停窗口自动抓取定位，不参与录制）");
+    }
+
+    /// <summary>停止随窗口捕获（观察模式独立启停；录制开始会先就地升级为录制捕获，不走这里）。</summary>
+    private void StopObserveCapture()
+    {
+        if (!_observeCapture) return;
+        _observeCapture = false;
+        _silentCapturing = false;
+        _mouseCapture.ResultProduced -= OnCaptureResult;
+        _mouseCapture.Stop();
+        ClearHighlight();
+        try { HollowHighlightDriver.GetDefaultInstance().Clear(); } catch { /* 忽略清理失败 */ }
+        BtnObserveCapture.Content = "随窗口捕获";
+        Log("随窗口捕获已停止");
+    }
+
     /// <summary>
     /// 烧杯按钮点击回调（原版 Win32SnapshotButton.Clicked，经 SetCallBackForSnapshot 接线，
     /// 在 UI 线程触发）：静默捕获（录制中/插入拾取）的分叉入口——分叉优先级：
@@ -965,6 +1025,8 @@ public partial class MainWindow : Window
     private void OnSnapshotAddTarget()
     {
         // ★ 静默分支：烧杯=步骤目标选定（录制中随时可点）
+        //   ★ 随窗口捕获（仅观察）纯蓝框无烧杯，此回调不应触发；防御性直接吞掉
+        if (_observeCapture) return;
         if (_silentCapturing)
         {
             // ★ 截图分叉：剪刀（截图拾取模式，图标已切换）= 截图目标选定：
@@ -1177,7 +1239,8 @@ public partial class MainWindow : Window
         // ★ 自动录制补挂：录制开始时可能无目标（监听器以自由模式启动或未启动），
         //   悬停到目标元素后自动升级/切换监听（兑现"悬停后监听自动生效"的提示）；
         //   同时传悬停元素 ElementContext id（EventListenerCore 爬到顶层窗口做窗口级挂载）
-        if (_silentCapturing && result.ProcessId != 0)
+        //   ★ 随窗口捕获（仅观察）不走这里：_silentCapturing 复用但不参与录制（不挂监听）
+        if (_silentCapturing && !_observeCapture && result.ProcessId != 0)
             RecordingPanel.TryAttachAutoListener(result.ProcessId, result.ElementContextId);
 
         // ★ Details 跟随鼠标捕获刷新（未锁定时）

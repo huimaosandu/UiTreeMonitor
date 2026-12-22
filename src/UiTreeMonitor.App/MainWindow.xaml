@@ -30,6 +30,8 @@
                 <ComboBox x:Name="WindowCombo" Width="360" VerticalAlignment="Center" DockPanel.Dock="Left"/>
                 <Button x:Name="BtnRefreshWindows" Content="刷新窗口" Margin="8,0,0,0" Padding="10,4" Click="BtnRefreshWindows_Click" DockPanel.Dock="Left"/>
                 <Button x:Name="BtnCaptureTree" Content="抓取结构树" Margin="8,0,0,0" Padding="10,4" Click="BtnCaptureTree_Click" DockPanel.Dock="Left"/>
+                <Button x:Name="BtnObserveCapture" Content="随窗口捕获" Margin="8,0,0,0" Padding="10,4" Click="BtnObserveCapture_Click"
+                        ToolTip="随鼠标悬停捕获（仅观察）：蓝框跟随 + 结构树随悬停窗口自动抓取定位 + Details 刷新。要蓝框不要烧杯，不参与录制"/>
                 <TextBlock x:Name="TxtCaptureStatus" Text="" VerticalAlignment="Center" Margin="12,0,0,0"
                            Foreground="#666666" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
