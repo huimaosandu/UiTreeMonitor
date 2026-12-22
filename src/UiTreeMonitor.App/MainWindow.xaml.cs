@@ -1236,15 +1236,19 @@ public partial class MainWindow : Window
 
         // ★ 随鼠标捕获观察分支：XAML 岛（Win11 任务栏/开始菜单）FromPoint 穿不透，捕获只回岛外壳
         //   （Shell_TrayWnd Pane，supported=[]，20 秒悬停只产 1 帧就是停壳不动的实锤）——与录制端
-        //   语义探测 ②½ 同一根因同一修法：捕获矩形中心向下做"点在矩形内"最深 ControlView 命中，
+        //   语义探测 ②½ 同一根因同一修法：向下做"点在矩形内"最深 ControlView 命中，
         //   身份/矩形/rid 全部换成最深命中，蓝框/Details/树定位（runtime 精确）跟着到真按钮。
+        //   ★ 下钻点必须是真实光标位置，不是捕获矩形中心：外壳=整条任务栏时中心会落在隔壁按钮上
+        //     （2026-12-22 uamcp 实机实锤：光标悬停'网易邮箱大师'，按中心下钻命中旁边的'T3 Code'，
+        //     换元后 CursorStillOn=false → ApplyTree 补定位整块静默跳过，树永不高亮）。
         if (_observeCapture && el is not null && result.BoundingRectangle is { } capRect)
         {
             try
             {
                 using var session = UiTreeMonitor.Core.Uia.UiaSession.Create(); // UI 线程是 STA
-                var cx = capRect.Left + capRect.Width / 2;
-                var cy = capRect.Top + capRect.Height / 2;
+                var cur = WindowEnumerator.GetCursorPosition();
+                var cx = cur?.X ?? (capRect.Left + capRect.Width / 2);
+                var cy = cur?.Y ?? (capRect.Top + capRect.Height / 2);
                 var deep = session.FindDeepestAtPoint(el, cx, cy);
                 if (deep is not null)
                 {
