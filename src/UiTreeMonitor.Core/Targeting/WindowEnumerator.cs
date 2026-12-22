@@ -58,6 +58,25 @@ public static class WindowEnumerator
         return result;
     }
 
+    /// <summary>按句柄构造窗口信息（不经过枚举过滤）。EnumerateWindows 的"无标题不纳入"过滤
+    /// 会把 Shell_TrayWnd（任务栏无标题）等窗口排除——观察捕获"点在谁身上抓谁"按点命中这类
+    /// 窗口后，从这里兜底构造（2026-12-22：任务栏悬停抓树抓成 Progman 桌面的根因）。</summary>
+    public static TargetWindow? FromHandle(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return null;
+        if (!GetWindowRect(hwnd, out var r)) return null;
+        if (r.Right - r.Left <= 0 || r.Bottom - r.Top <= 0) return null;
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0) return null;
+        var len = GetWindowTextLength(hwnd);
+        var sb = new System.Text.StringBuilder(len + 1);
+        GetWindowText(hwnd, sb, sb.Capacity);
+        string procName = "?";
+        try { procName = Process.GetProcessById((int)pid).ProcessName; }
+        catch { /* 进程可能已退出 */ }
+        return new TargetWindow((int)pid, hwnd, procName, sb.ToString(), r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X, Y; }
 

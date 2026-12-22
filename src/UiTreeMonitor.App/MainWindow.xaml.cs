@@ -1351,9 +1351,10 @@ public partial class MainWindow : Window
     /// <summary>悬停/烧杯路径共用：在当前树中定位捕获元素并展开+高亮。
     /// 定位顺序：RuntimeId（精确）→ 矩形（完全相等）→ 容差 → 属性。
     /// 全部落空且树已过期时自动后台重抓一次（节流 3s），重抓完成由 ApplyTree 补定位。</summary>
-    /// <summary>自动抓树选窗："点在谁身上抓谁"。Win32 WindowFromPoint（捕获矩形中心）→ 顶层根窗，
-    /// 找不到再按 pid 兜底。旧写法 FirstOrDefault(pid) 在多窗进程（explorer：副屏任务栏/Progman/
-    /// 若干顶层窗）上是抽签——抓回来的树跟悬停目标对不上，任务栏按钮永远定位不到（2026-12-22 实锤）；
+    /// <summary>自动抓树选窗："点在谁身上抓谁"。Win32 WindowFromPoint（捕获矩形中心）→ 顶层根窗。
+    /// 命中的窗口不在枚举列表（Shell_TrayWnd 无标题被过滤）时按句柄直接构造；仍无窗口再按 pid 兜底。
+    /// 旧写法 FirstOrDefault(pid) 在多窗进程（explorer：任务栏/Progman/若干顶层窗）上是抽签——
+    /// 抓回来的树跟悬停目标对不上（任务栏悬停抓成 Progman 桌面，2026-12-22 实锤）；
     /// XAML 岛元素 NativeWindowHandle=0（实测），元素自身拿不到 hwnd，只能按点定窗。</summary>
     private TargetWindowInfo? SelectCaptureWindow(MouseCaptureResult result)
     {
@@ -1363,8 +1364,9 @@ public partial class MainWindow : Window
                 rc.Left + rc.Width / 2, rc.Top + rc.Height / 2);
         var wins = WindowEnumerator.EnumerateWindows();
         var win = pointHwnd != IntPtr.Zero
-            ? wins.FirstOrDefault(x => x.Handle == pointHwnd) ?? wins.FirstOrDefault(x => x.ProcessId == result.ProcessId)
-            : wins.FirstOrDefault(x => x.ProcessId == result.ProcessId);
+            ? wins.FirstOrDefault(x => x.Handle == pointHwnd) ?? WindowEnumerator.FromHandle(pointHwnd)
+            : null;
+        win ??= wins.FirstOrDefault(x => x.ProcessId == result.ProcessId);
         return win is null ? null : new TargetWindowInfo(win.ProcessId, win.Handle, win.ProcessName, win.Title);
     }
 
