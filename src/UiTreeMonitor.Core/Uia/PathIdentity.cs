@@ -106,6 +106,30 @@ public static class PathIdentity
         : recordedAutoId.Length > 0 ? actual.AutoId == recordedAutoId
         : true;
 
+    /// <summary>窗口层（path[0]）身份放行判据（2026-12-22 拍板）：窗口也是 path+sig 链的普通一层——
+    /// 认窗不靠 list_windows+窗口名，靠 sig[0]；匹配规则 = **ControlType+Name 或 AutomationId+Name
+    /// 任一组合全等即放行**（成熟软件窗口名稳定、厂商 autoId 稳定，二选一给冗余）。段录空=通配；
+    /// 三段全空（"-"）整层跳过。哈希段比较（sig 只存哈希）。期望串形态容错："xx"（仅 type）、
+    /// "--.yyy.zzz"（type 缺）、"xx.yyy.zzz"（全段）。</summary>
+    public static bool WindowIdentityPassed(string expectedLayer, LayerIdentity actual)
+    {
+        if (expectedLayer == "-") return true;
+        var expSegs = expectedLayer.Split('.');
+        var actEnc = EncodeLayer(actual);
+        var actSegs = actEnc.Split('.');
+        var expType = expSegs[0] == "--" ? "" : expSegs[0];
+        var expAid = expSegs.Length > 1 && expSegs[1] != "---" ? expSegs[1] : "";
+        var expName = expSegs.Length > 2 ? expSegs[2] : "";
+        string Act(int i) => actSegs.Length > i ? actSegs[i] : "";
+
+        // Name 段两个组合都要求：录了就必须相等（实际侧没名字 → 不等 → 拒绝）
+        if (expName.Length > 0 && (Act(2).Length == 0 || Act(2) != expName)) return false;
+        // 组合 A：ControlType+Name 全等；组合 B：AutomationId+Name 全等
+        var comboType = expType.Length > 0 && Act(0) == expType;
+        var comboAid = expAid.Length > 0 && Act(1) == expAid;
+        return comboType || comboAid || (expType.Length == 0 && expAid.Length == 0);
+    }
+
     /// <summary>单层比对：期望串 vs 实际身份（实际侧现场编码后逐段比）。</summary>
     public static LayerMatch CompareLayer(string expectedLayer, LayerIdentity actual)
     {

@@ -71,6 +71,23 @@ public static class SpecResolver
 
         // 按 path 逐层下行，沿途收集实际身份（parent 记已验证的叶子父容器——叶子重搜自愈的搜索范围）
         var actual = new List<LayerIdentity> { ReadLayer(root) };
+
+        // ★ 窗口层（path[0]）也是 path+sig 链的一层（2026-12-22 拍板）：认窗不靠 list_windows+窗口名，
+        //   靠 sig[0]（ControlType+Name 或 AutomationId+Name 任一组合全等即放行）。枚举窗口只是
+        //   拿句柄的机械动作，身份校验在这里统一把关——不符 → 本窗否决，调用方试下一窗。
+        if (!PathIdentity.WindowIdentityPassed(sigLayers[0], actual[0]))
+        {
+            var wl = actual[0];
+            verdict = PathVerdict.Empty with
+            {
+                Kind = PathVerifyKind.Drifted,
+                DriftedAt = 0,
+                Reasons = new[] { $"窗口层 sig 不符（期望 sig={sigLayers[0]}，实际 type={wl.Type} autoId='{wl.AutoId}' name='{wl.Name}'）" },
+            };
+            detail = $"窗口不匹配：sig[0] 校验失败（{verdict.Reasons[0]}）";
+            return null;
+        }
+
         var resyncNotes = new List<string>();
         var cur = root;
         IUIAutomationElement? parent = null;
@@ -300,9 +317,9 @@ public static class SpecResolver
 
     /// <summary>回放读值兜底（2026-12-21，"监控 value=" 空值根因）：Wrap 的 Axe Patterns 缓存对
     /// Qt 等元素丢 ValuePattern 值，而悬停采集链（raw UIA 直读）一直拿得到——本方法按 spec 的
-    /// path+sig **重新定位**：窗口 = path[0]，list windows 枚举全部可见顶层窗、标题一致者排最前
-    /// （2026-12-22 拍板：成熟软件窗口名跨重启稳定），path+sig 从 path[1] 逐层下行认亲到 raw
-    /// 元素后直读属性，与悬停链同源。★ 不消费 pid/rid（重启即死数据——身份只有 标题+path+sig）。
+    /// path+sig **重新定位**：枚举可见顶层窗（机械动作），sig[0] 认窗（ControlType+Name 或
+    /// AutomationId+Name 组合，2026-12-22 拍板），path+sig 从 path[1] 逐层下行认亲到 raw 元素后
+    /// 直读属性，与悬停链同源。★ 整条链路都是 path+sig，不消费 pid/rid/标题等任何辅助线索。
     /// 走不到/身份不符/属性不支持 → null（调用方显式失败"属性不可读"，绝不静默落空值）。</summary>
     public static string? ReadPatternWithRawFallback(A11yElement el, string spec, string property)
     {
@@ -325,11 +342,10 @@ public static class SpecResolver
         catch { return null; }
     }
 
-    /// <summary>spec 字段推候选窗（2026-12-22 拍板：窗口 = path[0]，list windows 按标题认窗）：
-    /// 枚举**全部**可见顶层窗（排除本工具自身），标题与 spec title 一致的排最前（只排序不剔除——
-    /// 标题漂移不误杀，身份仍由 path+sig 逐层校验把关）。成熟软件窗口名跨重启稳定，这是确定性的
-    /// 来源；pid/进程名不再参与候选生成——重启即死/改名即死的线索连筛选都不配当（全窗枚举成本
-    /// 仅微秒级 EnumWindows，错窗由 FindRawByPathSig 在第 0 层毫秒级否定）。</summary>
+    /// <summary>读值兜底的候选窗（2026-12-22 拍板：窗口 = path[0]，身份 = sig[0]）：
+    /// 枚举全部可见顶层窗（排除本工具自身）——这只是拿句柄的机械动作，不做任何按标题/进程的
+    /// 筛选或排序；认窗由 FindRawByPathSig 的 sig[0] 校验统一把关（不符毫秒级否决，试下一窗）。
+    /// pid/进程名/标题都不参与定位——身份只有 path+sig 整条链。</summary>
     private static List<IntPtr> CandidateWindowsBySpec(SpecFields f)
     {
         var selfPid = (uint)Environment.ProcessId;
@@ -342,10 +358,7 @@ public static class SpecResolver
             all.Add(h);
             return true;
         }, IntPtr.Zero);
-
-        return f.Title.Length > 0
-            ? all.OrderBy(h => GetTitleText(h) == f.Title ? 0 : 1).ToList()
-            : all;
+        return all;
     }
 
     /// <summary>叶子身份重搜自愈（2026-12-21 拍板，uamcp rehomed 同款语义）：叶子位置上的元素
