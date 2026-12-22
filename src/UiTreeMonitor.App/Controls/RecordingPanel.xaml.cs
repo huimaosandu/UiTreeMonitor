@@ -1458,6 +1458,10 @@ public partial class RecordingPanel : UserControl
             var els = new List<IUIAutomationElement>();
             IntPtr hwnd = IntPtr.Zero;
             IUIAutomationElement? winEl = null;
+            // 岛内容器自带子 hwnd（如任务栏 XAML 岛 InputSite 66150）——20261222 实证：回放按 pid
+            // 枚举的是**顶层窗**（BuildPathSigByPid/ResolveElement 的 EnumWindows 口径），锚在子 hwnd
+            // 上的 path 相对层全盘错位（录 0/0/12，回放从顶层窗下行第 2 层就序号失效）。只认 GA_ROOT。
+            IntPtr anyHwnd = IntPtr.Zero; IUIAutomationElement? anyEl = null; int anyIdx = -1;
             var cur = elem;
             for (int i = 0; i < 24; i++)
             {
@@ -1465,12 +1469,22 @@ public partial class RecordingPanel : UserControl
                 try
                 {
                     var h = cur.CurrentNativeWindowHandle;
-                    if (h != IntPtr.Zero) { hwnd = h; winEl = cur; break; }
+                    if (h != IntPtr.Zero)
+                    {
+                        anyHwnd = h; anyEl = cur; anyIdx = i;
+                        if (GetAncestor(h, GA_ROOT) == h) { hwnd = h; winEl = cur; break; }
+                    }
                 }
                 catch { /* 元素销毁中，继续向父级找 */ }
                 var parent = walker.GetParentElement(cur);
                 if (parent is null) break;
                 cur = parent;
+            }
+            if (winEl is null && anyEl is not null)
+            {
+                // 兜底：24 层内没爬到顶层窗（罕见）→ 退回路上最后见到的 hwnd 锚（老行为）
+                hwnd = anyHwnd; winEl = anyEl;
+                els.RemoveRange(0, anyIdx); // 保持不变式：els[0] 必须==winEl（Reverse 后的窗口根）
             }
             if (hwnd == IntPtr.Zero || winEl is null) return null;
 
