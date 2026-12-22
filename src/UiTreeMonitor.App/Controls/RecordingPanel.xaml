@@ -204,7 +204,8 @@
                               ToolTip="把选中步骤移动到其上方最近的 循环/并行组/触发器 容器内"/>
                     <Separator x:Name="SepStepC"/>
                     <MenuItem Header="🚦 启用/禁用" x:Name="MenuToggleEnabled" Click="MenuToggleEnabled_Click"/>
-                    <MenuItem Header="🗑 删除" x:Name="MenuDeleteStep" Click="MenuDeleteStep_Click"/>
+                    <MenuItem Header="🗑 删除" x:Name="MenuDeleteStep" Click="MenuDeleteStep_Click"
+                              ToolTip="删除选中步骤；Shift+点击多选（从上次单选到本次点击的范围）后删除整批（多选时菜单项显示数量并要求确认）"/>
                     <Separator x:Name="SepExpand" Visibility="Collapsed"/>
                     <MenuItem Header="⊕ 全部展开" x:Name="MenuExpandAll" Click="MenuExpandAll_Click"/>
                     <MenuItem Header="⊖ 全部折叠" x:Name="MenuCollapseAll" Click="MenuCollapseAll_Click"/>

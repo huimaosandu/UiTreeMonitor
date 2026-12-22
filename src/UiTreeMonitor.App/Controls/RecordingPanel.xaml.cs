@@ -2565,6 +2565,9 @@ public partial class RecordingPanel : UserControl
         SepStepC.Visibility = vis;
         MenuToggleEnabled.Visibility = vis;
         MenuDeleteStep.Visibility = vis;
+        // 多选激活时删除项显式报数（用户能看出"删的是这一批"而非单行）
+        var multiCount = FlattenVms(TvSteps.ItemsSource as List<StepVm>).Count(vm => vm.IsMultiSelected);
+        MenuDeleteStep.Header = multiCount > 1 ? $"🗑 删除（已选 {multiCount} 个）" : "🗑 删除";
         // 展开折叠只在空白菜单出现（行菜单已有步骤级操作，再加通用项反而长）
         System.Windows.Visibility expandVis = onRow ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
         SepExpand.Visibility = expandVis;
@@ -2905,15 +2908,32 @@ public partial class RecordingPanel : UserControl
 
     private void MenuDeleteStep_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedVm is null) return;
-        var list = FindParentList(_selectedVm.Node, _steps, out var idx);
-        if (list is null) return;
-        var desc = _selectedVm.Node.DisplayText;
-        list.RemoveAt(idx);
+        // Shift 多选优先（与 Tab 移入同一目标集）；单选保持原行为
+        var nodes = MultiOrSingleNodes();
+        if (nodes.Count == 0) return;
+        if (nodes.Count > 1)
+        {
+            // 批量删除不可撤销：确认一次（容器会连同其子步骤一并删除，含在提示里）
+            var r = System.Windows.MessageBox.Show(Window.GetWindow(this),
+                $"确定删除选中的 {nodes.Count} 个步骤？\n（容器步骤会连同其子步骤一并删除，此操作不可撤销）",
+                "批量删除", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (r != MessageBoxResult.Yes) return;
+        }
+        var desc = nodes.Count == 1 ? nodes[0].DisplayText : $"{nodes.Count} 个步骤";
+        int deleted = 0;
+        foreach (var node in nodes)
+        {
+            // 祖先容器已被先删的节点在树里找不到父列表 → 自然跳过（不重复计数）
+            var list = FindParentList(node, _steps, out var idx);
+            if (list is null) continue;
+            list.RemoveAt(idx);
+            deleted++;
+        }
         _selectedVm = null;
+        _anchorVm = null;
         RefreshTree();
         RefreshUI();
-        TxtStatus.Text = $"已删除 {desc}";
+        TxtStatus.Text = nodes.Count == 1 ? $"已删除 {desc}" : $"已删除 {deleted} 个步骤（Shift 多选）";
     }
 
     private void MenuMoveUp_Click(object sender, RoutedEventArgs e) => MoveSelected(-1);
