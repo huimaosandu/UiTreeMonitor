@@ -300,10 +300,10 @@ public static class SpecResolver
 
     /// <summary>回放读值兜底（2026-12-21，"监控 value=" 空值根因）：Wrap 的 Axe Patterns 缓存对
     /// Qt 等元素丢 ValuePattern 值，而悬停采集链（raw UIA 直读）一直拿得到——本方法按 spec 的
-    /// path+sig **重新定位**（候选窗按 pid/进程名枚举、标题优先排序，与回放定位同口径）到 raw
-    /// 元素后直读属性，与悬停链同源。★ 不从 rid 取 hwnd（2026-12-22 拍板：重启后 rid/hwnd 全变，
-    /// 兜底必须活得过重启——身份只有 path+sig）。走不到/身份不符/属性不支持 → null
-    /// （调用方显式失败"属性不可读"，绝不静默落空值）。</summary>
+    /// path+sig **重新定位**：窗口 = path[0]，list windows 枚举全部可见顶层窗、标题一致者排最前
+    /// （2026-12-22 拍板：成熟软件窗口名跨重启稳定），path+sig 从 path[1] 逐层下行认亲到 raw
+    /// 元素后直读属性，与悬停链同源。★ 不消费 pid/rid（重启即死数据——身份只有 标题+path+sig）。
+    /// 走不到/身份不符/属性不支持 → null（调用方显式失败"属性不可读"，绝不静默落空值）。</summary>
     public static string? ReadPatternWithRawFallback(A11yElement el, string spec, string property)
     {
         var axe = Uia.EffectProbe.ReadPatternValue(el, property);
@@ -325,9 +325,11 @@ public static class SpecResolver
         catch { return null; }
     }
 
-    /// <summary>spec 字段推候选窗（去重保序）：pid 匹配的可见顶层窗 → 进程名匹配的可见顶层窗
-    /// （重启后 pid 已变时靠进程名认亲）；标题与 spec 一致的排最前（只排序不剔除）；
-    /// 排除本工具自身进程。与 MainWindow.CandidateWindows 同口径的 Core 版（读值兜底专用）。</summary>
+    /// <summary>spec 字段推候选窗（2026-12-22 拍板：窗口 = path[0]，list windows 按标题认窗）：
+    /// 枚举**全部**可见顶层窗（排除本工具自身），标题与 spec title 一致的排最前（只排序不剔除——
+    /// 标题漂移不误杀，身份仍由 path+sig 逐层校验把关）。成熟软件窗口名跨重启稳定，这是确定性的
+    /// 来源；pid/进程名不再参与候选生成——重启即死/改名即死的线索连筛选都不配当（全窗枚举成本
+    /// 仅微秒级 EnumWindows，错窗由 FindRawByPathSig 在第 0 层毫秒级否定）。</summary>
     private static List<IntPtr> CandidateWindowsBySpec(SpecFields f)
     {
         var selfPid = (uint)Environment.ProcessId;
@@ -341,24 +343,9 @@ public static class SpecResolver
             return true;
         }, IntPtr.Zero);
 
-        IEnumerable<IntPtr> seq = all;
-        if (f.Pid > 0)
-            seq = all.Where(h => { GetWindowThreadProcessId(h, out var o); return o == f.Pid; });
-        if (f.Proc.Length > 0)
-        {
-            var byProc = all.Where(h =>
-            {
-                GetWindowThreadProcessId(h, out var o);
-                try { return string.Equals(System.Diagnostics.Process.GetProcessById((int)o).ProcessName, f.Proc, StringComparison.OrdinalIgnoreCase); }
-                catch { return false; }
-            });
-            seq = f.Pid > 0 ? seq.Concat(byProc) : byProc;
-        }
-
-        var distinct = seq.Distinct();
-        return (f.Title.Length > 0
-            ? distinct.OrderBy(h => GetTitleText(h) == f.Title ? 0 : 1)
-            : distinct).ToList();
+        return f.Title.Length > 0
+            ? all.OrderBy(h => GetTitleText(h) == f.Title ? 0 : 1).ToList()
+            : all;
     }
 
     /// <summary>叶子身份重搜自愈（2026-12-21 拍板，uamcp rehomed 同款语义）：叶子位置上的元素
