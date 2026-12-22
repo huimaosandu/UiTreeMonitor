@@ -76,6 +76,9 @@ public sealed class RecordingTaskRunner : IDisposable
     private readonly List<MonitorStepSample> _monitorSamples = new();
     /// <summary>任一监控步勾选了自动生成 HTML 报告（随采样一并落盘）。</summary>
     private volatile bool _monitorWantsReport;
+    /// <summary>项3 加固：增量落盘写线程（任一启用监控步勾选自动保存时创建——采样线程只入队不碰磁盘，
+    /// 写线程 定时1s/定量64条 双条件刷盘；中断/停止/失败 出口 FlushSync 收余量）。null=未启用或创建失败（走全量回退）。</summary>
+    private MonitorDataWriter? _dataWriter;
 
     /// <summary>任务变量只读视图（测试/UI 展示用）。每次取快照副本——并行组运行期间后台线程仍在写入，
     /// 直接暴露活字典会与 _varsGate 的加锁纪律打架。</summary>
@@ -141,6 +144,7 @@ public sealed class RecordingTaskRunner : IDisposable
             SeedDeclaredVariables();
             var flat = FlattenEnabled(Task.Steps).ToList();
             lock (_varsGate) _vars["total"] = flat.Count.ToString(); // 内置默认变量
+            StartMonitorDataWriter(flat); // 项3 加固：首拍前建 CSV 文件，增量写线程就位
             foreach (var step in Task.Steps)
             {
                 if (_cts.IsCancellationRequested) break;
@@ -163,19 +167,70 @@ public sealed class RecordingTaskRunner : IDisposable
         FinalizeMonitorData();
     }
 
-    /// <summary>任务收尾：把收集到的监控采样落盘（CSV + 可选 HTML 报告），产物路径回填到勾选保存的
-    /// 监控步（LastArtifacts → 查看结果弹窗"打开所在文件夹"）。无采样/落盘失败不产生文件，不抛。</summary>
+    /// <summary>任务收尾（项3 加固增量版）：FlushSync 收增量余量 → Dispose 写线程 → HTML 报告从内存留底
+    /// 生成 → 产物路径回填到勾选保存的监控步（LastArtifacts → 查看结果弹窗"打开所在文件夹"）。
+    /// · 写线程缺席/创建失败 → 回退全量 Generate（内存留底一次性补写，旧行为兜底）。
+    /// · 余量未全落盘 → ⚠ 记日志（如文件仍被 Excel 占用），不判任务失败；内存留底不丢，重跑可补。
+    /// 无采样/落盘失败不产生文件，不抛。</summary>
     private void FinalizeMonitorData()
     {
         List<MonitorStepSample> samples;
         bool report;
         lock (_varsGate) { samples = new List<MonitorStepSample>(_monitorSamples); report = _monitorWantsReport; }
         if (samples.Count == 0) return;
-        var paths = MonitorDataExport.Generate(Task.Name, report, samples);
+
+        string? csvPath;
+        if (_dataWriter is { } writer)
+        {
+            var drained = writer.FlushSync(); // 停线程+余量兜底直写（超时/失败如实报告）
+            writer.Dispose();
+            csvPath = writer.Path;
+            if (!drained)
+                AppLog.Write("TASK", $"⚠ 监控 CSV 尚有 {writer.Pending} 条未落盘（文件可能仍被占用；已采数据内存留底不丢）: {csvPath}");
+        }
+        else
+        {
+            csvPath = null; // 写线程缺席（未启用保存的监控步已被 samples.Count==0 拦住 / 建文件失败）→ 走回退
+        }
+        if (csvPath is null)
+        {
+            // 回退通道：写线程创建失败（磁盘/权限问题）——内存留底一次性补写
+            var fallback = MonitorDataExport.Generate(Task.Name, withReport: false, samples);
+            csvPath = fallback.Count > 0 ? fallback[0] : null;
+        }
+
+        var paths = new List<string>();
+        if (csvPath is not null) paths.Add(csvPath);
+        if (report)
+        {
+            var html = MonitorDataExport.GenerateHtml(Task.Name, samples); // 报告始终任务结束生成（用户拍板）
+            if (html is not null) paths.Add(html);
+        }
         if (paths.Count == 0) return;
         foreach (var n in FlattenEnabled(Task.Steps))
             if (n.Monitor is { AutoSaveData: true })
                 n.LastArtifacts.AddRange(paths);
+    }
+
+    /// <summary>项3 加固：任一启用监控步勾选自动保存 → 运行起始建 CSV 文件（文件名=起始时刻，
+    /// 回放期间随时可打开看已落盘数据）并启动增量写线程。值列数取各步提取规则数最大值（追加写定死列）。
+    /// 创建失败 ⚠ 记日志、任务继续（收尾走内存留底全量回退）——保存手段故障不该拦住监控本身。</summary>
+    private void StartMonitorDataWriter(List<StepNode> flat)
+    {
+        var saving = flat.Where(n => n.Monitor is { AutoSaveData: true }).ToList();
+        if (saving.Count == 0) return;
+        try
+        {
+            var columns = saving.Max(n => Math.Max(1, n.Monitor!.Extractors.Count));
+            var writer = new MonitorDataWriter(MonitorDataExport.NewCsvPath(Task.Name), columns);
+            writer.Start();
+            _dataWriter = writer;
+            AppLog.Write("TASK", $"监控增量落盘已启动: {writer.Path}（值{columns} 列，定时{MonitorDataWriter.FlushIntervalMs}ms/定量{MonitorDataWriter.FlushSize}条 自适应刷盘）");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("TASK", $"⚠ 监控 CSV 建文件失败（收尾将用内存留底一次性补写）: {ex.Message}");
+        }
     }
 
     /// <summary>任务变量声明注入：变量是步骤间的通用数据总线，声明表给总线预置初值（步骤运行期可覆盖）。
@@ -852,7 +907,7 @@ public sealed class RecordingTaskRunner : IDisposable
             ? m.Extractors.Select(r => ValueExtractor.ExtractOne(raw, r)).ToList()
             : new List<string> { raw ?? "" };
         var warn = "";
-        var rawValue = raw; // 非 null 本地副本：raw 被 lambda 捕获后编译器丢失非空状态（CS8602）
+        var rawValue = raw!; // 非 null 本地副本：raw 被 lambda 捕获后编译器丢失非空状态（CS8602）
         // 项1 存量兼容：旧版录制端示例带 Axe 展示引号（"679.769"），编译出的锚点正则要求值带字面引号，
         // 而运行时读值已剥引号（StripNodeValueDisplay）→ 裸值永不匹配。裸值不中时对 引号包裹形态 再试一次，
         // 命中即注记（旧任务免重录；用户重新编辑提取规则圈标记后自然迁移，注记随之消失）。
@@ -879,9 +934,11 @@ public sealed class RecordingTaskRunner : IDisposable
         for (var i = 1; i < values.Count; i++)
             SetTaskVar($"{node.VarName}.{i + 1}", values[i]);
         SetLastVars(true, value);
-        if (m.AutoSaveData) // 项3：采样收集（并行组并发 → 持锁追加），Run() 收尾统一落盘
+        if (m.AutoSaveData) // 项3：内存留底（HTML 报告与回退全量通道的数据源；并行组并发 → 持锁追加）
         {
-            lock (_varsGate) _monitorSamples.Add(new MonitorStepSample(DateTime.Now, node.VarName, values));
+            var sample = new MonitorStepSample(DateTime.Now, node.VarName, values);
+            lock (_varsGate) _monitorSamples.Add(sample);
+            _dataWriter?.Enqueue(sample); // 增量通道：采样线程只入队（微秒级），磁盘交给写线程
             if (m.AutoReport) _monitorWantsReport = true;
         }
         var extra = values.Count > 1 ? $"（值1..值{values.Count}：{string.Join(" | ", values)}）" : "";

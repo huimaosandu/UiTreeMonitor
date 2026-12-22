@@ -219,4 +219,74 @@ public class MonitorStepTests
         // 变量不得被空串污染：失败路径不写 VarName
         Assert.False(runner.Variables.ContainsKey("depth"));
     }
+
+    [Fact]
+    public void Runner_Monitor_QuotedAnchor_CompatChannelHits()
+    {
+        // 项1 存量兼容：旧版录制端示例带展示引号 → 锚点正则要求字面引号，运行时裸值永不匹配。
+        // 裸值 "False" 对带字面引号的锚点正则无命中 → 兼容通道对引号包裹形态重试 → 命中并注记。
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors = new List<string> { "\"(.+?)\"" };
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "引号锚点兼容", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("False", runner.Variables["depth"]); // 兼容通道取出的裸值（不带引号）
+        Assert.Contains("旧版引号锚点经兼容通道命中", node.RunResult);
+    }
+
+    [Fact]
+    public void Runner_Monitor_ExtractNoMatch_RecordsEmptyValueWithExplicitNote()
+    {
+        // 项1 fail-closed 记账：提取无匹配不得静默空串冒充数据——值1 落空串（列对齐契约不变），
+        // 但步骤结果与变量显式注记"提取不匹配"，任务不判失败（记账而非中断）。
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled"; // 原始值 "False" 不含数字
+        node.Monitor.Extractors = new List<string> { @"re:(\d+)" };
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "提取不匹配", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("", runner.Variables["depth"]); // 空串显式落变量（保持列对齐）
+        Assert.Contains("提取不匹配", node.RunResult);
+    }
+
+    [Fact]
+    public void Runner_Monitor_SubValues_StoredAsDotVars()
+    {
+        // 项5a：值2..N 以 {名.2}..{名.N} 落变量（点号子引用；值1 兼容 {名}）
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors = new List<string> { @"re:(\w+)", @"re:(a)" }; // "False" → 值1=False, 值2=a
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "点号子值", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("False", runner.Variables["depth"]);
+        Assert.Equal("a", runner.Variables["depth.2"]); // {depth.2} 子引用可取
+    }
+
+    [Fact]
+    public void JsonRoundTrip_Monitor_AutoSaveFlags_Preserved()
+    {
+        // 项3 勾选是用户配置：保存/加载往返不得丢（漏字段=静默关闭自动保存）
+        var node = MakeNode();
+        node.Monitor!.AutoSaveData = true;
+        node.Monitor.AutoReport = true;
+        var task = new RecordingTask { Name = "自动保存", Steps = new List<StepNode> { node } };
+        var loaded = RecordingTask.FromJson(task.ToJson());
+
+        Assert.NotNull(loaded);
+        var m = Assert.Single(loaded!.Steps).Monitor;
+        Assert.NotNull(m);
+        Assert.True(m!.AutoSaveData);
+        Assert.True(m.AutoReport);
+    }
 }

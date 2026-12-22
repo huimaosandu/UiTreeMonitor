@@ -24,34 +24,69 @@ public static class MonitorDataExport
 
     private const int MaxChartPoints = 10_000;
 
+    /// <summary>新 CSV 文件路径（运行起始时刻命名；增量写线程用它在首拍建文件，回放期间随时可看）。</summary>
+    public static string NewCsvPath(string taskName)
+    {
+        Directory.CreateDirectory(SaveDirectory);
+        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+        var baseName = SafeFileName(string.IsNullOrWhiteSpace(taskName) ? "监控数据" : taskName) + "_" + stamp;
+        return Path.Combine(SaveDirectory, $"数据_{baseName}.csv");
+    }
+
     /// <summary>生成 CSV 与（可选）HTML 报告，返回产物路径（csv 在前）。无样本不产生文件返回空表。
-    /// 落盘失败不抛（记日志返回已生成部分）——数据保存失败不该把已跑完的任务判成失败。</summary>
+    /// 落盘失败不抛（记日志返回已生成部分）——数据保存失败不该把已跑完的任务判成失败。
+    /// ★ 回退通道：增量写线程（MonitorDataWriter）缺席/创建失败时，收尾用内存留底一次性补写。</summary>
     public static List<string> Generate(string taskName, bool withReport, IReadOnlyList<MonitorStepSample> samples)
     {
         var paths = new List<string>();
         if (samples.Count == 0) return paths;
+        var csvPath = WriteCsvFull(taskName, samples);
+        if (csvPath is null) return paths;
+        paths.Add(csvPath);
+        if (withReport)
+        {
+            var html = GenerateHtml(taskName, samples);
+            if (html is not null) paths.Add(html);
+        }
+        return paths;
+    }
+
+    /// <summary>一次性全量写 CSV（回退通道）。失败记日志返回 null，不抛。</summary>
+    private static string? WriteCsvFull(string taskName, IReadOnlyList<MonitorStepSample> samples)
+    {
+        try
+        {
+            var csvPath = NewCsvPath(taskName);
+            WriteCsv(csvPath, samples);
+            AppLog.Write("TASK", $"监控数据已保存: {csvPath}（{samples.Count} 个采样）");
+            return csvPath;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("TASK", $"⚠ 监控数据落盘失败: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>生成 HTML 绘图报告（仅报告；数据 CSV 由 WriteCsv/增量写线程负责）。失败记日志返回 null，不抛。</summary>
+    public static string? GenerateHtml(string taskName, IReadOnlyList<MonitorStepSample> samples)
+    {
+        if (samples.Count == 0) return null;
         try
         {
             Directory.CreateDirectory(SaveDirectory);
             var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
             var baseName = SafeFileName(string.IsNullOrWhiteSpace(taskName) ? "监控数据" : taskName) + "_" + stamp;
-            var csvPath = Path.Combine(SaveDirectory, $"数据_{baseName}.csv");
-            WriteCsv(csvPath, samples);
-            paths.Add(csvPath);
-            AppLog.Write("TASK", $"监控数据已保存: {csvPath}（{samples.Count} 个采样）");
-            if (withReport)
-            {
-                var htmlPath = Path.Combine(SaveDirectory, $"数据_{baseName}.html");
-                File.WriteAllText(htmlPath, BuildHtml(taskName, samples), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                paths.Add(htmlPath);
-                AppLog.Write("TASK", $"监控报告已生成: {htmlPath}");
-            }
+            var htmlPath = Path.Combine(SaveDirectory, $"数据_{baseName}.html");
+            File.WriteAllText(htmlPath, BuildHtml(taskName, samples), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            AppLog.Write("TASK", $"监控报告已生成: {htmlPath}");
+            return htmlPath;
         }
         catch (Exception ex)
         {
-            AppLog.Write("TASK", $"⚠ 监控数据落盘失败: {ex.GetType().Name}: {ex.Message}");
+            AppLog.Write("TASK", $"⚠ 监控报告生成失败: {ex.GetType().Name}: {ex.Message}");
+            return null;
         }
-        return paths;
     }
 
     /// <summary>文件名安全化：去路径非法字符与首尾空白。</summary>
@@ -63,23 +98,36 @@ public static class MonitorDataExport
         return sb.ToString().Trim();
     }
 
-    // ==== CSV ====
+    // ==== CSV（全量回退与增量写线程共用同一行格式——一个契约两种调用方） ====
+
+    /// <summary>CSV 表头行（值列数建文件时定死：追加写不可变列，后续批次不足补空、超出截断）。</summary>
+    internal static string CsvHeaderLine(int valueColumns)
+    {
+        var sb = new StringBuilder();
+        sb.Append("时间戳,变量");
+        for (var i = 0; i < valueColumns; i++) sb.Append($",值{i + 1}");
+        sb.AppendLine();
+        return sb.ToString();
+    }
+
+    /// <summary>单样本 CSV 行（列数固定；缺列补空串——提取器"保持列对齐"契约同款）。</summary>
+    internal static string CsvLine(MonitorStepSample s, int valueColumns)
+    {
+        var sb = new StringBuilder();
+        sb.Append(s.Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)).Append(',')
+          .Append(CsvEscape(s.VarName));
+        for (var i = 0; i < valueColumns; i++)
+            sb.Append(',').Append(CsvEscape(i < s.Values.Count ? s.Values[i] : ""));
+        sb.AppendLine();
+        return sb.ToString();
+    }
 
     private static void WriteCsv(string path, IReadOnlyList<MonitorStepSample> samples)
     {
-        var maxVals = samples.Max(s => s.Values.Count);
+        var columns = samples.Count > 0 ? samples.Max(s => s.Values.Count) : 1;
         var sb = new StringBuilder();
-        sb.Append("时间戳,变量");
-        for (var i = 0; i < maxVals; i++) sb.Append($",值{i + 1}");
-        sb.AppendLine();
-        foreach (var s in samples)
-        {
-            sb.Append(s.Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)).Append(',')
-              .Append(CsvEscape(s.VarName));
-            for (var i = 0; i < maxVals; i++)
-                sb.Append(',').Append(CsvEscape(i < s.Values.Count ? s.Values[i] : ""));
-            sb.AppendLine();
-        }
+        sb.Append(CsvHeaderLine(columns));
+        foreach (var s in samples) sb.Append(CsvLine(s, columns));
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)); // BOM：Excel 识别 UTF-8
     }
 

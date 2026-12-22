@@ -74,12 +74,12 @@
                              ToolTip="读到的值（按提取规则处理后）存入该任务变量，后续步骤以 {变量名} 引用；须字母/下划线开头，仅字母数字下划线"/>
                 </Grid>
 
-                <!-- 项3（仅步骤模式）：回放结束自动落盘——采样数据 CSV + 可选 HTML 绘图报告 -->
+                <!-- 项3（仅步骤模式）：随时增量落盘 CSV（中断不丢）+ 任务结束生成 HTML 绘图报告 -->
                 <StackPanel x:Name="PnlMonitorExport" Margin="12,0,0,10" Orientation="Horizontal" Visibility="Collapsed">
-                    <CheckBox x:Name="ChkAutoSaveData" Content="自动保存数据（回放结束生成 CSV）" VerticalAlignment="Center"
-                              ToolTip="勾选后该监控步每次采样都会收集；任务回放结束时生成带时间戳的 CSV（数据_任务名_时间.csv，落 RecordingData\ 目录）"/>
+                    <CheckBox x:Name="ChkAutoSaveData" Content="自动保存数据（随时落盘，中断不丢）" VerticalAlignment="Center"
+                              ToolTip="勾选后该监控步每次采样都会实时写入 CSV（数据_任务名_起始时间.csv，落 RecordingData\ 目录）。后台线程自动保存（约 ≤1 秒延迟成批写入），不占用采样线程、不影响监控速度；任务中途停止/失败，已采数据也已在盘上。"/>
                     <CheckBox x:Name="ChkAutoReport" Content="自动生成 HTML 报告（绘图）" Margin="16,0,0,0" VerticalAlignment="Center"
-                              ToolTip="随 CSV 一并生成同名 .html：内嵌离线折线图（数值列自动判定绘图，文本列仅列表），不依赖网络"/>
+                              ToolTip="任务结束时随数据一并生成同名 .html（报告不参与实时保存，始终任务结束生成）：内嵌离线折线图（数值列自动判定绘图，文本列仅列表），不依赖网络"/>
                 </StackPanel>
 
                 <Separator Margin="0,0,0,12"/>
