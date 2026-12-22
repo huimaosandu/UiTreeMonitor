@@ -941,6 +941,7 @@ public partial class MainWindow : Window
                 // 随鼠标捕获（观察）在跑，录制/插入拾取开始：就地升级为带烧杯的录制模式
                 //（同一捕获链不重启——结果事件与树定位一直在岗，只换蓝框形态与烧杯回调）
                 _observeCapture = false;
+                _mouseCapture.FollowCursor = false; // 不重启实例也要翻转补帧语义：录制静默捕获保持去重
                 var drv = HollowHighlightDriver.GetDefaultInstance();
                 drv.HighlighterMode = HighlighterMode.HighlighterBeakerTooltip;
                 drv.SetCallBackForSnapshot(new Action(OnSnapshotAddTarget));
@@ -960,6 +961,7 @@ public partial class MainWindow : Window
         // 幂等订阅（先退订再订阅）：正常捕获/静默捕获交叉启停的任何路径下结果事件只投递一次
         _mouseCapture.ResultProduced -= OnCaptureResult;
         _mouseCapture.ResultProduced += OnCaptureResult;
+        _mouseCapture.FollowCursor = false; // 录制静默捕获保持去重语义：不按光标补帧（录制开始可从观察就地升级，实例复用必须翻转）
         _mouseCapture.Start();
         Log($"静默捕获已启动（录制模式：鼠标跟踪高亮，蓝框+烧杯=触发器入口） target={_currentTarget?.ProcessName} treeLoaded={_currentTree is not null} nodeCount={_currentTree?.NodeCount}");
     }
@@ -1005,6 +1007,7 @@ public partial class MainWindow : Window
         driver.IsEnabled = true;
         _mouseCapture.ResultProduced -= OnCaptureResult;
         _mouseCapture.ResultProduced += OnCaptureResult;
+        _mouseCapture.FollowCursor = true;  // 岛外壳同 rid 场景按光标补帧：横划任务栏蓝框能跟到相邻按钮
         _mouseCapture.Start();
         BtnObserveCapture.Content = "停止捕获";
         Log("随鼠标捕获已启动（仅观察：蓝框无烧杯，树随悬停窗口自动抓取定位，不参与录制）");
@@ -1017,6 +1020,7 @@ public partial class MainWindow : Window
         _observeCapture = false;
         _silentCapturing = false;
         _mouseCapture.ResultProduced -= OnCaptureResult;
+        _mouseCapture.FollowCursor = false; // 还原默认：后续录制/插入拾取不继承观察模式的补帧语义
         _mouseCapture.Stop();
         ClearHighlight();
         try { HollowHighlightDriver.GetDefaultInstance().Clear(); } catch { /* 忽略清理失败 */ }

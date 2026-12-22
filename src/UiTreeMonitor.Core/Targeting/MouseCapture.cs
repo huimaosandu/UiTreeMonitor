@@ -50,6 +50,17 @@ public sealed class MouseCapture : IDisposable
     /// <summary>最近一次捕获元素的指纹（用于过滤重复结果）。</summary>
     private string? _lastFingerprint;
 
+    /// <summary>跟随光标模式（随鼠标捕获观察专用）：XAML 岛（Win11 任务栏）FromPoint 穿不透，
+    /// 横着划过相邻按钮时捕获层看到的仍是同一个岛外壳（同 rid）——axe 内部按 RuntimeId 去重
+    /// → Select() 恒 false，我们的指纹去重同样拦，"A→B"只存在于光标位置里。开启后：光标仍在
+    /// 上一帧矩形内且移动 → 补发上一帧，UI 侧按真实光标下钻，蓝框跟到真按钮。
+    /// 约束"在上一帧矩形内"= 只在同一外壳上滑动时补帧，跨窗口仍走正常去重链不刷屏。</summary>
+    public volatile bool FollowCursor;
+
+    /// <summary>跟随光标补发帧的底片：最近一次产出/补发的结果 + 当时光标（null=未知）。</summary>
+    private MouseCaptureResult? _lastEmitted;
+    private (int X, int Y)? _lastEmitCursor;
+
     public MouseCapture(int pollMs = 120)
     {
         _pollMs = Math.Max(40, pollMs);
@@ -59,6 +70,8 @@ public sealed class MouseCapture : IDisposable
     {
         if (_running) return;
         _running = true;
+        _lastEmitted = null;   // 新会话不带上一会话的补发底片
+        _lastEmitCursor = null;
         _thread = new Thread(Loop) { IsBackground = true, Name = "MouseCapture" };
         _thread.SetApartmentState(ApartmentState.STA); // Axe.Windows 要求 STA
         _thread.Start();
@@ -131,8 +144,23 @@ public sealed class MouseCapture : IDisposable
                                 IsValid: true,
                                 ElementContextId: ecId,
                                 RuntimeId: TreeSampler.ReadRuntimeId(el));
+                            _lastEmitted = r;   // 跟随光标补发帧的底片
+                            _lastEmitCursor = WindowEnumerator.GetCursorPosition();
                             ResultProduced?.Invoke(r);
                         }
+                    }
+                }
+                else if (FollowCursor && _lastEmitted is { } last)
+                {
+                    // ★ 跟随光标（观察模式）：岛外壳同 rid 场景的补帧——光标在上一帧矩形内且移动
+                    //   才补，停住不补、移出矩形不补（跨窗口交给正常捕获链）。
+                    var cur = WindowEnumerator.GetCursorPosition();
+                    if (cur is { } p
+                        && (p.X != _lastEmitCursor?.X || p.Y != _lastEmitCursor?.Y)
+                        && last.BoundingRectangle is { } rect && rect.Contains(p.X, p.Y))
+                    {
+                        _lastEmitCursor = p;
+                        ResultProduced?.Invoke(last);
                     }
                 }
             }
