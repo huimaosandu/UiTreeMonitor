@@ -627,7 +627,9 @@ public sealed class RecordingTaskRunner : IDisposable
                     // 3号埋伏（补证 1.1~1.25s 整进程停顿）：慢轮墙钟 + 轮内 GC 差分——
                     // 段位全干净但轮墙钟塌 → 停顿在段外；GCΔ 跳变=GC 嫌疑坐实，GCΔ=0=磁盘/调度嫌疑。
                     var roundMs = (DateTime.Now - roundStart).TotalMilliseconds;
-                    if (roundMs > 100)
+                    // 阈值 60（2026-12-23 从 100 降档）：18:29 纯采样轮出现 94ms 拍洞但三套埋点全隐身
+                    // （轮墙钟>100/埋点尖峰>50/补睡拉长+100 正好都不触发）——50-100ms 轮曾是观测盲区。
+                    if (roundMs > 60)
                         AppLog.Write("PROF", $"轮墙钟 {i}: {roundMs:F0}ms GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2} 线程{Environment.CurrentManagedThreadId}");
                     if (node.LoopIntervalMs > 0 && node.LoopHasMoreRounds(i, start))
                     {
@@ -636,9 +638,10 @@ public sealed class RecordingTaskRunner : IDisposable
                         {
                             var sleepStart = DateTime.Now;
                             Sleep(remain);
-                            // 补睡拉长检测：Sleep 被拖过 100ms 以上=停顿发生在"两轮之间"（无任何段位覆盖的空窗）
+                            // 补睡拉长检测：Sleep 被拖过 40ms 以上=停顿发生在"两轮之间"（无任何段位覆盖的空窗）
+                            // （阈值 remain+40，2026-12-23 从 +100 降档——94ms 拍洞若含过睡须现形）
                             var slept = (DateTime.Now - sleepStart).TotalMilliseconds;
-                            if (slept > remain + 100)
+                            if (slept > remain + 40)
                                 AppLog.Write("PROF", $"补睡拉长 {i}: 应睡 {remain}ms 实睡 {slept:F0}ms（停顿在两轮之间空窗）GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2}");
                         }
                         else if (!slowWarned)
