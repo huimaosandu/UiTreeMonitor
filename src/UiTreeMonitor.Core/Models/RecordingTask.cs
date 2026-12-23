@@ -23,6 +23,10 @@ public static class StepKinds
     public const string SetVar = "setvar";         // 设置变量：字面值（可引用 {变量}）直接存入（UI 入口已移除——声明走任务级变量列表；引擎保留=旧任务仍可运行）
     public const string Monitor = "monitor";       // 监控采样：按间隔持续采样元素属性一段时间，数据落盘（与任务管理页监控同根同源——烧杯捕获即插入本步骤）
     public const string Parallel = "parallel";     // 并行组：子步骤各自线程并发执行，全部结束才继续（任一失败=组失败）
+    // ==== 响应动作（项5 控制信号节点族，2026-12-23 批2）：无配置字段，执行即向执行栈发信号 ====
+    public const string Break = "break";           // 退出循环：终止最近外层 循环/触发器 等待，继续容器后（无外层容器=跳过并记账）
+    public const string Continue = "continue";     // 进入下一轮：跳过本轮剩余子步骤，直接到下一轮判定（触发器内=结束等待）
+    public const string StopTask = "stop";         // 停止任务：全任务终止（按正常完成记账，不判失败）
 }
 
 /// <summary>条件判断的比较运算符（存储值即为 JSON 值；变量/表达式求值后比较，
@@ -121,6 +125,133 @@ public sealed class ElementTriggerSpec
     };
 }
 
+/// <summary>通用触发器触发源（项4，2026-12-23 批2）：时间 / 变量状态 / 元素事件——多条件组合，
+/// 旧触发器（元素属性轮询与 pixels 帧差）保持原 spec 与执行通道不动（共存兼容，旧任务不重录）。</summary>
+public static class TriggerSources
+{
+    public const string Time = "time";         // ⏰ 时间：间隔（等够 N ms）或绝对时刻
+    public const string Var = "var";           // 📊 变量/状态：{表达式} 与阈值比较（比较符复用 ConditionOps）
+    public const string Element = "element";   // ⚡ 元素事件：出现 / 消失 / 属性变化
+}
+
+/// <summary>时间源模式。</summary>
+public static class TriggerTimeModes
+{
+    public const string Interval = "interval";   // 等待开始后经过 IntervalMs 即满足
+    public const string Absolute = "absolute";   // 到达 At 时刻即满足（已过=立即满足）
+}
+
+/// <summary>元素事件种类。</summary>
+public static class TriggerEvents
+{
+    public const string Appear = "appear";                 // 元素可解析定位=出现
+    public const string Disappear = "disappear";           // 元素解析失败=消失
+    public const string PropertyChange = "propertyChange"; // 属性变化：ExpectedValue 空=任意变化；非空=变为期望值
+}
+
+/// <summary>条件间逻辑组合。</summary>
+public static class TriggerLogic
+{
+    public const string And = "and";   // 全部满足
+    public const string Or = "or";     // 任一满足
+}
+
+/// <summary>边沿触发（对组合结果整体；默认上升沿——"从假到真才算"，防持续满足重复触发）。</summary>
+public static class TriggerEdges
+{
+    public const string Rise = "rise";   // 上升沿：假→真
+    public const string Fall = "fall";   // 下降沿：真→假
+    public const string Both = "both";   // 双沿：真假翻转即触发
+}
+
+/// <summary>通用触发器的单个触发条件（字段按 Source 取用——一列多态，Clone 全量拷贝）。</summary>
+public sealed class TriggerCondition
+{
+    public string Source { get; set; } = TriggerSources.Var;
+
+    // ---- 时间源（TriggerSources.Time）----
+    public string TimeMode { get; set; } = TriggerTimeModes.Interval;
+    public int IntervalMs { get; set; } = 1000;
+    public DateTime At { get; set; } = DateTime.Now.AddMinutes(5);
+
+    // ---- 变量源（TriggerSources.Var）----
+    public string Expression { get; set; } = "";   // 左值（可 {变量} 引用监控产出）
+    public string Op { get; set; } = ConditionOps.Equal;
+    public string Threshold { get; set; } = "";    // 右值
+
+    // ---- 元素源（TriggerSources.Element）----
+    public string ElementSpec { get; set; } = "";
+    public string ElementName { get; set; } = "";
+    public string Property { get; set; } = "Value";
+    public string Event { get; set; } = TriggerEvents.Appear;
+    public string ExpectedValue { get; set; } = "";  // PropertyChange：空=任意变化，非空=变为该值
+
+    public TriggerCondition Clone() => new()
+    {
+        Source = Source, TimeMode = TimeMode, IntervalMs = IntervalMs, At = At,
+        Expression = Expression, Op = Op, Threshold = Threshold,
+        ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
+        Event = Event, ExpectedValue = ExpectedValue,
+    };
+
+    /// <summary>单条件短描述（触发器行显示/日志/Summary 用）。</summary>
+    public string Summary() => Source switch
+    {
+        TriggerSources.Time => TimeMode == TriggerTimeModes.Absolute
+            ? $"时间≥{At:HH:mm:ss}"
+            : $"时间≥{StepNode.FormatDuration(IntervalMs)}",
+        TriggerSources.Var => $"{(Expression.Length > 0 ? Expression : "{空}")} {Op} {(Threshold.Length > 0 ? Threshold : "空")}",
+        _ => Event switch
+        {
+            TriggerEvents.Disappear => $"「{ElementName}」消失",
+            TriggerEvents.PropertyChange => $"「{ElementName}」.{Property}{(ExpectedValue.Length > 0 ? $"变为 {ExpectedValue}" : "变化")}",
+            _ => $"「{ElementName}」出现",
+        },
+    };
+}
+
+/// <summary>通用触发器配置（项4 批2）：条件集在时刻 t 首次满足即触发——本质契约是"条件组合的边沿"，
+/// 与旧触发器（单一元素轮询/pixels 帧差）共存；StepNode.GeneralTrigger 非 null 时走本配置执行。</summary>
+public sealed class GeneralTriggerSpec
+{
+    public List<TriggerCondition> Conditions { get; set; } = new();
+    public string Logic { get; set; } = TriggerLogic.And;
+    public bool Not { get; set; } = false;                       // NOT：对组合结果整体取反
+    public string Edge { get; set; } = TriggerEdges.Rise;
+    /// <summary>防抖：组合结果须持续成立 N ms 才算有效真（0=立即）。</summary>
+    public int HoldMs { get; set; } = 0;
+    /// <summary>冷却：触发后 M ms 内不再评估与触发（0=无冷却）。</summary>
+    public int CooldownMs { get; set; } = 0;
+    /// <summary>超时秒数（0=无限等待；超时该步骤失败）。</summary>
+    public int TimeoutSec { get; set; } = 60;
+    /// <summary>轮询间隔毫秒。</summary>
+    public int PollIntervalMs { get; set; } = 300;
+
+    public GeneralTriggerSpec Clone() => new()
+    {
+        Conditions = Conditions.ConvertAll(c => c.Clone()),
+        Logic = Logic, Not = Not, Edge = Edge,
+        HoldMs = HoldMs, CooldownMs = CooldownMs,
+        TimeoutSec = TimeoutSec, PollIntervalMs = PollIntervalMs,
+    };
+
+    /// <summary>触发器短描述（步骤树行/日志）：条件以逻辑符相连 + 边沿/防抖注记。</summary>
+    public string Summary()
+    {
+        var conds = string.Join(Logic == TriggerLogic.Or ? " ∨ " : " ∧ ", Conditions.ConvertAll(c => c.Summary()));
+        if (Not) conds = $"非({conds})";
+        var edge = Edge switch
+        {
+            TriggerEdges.Fall => "↓",
+            TriggerEdges.Both => "↕",
+            _ => "↑",
+        };
+        var extra = HoldMs > 0 ? $" 防抖{StepNode.FormatDuration(HoldMs)}" : "";
+        extra += CooldownMs > 0 ? $" 冷却{StepNode.FormatDuration(CooldownMs)}" : "";
+        return $"{conds} {edge}{extra}";
+    }
+}
+
 /// <summary>读值步骤的目标配置（spec + 属性；与触发器配置同构但独立，避免 Trigger 字段语义混淆）。</summary>
 public sealed class ReadValueSpec
 {
@@ -204,7 +335,8 @@ public sealed class StepNode
     public DateTime LoopDeadline { get; set; } = DateTime.Now.AddHours(1); // Kind=loop（endMode=deadline）截至时刻
     public int DelayMs { get; set; } = 1000;             // Kind=delay
     public DateTime TriggerAt { get; set; } = DateTime.Now.AddHours(1); // Kind=timer
-    public ElementTriggerSpec? Trigger { get; set; }     // Kind=trigger
+    public ElementTriggerSpec? Trigger { get; set; }     // Kind=trigger（旧触发器：元素属性轮询 / pixels 帧差）
+    public GeneralTriggerSpec? GeneralTrigger { get; set; } // Kind=trigger（项4 通用触发器：时间/变量/元素事件组合条件；非 null 时优先于 Trigger）
     public string ScreenshotSpec { get; set; } = "";     // Kind=screenshot 目标元素定位（spec:v2|…|rid=…）
     public string ScreenshotName { get; set; } = "";     // Kind=screenshot 目标元素显示名（配置时快照）
     public string ScreenshotDir { get; set; } = "";      // Kind=screenshot 保存目录（可 {变量}，运行期替换后创建）
@@ -236,7 +368,7 @@ public sealed class StepNode
         LoopCount = LoopCount, LoopIntervalMs = LoopIntervalMs,
         LoopEndMode = LoopEndMode, LoopDurationMs = LoopDurationMs, LoopDeadline = LoopDeadline,
         DelayMs = DelayMs, TriggerAt = TriggerAt,
-        Trigger = Trigger?.Clone(),
+        Trigger = Trigger?.Clone(), GeneralTrigger = GeneralTrigger?.Clone(),
         ScreenshotSpec = ScreenshotSpec, ScreenshotName = ScreenshotName,
         ScreenshotDir = ScreenshotDir, ScreenshotFile = ScreenshotFile, ScreenshotFastMode = ScreenshotFastMode,
         NotifyTitle = NotifyTitle, NotifyText = NotifyText, NotifyDurationSec = NotifyDurationSec,
@@ -268,7 +400,9 @@ public sealed class StepNode
         StepKinds.Loop => LoopEndText() + (LoopIntervalMs > 0 ? $"（每轮间隔 {LoopIntervalMs}ms）" : ""),
         StepKinds.Delay => $"⏱ 延时 {DelayMs}ms",
         StepKinds.Timer => $"⏰ 定时 {TriggerAt:yyyy-MM-dd HH:mm:ss}",
-        StepKinds.Trigger => Trigger is null
+        StepKinds.Trigger => GeneralTrigger is not null
+            ? $"🧲 通用触发器：{GeneralTrigger.Summary()}（子步骤 {Children.Count} 个）"
+            : Trigger is null
             ? "⚗ 触发器（未配置）"
             : Trigger.IsPixels
                 ? $"⚗ 触发器（pixels）：{Brief(Trigger.ElementName)} 动作点邻域变化 ≥{Trigger.PixelsThresholdPct:0.#}%（连续 {Trigger.PixelsDebounce} 次）"
@@ -298,6 +432,9 @@ public sealed class StepNode
             PromptModes.Number => $"💬 弹窗：输入数值 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}{(string.IsNullOrEmpty(VarName) ? "" : $" → {{{VarName}}}")}",
             _ => "💬 弹窗：用户确认",
         },
+        StepKinds.Break => "⏭ 退出循环（break：终止最近外层 循环/触发器 等待）",
+        StepKinds.Continue => "↪ 进入下一轮（continue：跳过本轮剩余子步骤）",
+        StepKinds.StopTask => "⏹ 停止任务（终止整个任务，按正常完成记账）",
         _ => Action is null ? "(空动作)" : $"{Action.PatternName}.{Action.MethodName} {Brief(Action.ElementName)}",
     };
 
@@ -343,7 +480,9 @@ public sealed class StepNode
         // 灰字列带路线名（spec v3 契约：structure/pixels 一眼可辨）
         ? $"[{Routes.DisplayName(Route)}] " + (Action?.Result
             ?? (Action?.Parameters is { Length: > 0 } ? string.Join(", ", Action.Parameters) : ""))
-        : Kind == StepKinds.Trigger && Trigger is not null
+        : Kind == StepKinds.Trigger && GeneralTrigger is not null
+            ? RunOr($"超时 {GeneralTrigger.TimeoutSec}s，轮询 {GeneralTrigger.PollIntervalMs}ms，子步骤 {Children.Count} 个")
+            : Kind == StepKinds.Trigger && Trigger is not null
             ? RunOr($"超时 {Trigger.TimeoutSec}s" + (Children.Count > 0 ? $"，子步骤 {Children.Count} 个" : "（纯等待点）"))
             : Kind == StepKinds.Loop ? RunOr($"子步骤 {Children.Count} 个")
             : Kind == StepKinds.Screenshot ? RunOr($"保存目录 {ScreenshotDir}")
@@ -355,7 +494,8 @@ public sealed class StepNode
             : Kind == StepKinds.Monitor ? RunOr(
                 Monitor is null ? "未配置" : $"存入变量 {{{VarName}}}（提取规则 {Monitor.Extractors.Count} 条）")
             : Kind == StepKinds.Parallel ? RunOr($"子步骤 {Children.Count} 个（同时执行，全部结束才继续）")
-            : Kind is StepKinds.Delay or StepKinds.Timer ? RunResult : "";
+            : Kind is StepKinds.Delay or StepKinds.Timer
+                or StepKinds.Break or StepKinds.Continue or StepKinds.StopTask ? RunResult : "";
 
     /// <summary>RunResult 非空=跑过 → 显示真实结果；空=没跑过 → 配置提示。</summary>
     private string RunOr(string fallback) => RunResult.Length > 0 ? RunResult : fallback;

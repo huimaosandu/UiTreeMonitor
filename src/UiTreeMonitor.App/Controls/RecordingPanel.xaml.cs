@@ -49,6 +49,7 @@ public partial class RecordingPanel : UserControl
     private StepVm? _contextVm;         // 右键命中的行（"查看结果"/菜单分派用它，未命中则回落到 _selectedVm）
     private bool _listSelected;         // 项7：选中列表控件本身（空白点击态；灰框指示，行选中时清除）
     private bool _triggerPickSolo;      // 触发器捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获
+    private bool _pendingGenTrigger;    // 通用触发器捕获流（项4 批2）：烧杯回调按通用触发器建节点（预填元素事件条件）
     private bool _screenshotPickSolo;   // 截图捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获并恢复烧杯
     /// <summary>任务变量声明表（无打开任务时的编辑缓冲；"保存为新任务"时随任务落盘）。</summary>
     private readonly List<TaskVariable> _sessionVariables = new();
@@ -2761,7 +2762,8 @@ public partial class RecordingPanel : UserControl
         string name = node.Kind == StepKinds.Screenshot ? node.ScreenshotName : node.Trigger?.ElementName ?? "";
         var dlg = new StepEditDialog(node, spec, name,
             prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
-            CurrentVariables(), position, isNew)
+            CurrentVariables(), position, isNew,
+            (sp, pr) => RecordingTaskRunner.TryReadProperty(ResolveElement, sp, pr, out var ep) ? ep : null)
         { Owner = Window.GetWindow(this) };
         var ok = dlg.ShowDialog() == true;
         if (ok) RegisterStepWrittenVar(node); // 项2：写入型步骤（计算/条件存变量等）确认后自动登记变量表
@@ -2838,11 +2840,36 @@ public partial class RecordingPanel : UserControl
     {
         try
         {
-            var node = new StepNode { Kind = StepKinds.Trigger, Route = StepRoutes.FromSpec(spec) };
-            var dlg = new StepEditDialog(node, spec, elementName,
-                prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
-                CurrentVariables(), isNew: true)
-            { Owner = Window.GetWindow(this) };
+            StepNode node;
+            StepEditDialog dlg;
+            if (_pendingGenTrigger)
+            {
+                // 项4（批2）：通用触发器插入——预填一条元素事件条件（烧杯刚捕获的元素），弹编辑确认
+                _pendingGenTrigger = false;
+                node = new StepNode { Kind = StepKinds.Trigger, Route = StepRoutes.FromSpec(spec) };
+                node.GeneralTrigger = new GeneralTriggerSpec();
+                node.GeneralTrigger.Conditions.Add(new TriggerCondition
+                {
+                    Source = TriggerSources.Element,
+                    ElementSpec = spec,
+                    ElementName = elementName,
+                    Event = TriggerEvents.PropertyChange, // 已捕获的元素默认监控属性变化（出现=恒真无意义）
+                    Property = "Value",
+                });
+                dlg = new StepEditDialog(node, spec, elementName,
+                    prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var gv) ? gv : null,
+                    CurrentVariables(), isNew: true,
+                    readElementProperty: (sp, pr) => RecordingTaskRunner.TryReadProperty(ResolveElement, sp, pr, out var gev) ? gev : null)
+                { Owner = Window.GetWindow(this) };
+            }
+            else
+            {
+                node = new StepNode { Kind = StepKinds.Trigger, Route = StepRoutes.FromSpec(spec) };
+                dlg = new StepEditDialog(node, spec, elementName,
+                    prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
+                    CurrentVariables(), isNew: true)
+                { Owner = Window.GetWindow(this) };
+            }
 
             if (dlg.ShowDialog() == true)
             {
@@ -2931,6 +2958,36 @@ public partial class RecordingPanel : UserControl
         }
         _triggerPickSolo = !_isRecording; // 录制中静默捕获本就在跑（用完不停）；未录制则为插入而启动（完成即停）
         TxtStatus.Text = "⚗ 触发器：把鼠标移到要监控的元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
+    }
+
+    /// <summary>插入通用触发器（项4，批2）：与旧触发器同一烧杯捕获流，OnTriggerElementCaptured 按
+    /// _pendingGenTrigger 分叉建节点（预填一条元素事件条件）。</summary>
+    private void MenuInsertGenTrigger_Click(object sender, RoutedEventArgs e)
+    {
+        if (StartTriggerCapture?.Invoke() != true)
+        {
+            TxtStatus.Text = "无法启动捕获（正常\"随鼠标捕获\"进行中？先停止它再插入触发器）";
+            return;
+        }
+        _pendingGenTrigger = true;
+        _triggerPickSolo = !_isRecording;
+        TxtStatus.Text = "🧲 通用触发器：把鼠标移到要监控的元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
+    }
+
+    // ---- 插入响应动作（项5，批2）：无参数可配，直接落节点不弹编辑（与并行组同款） ----
+
+    private void MenuInsertStopTask_Click(object sender, RoutedEventArgs e) => InsertResponseAction(StepKinds.StopTask);
+    private void MenuInsertBreak_Click(object sender, RoutedEventArgs e) => InsertResponseAction(StepKinds.Break);
+    private void MenuInsertContinue_Click(object sender, RoutedEventArgs e) => InsertResponseAction(StepKinds.Continue);
+
+    private void InsertResponseAction(string kind)
+    {
+        var (list, index) = ResolveInsertPosition();
+        var node = new StepNode { Kind = kind };
+        list.Insert(index, node);
+        RefreshTree();
+        RefreshUI();
+        TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）— 执行到它即向执行栈发信号";
     }
 
     /// <summary>插入截图步骤：启动随鼠标捕获（蓝框右上角=剪刀按钮），点剪刀→选保存目录→试截一张→上方插入。</summary>
@@ -3124,7 +3181,7 @@ public partial class RecordingPanel : UserControl
             if (list is null) { blocked++; continue; }
             for (int i = idx - 1; i >= 0; i--)
             {
-                if (list[i].Kind is StepKinds.Loop or StepKinds.Trigger or StepKinds.Parallel && !IsDescendantOrSelf(list[i], node))
+                if (list[i].Kind is StepKinds.Loop or StepKinds.Trigger or StepKinds.Parallel or StepKinds.Condition && !IsDescendantOrSelf(list[i], node))
                 {
                     list.RemoveAt(idx);
                     // 项3：截图步移入并行组默认切快速捕获（跳过高亮+延时，与监控同拍）；可右键编辑取消
@@ -3142,7 +3199,7 @@ public partial class RecordingPanel : UserControl
         RefreshTree();
         TxtStatus.Text = moved > 0
             ? $"已把 {moved} 个步骤移入上方容器{(blocked > 0 ? $"（{blocked} 个无上方容器/不可移）" : "")}{(fastSwitched > 0 ? $"（{fastSwitched} 个截图步已切快速模式）" : "")}（Tab=移入，多选生效）"
-            : "上方没有循环/并行组/触发器容器";
+            : "上方没有循环/条件判断/并行组/触发器容器";
     }
 
     /// <summary>candidate 是否为 node 自身或其子孙（防把容器移进自己的子树）。</summary>

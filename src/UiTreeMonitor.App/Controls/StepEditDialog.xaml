@@ -257,6 +257,166 @@
             </StackPanel>
         </Grid>
 
+        <!-- 通用触发器（项4，批2）：多源条件（时间/变量/元素事件）AND·OR·NOT 组合 + 边沿/防抖/冷却 -->
+        <StackPanel Grid.Row="1" x:Name="PnlGenTrigger" Visibility="Collapsed">
+            <TextBlock Text="触发条件（至少 1 条）：" Style="{StaticResource FieldLabel}" Margin="0,0,0,4"/>
+            <ListBox x:Name="LstGenConds" Height="86" Margin="0,0,0,4" SelectionChanged="LstGenConds_SelectionChanged"
+                     ToolTip="点选载入下方编辑区就地修改；「＋ 新条件」清空编辑区追加"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <Button x:Name="BtnGenCondNew" Content="＋ 新条件" Padding="8,3" Click="BtnGenCondNew_Click"/>
+                <Button x:Name="BtnGenCondDel" Content="－ 删除选中" Padding="8,3" Margin="6,0,0,0" Click="BtnGenCondDel_Click"/>
+            </StackPanel>
+
+            <DockPanel Margin="0,0,0,6">
+                <TextBlock Text="条件类型：" Style="{StaticResource FieldLabel}"/>
+                <ComboBox x:Name="CboGenSource" Width="200" HorizontalAlignment="Left" SelectedIndex="0"
+                          SelectionChanged="CboGenSource_SelectionChanged">
+                    <ComboBoxItem Content="⏰ 时间"/>
+                    <ComboBoxItem Content="📊 变量状态"/>
+                    <ComboBoxItem Content="⚡ 元素事件"/>
+                </ComboBox>
+            </DockPanel>
+
+            <!-- ⏰ 时间条件 -->
+            <StackPanel x:Name="PnlGenTime" Visibility="Collapsed">
+                <DockPanel Margin="0,0,0,6">
+                    <TextBlock Text="时间方式：" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="CboGenTimeMode" Width="160" HorizontalAlignment="Left" SelectedIndex="0"
+                              SelectionChanged="CboGenTimeMode_SelectionChanged">
+                        <ComboBoxItem Content="等待间隔"/>
+                        <ComboBoxItem Content="绝对时刻"/>
+                    </ComboBox>
+                </DockPanel>
+                <StackPanel x:Name="PnlGenTimeInterval">
+                    <DockPanel Margin="0,0,0,4">
+                        <TextBlock Text="间隔：" Style="{StaticResource FieldLabel}"/>
+                        <ComboBox x:Name="CboGenIntervalUnit" Width="80" DockPanel.Dock="Right" SelectedIndex="1">
+                            <ComboBoxItem Content="毫秒(ms)"/>
+                            <ComboBoxItem Content="秒(s)"/>
+                            <ComboBoxItem Content="分(min)"/>
+                        </ComboBox>
+                        <TextBox x:Name="TxtGenInterval" Text="5" Style="{StaticResource Input}" Margin="0,0,6,0"/>
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Hint}" Text="自触发器开始等待起，经过该时长即满足（如 5 秒）"/>
+                </StackPanel>
+                <StackPanel x:Name="PnlGenTimeAbs" Visibility="Collapsed">
+                    <DockPanel Margin="0,0,0,4">
+                        <TextBlock Text="时刻：" Style="{StaticResource FieldLabel}"/>
+                        <TextBox x:Name="TxtGenAtTime" Width="64" DockPanel.Dock="Right" Style="{StaticResource Input}"
+                                 Margin="6,0,0,0" Text="09:30:00" ToolTip="时:分:秒（如 09:30:00）"/>
+                        <DatePicker x:Name="DpGenAtDate"/>
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Hint}" Text="到达该时刻即满足；等待开始时已过=立即满足"/>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- 📊 变量条件 -->
+            <StackPanel x:Name="PnlGenVar" Visibility="Collapsed">
+                <DockPanel Margin="0,0,0,6">
+                    <TextBlock Text="左值：" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="CboInsGenExpr" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                              ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                    <TextBox x:Name="TxtGenExpr" Style="{StaticResource Input}" ToolTip="例：{round} 或 {温度} * 1.5（可 {变量} 与算式）"/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,6">
+                    <TextBlock Text="比较符：" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="CboGenOp" Width="200" HorizontalAlignment="Left" SelectedIndex="2">
+                        <ComboBoxItem Content="= 等于"/>
+                        <ComboBoxItem Content="≠ 不等于"/>
+                        <ComboBoxItem Content="&gt; 大于"/>
+                        <ComboBoxItem Content="≥ 大于等于"/>
+                        <ComboBoxItem Content="&lt; 小于"/>
+                        <ComboBoxItem Content="≤ 小于等于"/>
+                        <ComboBoxItem Content="包含"/>
+                    </ComboBox>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,4">
+                    <TextBlock Text="阈值（右值）：" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="CboInsGenThreshold" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                              ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                    <TextBox x:Name="TxtGenThreshold" Style="{StaticResource Input}" ToolTip="数值/文本/{变量}"/>
+                </DockPanel>
+            </StackPanel>
+
+            <!-- ⚡ 元素事件条件 -->
+            <StackPanel x:Name="PnlGenElement" Visibility="Collapsed">
+                <TextBlock Text="目标元素：" Style="{StaticResource FieldLabel}" Margin="0,0,6,4"/>
+                <TextBlock x:Name="LblGenElementName" Text="(未捕获)" FontWeight="Bold" TextWrapping="Wrap"/>
+                <TextBlock x:Name="LblGenElementSpec" Foreground="#888888" FontSize="10" TextTrimming="CharacterEllipsis"
+                           Margin="0,0,0,6" ToolTipService.ShowDuration="30000"/>
+                <DockPanel Margin="0,0,0,6">
+                    <TextBlock Text="事件：" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="CboGenEvent" Width="200" HorizontalAlignment="Left" SelectedIndex="0"
+                              SelectionChanged="CboGenEvent_SelectionChanged">
+                        <ComboBoxItem Content="出现（元素可定位）"/>
+                        <ComboBoxItem Content="消失（元素不可定位）"/>
+                        <ComboBoxItem Content="属性变化"/>
+                    </ComboBox>
+                </DockPanel>
+                <StackPanel x:Name="PnlGenElemProp" Visibility="Collapsed">
+                    <DockPanel Margin="0,0,0,6">
+                        <TextBlock Text="监控属性：" Style="{StaticResource FieldLabel}"/>
+                        <ComboBox x:Name="CboGenProperty" DockPanel.Dock="Right" Width="230" Margin="6,0,0,0">
+                            <ComboBoxItem Content="Value（ValuePattern 值）" IsSelected="True"/>
+                            <ComboBoxItem Content="Name（元素名称）"/>
+                            <ComboBoxItem Content="RangeValue（数值）"/>
+                            <ComboBoxItem Content="ToggleState（开关状态）"/>
+                            <ComboBoxItem Content="IsEnabled（是否启用）"/>
+                        </ComboBox>
+                    </DockPanel>
+                    <DockPanel Margin="0,0,0,4">
+                        <TextBlock Text="期望值（可空）：" Style="{StaticResource FieldLabel}"/>
+                        <Button x:Name="BtnGenReadCurrent" Content="读取当前值" Padding="8,3" DockPanel.Dock="Right"
+                                Margin="6,0,0,0" Click="BtnGenReadCurrent_Click" ToolTip="按该条件目标元素定位实时读取一次属性值，填入期望值"/>
+                        <TextBox x:Name="TxtGenExpected" Style="{StaticResource Input}" ToolTip="空=任意变化即满足；填值=变为该值才满足"/>
+                    </DockPanel>
+                </StackPanel>
+                <TextBlock Style="{StaticResource Hint}"
+                           Text="元素在插入触发器时捕获定位（编辑弹窗不可重捕获，可删该条件后重新插入）"/>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <Button x:Name="BtnGenCondApply" Content="✔ 保存条件" Padding="8,3" Click="BtnGenCondApply_Click"
+                        ToolTip="把编辑区内容写入上方条件列表（选中条件=就地更新，否则追加）"/>
+            </StackPanel>
+
+            <DockPanel Margin="0,0,0,6">
+                <TextBlock Text="条件组合：" Style="{StaticResource FieldLabel}"/>
+                <CheckBox x:Name="ChkGenNot" Content="取反 NOT" DockPanel.Dock="Right" Margin="10,0,0,0" VerticalAlignment="Center"
+                          ToolTip="对组合结果整体取反：如「任一满足」+NOT=全部不满足才成立"/>
+                <ComboBox x:Name="CboGenLogic" Width="170" HorizontalAlignment="Left" SelectedIndex="0">
+                    <ComboBoxItem Content="全部满足（AND）"/>
+                    <ComboBoxItem Content="任一满足（OR）"/>
+                </ComboBox>
+            </DockPanel>
+            <DockPanel Margin="0,0,0,6">
+                <TextBlock Text="触发边沿：" Style="{StaticResource FieldLabel}"/>
+                <ComboBox x:Name="CboGenEdge" Width="220" HorizontalAlignment="Left" SelectedIndex="0"
+                          ToolTip="上升沿=假→真时触发（变量类默认，防重复）；下降沿=真→假时触发；双沿=真假翻转即触发">
+                    <ComboBoxItem Content="上升沿（假→真触发）"/>
+                    <ComboBoxItem Content="下降沿（真→假触发）"/>
+                    <ComboBoxItem Content="双沿（真假翻转即触发）"/>
+                </ComboBox>
+            </DockPanel>
+            <DockPanel Margin="0,0,0,6">
+                <TextBlock Text="防抖（毫秒）：" Style="{StaticResource FieldLabel}"/>
+                <TextBox x:Name="TxtGenHold" Text="0" Style="{StaticResource Input}" Width="90" HorizontalAlignment="Left"
+                         Margin="0,0,12,0" ToolTip="组合结果须持续成立该时长才算有效真（0=立即）"/>
+                <TextBlock Text="冷却（毫秒）：" Style="{StaticResource FieldLabel}"/>
+                <TextBox x:Name="TxtGenCooldown" Text="0" Style="{StaticResource Input}" Width="90"
+                         ToolTip="0=单次触发即完成（同旧触发器）；>0=触发后冷却再继续等待重复触发（超时时已触发≥1 次=成功收场）"/>
+            </DockPanel>
+            <DockPanel Margin="0,0,0,4">
+                <TextBlock Text="超时（秒）：" Style="{StaticResource FieldLabel}"/>
+                <TextBox x:Name="TxtGenTimeout" Text="60" Style="{StaticResource Input}" Width="120" HorizontalAlignment="Left"
+                         ToolTip="0=无限等待；超时该步骤失败（重复触发模式下期间已触发过=成功收场）"/>
+                <TextBlock Text="轮询（毫秒）：" Style="{StaticResource FieldLabel}" Margin="14,0,0,0"/>
+                <TextBox x:Name="TxtGenPoll" Text="300" Style="{StaticResource Input}" Width="90" ToolTip="条件求值轮询间隔"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="条件满足并过防抖后执行子步骤；子步骤里可用「退出循环/进入下一轮」响应动作结束本触发器等待。变量类条件默认上升沿防重复。"/>
+        </StackPanel>
+
         <!-- 通知步骤：标题/正文可自定义（支持 {变量}，可从下拉选插）；自动关闭秒数可调（0=常驻） -->
         <StackPanel Grid.Row="1" x:Name="PnlNotify" Visibility="Collapsed">
             <DockPanel Margin="0,0,0,2">

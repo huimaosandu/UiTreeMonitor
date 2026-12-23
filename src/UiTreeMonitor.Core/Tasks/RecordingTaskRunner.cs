@@ -160,6 +160,7 @@ public sealed class RecordingTaskRunner : IDisposable
         Set(RecTaskRunState.Running, "启动");
         lock (_varsGate) _vars.Clear();
         var index = 0;
+        var endedByStop = false;
         try
         {
             // 任务级变量声明 → 初值注入（fail-closed：名不合法/重名=任务失败）；
@@ -172,10 +173,27 @@ public sealed class RecordingTaskRunner : IDisposable
             {
                 if (_cts.IsCancellationRequested) break;
                 if (!step.IsEnabled) continue;
-                ExecuteNode(step, flat, ref index, round: 0);
+                try
+                {
+                    ExecuteNode(step, flat, ref index, round: 0);
+                }
+                catch (StepSignalException sig)
+                {
+                    // 项5 任务级兜底：stop=全任务终止（按正常完成记账，不判失败）；
+                    // break/continue 到根级=无外层容器，按跳过处理并记账（不静默、也不失败）
+                    if (sig.SignalKind == StepKinds.StopTask)
+                    {
+                        AppLog.Write("TASK", "StopTask step: 任务被「停止任务」步骤终止（按正常完成记账）");
+                        Set(RecTaskRunState.Completed, "已由停止任务步骤终止");
+                        endedByStop = true;
+                        break;
+                    }
+                    AppLog.Write("TASK", $"Signal step: {sig.SignalKind} 无外层 循环/触发器 容器，按跳过处理（后续步骤继续）");
+                }
             }
-            Set(_cts.IsCancellationRequested ? RecTaskRunState.Cancelled : RecTaskRunState.Completed,
-                _cts.IsCancellationRequested ? "已停止" : "完成");
+            if (!endedByStop)
+                Set(_cts.IsCancellationRequested ? RecTaskRunState.Cancelled : RecTaskRunState.Completed,
+                    _cts.IsCancellationRequested ? "已停止" : "完成");
         }
         catch (OperationCanceledException)
         {
@@ -300,7 +318,7 @@ public sealed class RecordingTaskRunner : IDisposable
             ExecuteKind(node, flat, ref index, round);
             node.LastVarChanges = ComputeVarChanges(node, varsBefore, VarsSnapshot());
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not StepSignalException)
         {
             node.RunResult = $"失败: {ex.Message}"; // ★ 统一记账（失败分支）：各 ExecuteXxx 不再自行写结果
             SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 last（任务随即中止）
@@ -343,6 +361,8 @@ public sealed class RecordingTaskRunner : IDisposable
             StepKinds.Calc => new[] { node.CalcExpression },
             StepKinds.SetVar => new[] { node.VarValue },
             StepKinds.Condition => new[] { node.ConditionLeft, node.ConditionRight },
+            StepKinds.Trigger when node.GeneralTrigger is not null => node.GeneralTrigger.Conditions
+                .SelectMany(c => new[] { c.Expression, c.Threshold }), // 项4：变量条件的 {引用} 进"传入"区
             _ => Enumerable.Empty<string>(),
         };
         return texts.SelectMany(t => TaskExpression.VarPattern.Matches(t ?? ""))
@@ -353,6 +373,14 @@ public sealed class RecordingTaskRunner : IDisposable
     /// 独立类型仅供 ExecuteNode 防嵌套重复包装；对外仍是 InvalidOperationException（Run 的捕获不受影响）。</summary>
     private sealed class StepFailureException(string message, Exception inner)
         : InvalidOperationException(message, inner);
+
+    /// <summary>控制信号异常（项5 响应动作，2026-12-23 批2）：break/continue 由最近的 循环/触发器 容器捕获
+    /// （break 只退一层——嵌套循环的内层先捕获）；stop 穿透容器由任务级捕获；并行组内只终止所在分支。
+    /// SignalKind=StepKinds 值（Break/Continue/StopTask）。</summary>
+    private sealed class StepSignalException(string signalKind) : Exception(signalKind)
+    {
+        public string SignalKind => signalKind;
+    }
 
     /// <summary>按 Kind 分派执行。★ 运行结果记账的唯一收口：各 ExecuteXxx 只返回结果文本，
     /// 由本方法写入 node.RunResult（成功）——"结果只进日志不回节点"曾三度复发（d325d26/520d3b0/0892f8a），
@@ -395,17 +423,36 @@ public sealed class RecordingTaskRunner : IDisposable
                 // ★ 项A 节拍制（2026-12-23 拍板）：间隔语义=采样周期（轮首对齐），不再是"干完活再睡满 N ms"——
                 //   只补睡 周期−本轮工作时长（用户实测 100ms 间隔跑出 200ms 周期的根因=旧语义把工作量整段叠加）；
                 //   工作已超周期则不补睡（实际周期=工作时长，警告一次，绝不静默降级）。
+                // ★ 项11（批2）：{loopTarget}=目标（count=轮数/duration=毫秒/deadline=截至时刻），{loopRounds}=结束后实际轮次
+                //   （break 提前退出=提前值；嵌套/先后多个循环=后写者胜，嵌套时外层最后收尾——要内层值先存自定义变量）。
+                // ★ 项5（批2）：子步骤 break=退出本循环（只退一层）；continue=跳过本轮剩余直接到下一轮判定（节拍照常）。
+                var target = LoopTargetText(node);
                 var start = DateTime.Now;
                 int i = 0;
                 var slowWarned = false;
+                var broken = false;
+                SetTaskVar("loopTarget", target);
                 while (node.LoopHasMoreRounds(i, start))
                 {
                     _cts.Token.ThrowIfCancellationRequested();
                     var roundStart = DateTime.Now;
                     i++;
                     Set(RecTaskRunState.Running, $"{node.DisplayText} 第 {i} 轮", index: index, round: i, nodeId: node.Id);
-                    foreach (var child in node.Children)
-                        ExecuteNode(child, flat, ref index, round: i);
+                    try
+                    {
+                        foreach (var child in node.Children)
+                            ExecuteNode(child, flat, ref index, round: i);
+                    }
+                    catch (StepSignalException sig) when (sig.SignalKind == StepKinds.Continue)
+                    {
+                        AppLog.Write("TASK", $"Loop round {i}: 子步骤 continue → 跳过本轮剩余，进入下一轮判定");
+                    }
+                    catch (StepSignalException sig) when (sig.SignalKind == StepKinds.Break)
+                    {
+                        broken = true; // break 只退一层：本循环即最近容器
+                        AppLog.Write("TASK", $"Loop round {i}: 子步骤 break → 提前退出循环");
+                    }
+                    if (broken) break;
                     if (node.LoopIntervalMs > 0 && node.LoopHasMoreRounds(i, start))
                     {
                         var remain = LoopRemainMs(node.LoopIntervalMs, (DateTime.Now - roundStart).TotalMilliseconds);
@@ -418,14 +465,31 @@ public sealed class RecordingTaskRunner : IDisposable
                         }
                     }
                 }
-                AppLog.Write("TASK", $"Loop finished: {i} rounds (mode={node.LoopEndMode}, 平均周期 {(DateTime.Now - start).TotalMilliseconds / Math.Max(1, i):F0}ms)");
-                result = $"循环完成 {i} 轮";
+                SetTaskVar("loopRounds", i.ToString());
+                AppLog.Write("TASK", $"Loop finished: {i}/{target} rounds (mode={node.LoopEndMode}, 平均周期 {(DateTime.Now - start).TotalMilliseconds / Math.Max(1, i):F0}ms{(broken ? ", break 退出" : "")})");
+                result = broken ? $"第 {i} 轮 break 退出（实际 {i}/{target} 轮）" : $"完成 {i}/{target} 轮";
                 break;
             }
 
             case StepKinds.Trigger:
-                result = ExecuteTrigger(node, flat, ref index, round);
+                result = node.GeneralTrigger is not null
+                    ? ExecuteGeneralTrigger(node, flat, ref index, round)
+                    : ExecuteTrigger(node, flat, ref index, round);
                 break;
+
+            case StepKinds.Break:
+            case StepKinds.Continue:
+            case StepKinds.StopTask:
+                // 项5 响应动作：无配置，执行即发控制信号（RunResult 直接记账——抛信号绕过统一收口）
+                Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
+                AppLog.Write("TASK", $"Signal step: {node.Kind}（{node.DisplayText}）");
+                node.RunResult = node.Kind switch
+                {
+                    StepKinds.Break => "已发出退出循环（break）",
+                    StepKinds.Continue => "已发出进入下一轮（continue）",
+                    _ => "已发出停止任务",
+                };
+                throw new StepSignalException(node.Kind);
 
             case StepKinds.Screenshot:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
@@ -630,39 +694,7 @@ public sealed class RecordingTaskRunner : IDisposable
     {
         var left = ResolveOperand(node.ConditionLeft);
         var right = ResolveOperand(node.ConditionRight);
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
-
-        bool met;
-        switch (node.ConditionOp)
-        {
-            case ConditionOps.Contains:
-                met = left.Contains(right, StringComparison.Ordinal);
-                break;
-            case ConditionOps.Equal:
-            case ConditionOps.NotEqual:
-            {
-                double l = 0, r = 0;
-                var numeric = double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out l)
-                    && double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out r);
-                var eq = numeric ? l == r : string.Equals(left, right, StringComparison.Ordinal);
-                met = node.ConditionOp == ConditionOps.Equal ? eq : !eq;
-                break;
-            }
-            default: // > ≥ < ≤：两侧须为数值（fail-closed，文本排序没意义）
-            {
-                if (!double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out var l)
-                    || !double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out var r))
-                    throw new InvalidOperationException($"条件 {node.ConditionOp} 需要两侧都是数值（左='{left}' 右='{right}'）");
-                met = node.ConditionOp switch
-                {
-                    ConditionOps.GreaterOrEqual => l >= r,
-                    ConditionOps.Less => l < r,
-                    ConditionOps.LessOrEqual => l <= r,
-                    _ => l > r,
-                };
-                break;
-            }
-        }
+        var met = CompareOperands(node.ConditionOp, left, right);
 
         var conditionText = $"{left} {node.ConditionOp} {right}";
         SetLastVars(true, met ? "满足" : "不满足"); // 步骤本身执行成功；满足与否看 last
@@ -671,6 +703,40 @@ public sealed class RecordingTaskRunner : IDisposable
         foreach (var child in node.Children)
             ExecuteNode(child, flat, ref index, round);
         return $"{conditionText} → 满足，子步骤 {node.Children.Count} 个已执行";
+    }
+
+    /// <summary>条件比较符求值（条件步骤与通用触发器变量条件共用，批2 重构收口）：
+    /// Contains 文本包含；Equal/NotEqual 双侧可解析数值按数值比否则文本比；> ≥ < ≤ fail-closed 要求双侧数值。</summary>
+    private static bool CompareOperands(string op, string left, string right)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        switch (op)
+        {
+            case ConditionOps.Contains:
+                return left.Contains(right, StringComparison.Ordinal);
+            case ConditionOps.Equal:
+            case ConditionOps.NotEqual:
+            {
+                double l = 0, r = 0; // 短路时另一侧不赋值——须预初始化（CS0165）
+                var numeric = double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out l)
+                    && double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out r);
+                var eq = numeric ? l == r : string.Equals(left, right, StringComparison.Ordinal);
+                return op == ConditionOps.Equal ? eq : !eq;
+            }
+            default:
+            {
+                if (!double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out var gl)
+                    || !double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out var gr))
+                    throw new InvalidOperationException($"条件 {op} 需要两侧都是数值（左='{left}' 右='{right}'）");
+                return op switch
+                {
+                    ConditionOps.GreaterOrEqual => gl >= gr,
+                    ConditionOps.Less => gl < gr,
+                    ConditionOps.LessOrEqual => gl <= gr,
+                    _ => gl > gr,
+                };
+            }
+        }
     }
 
     /// <summary>条件操作数求值：{变量} 替换；替换后含算术符号再按表达式求值（如 "{limit} * 2"），
@@ -1028,6 +1094,7 @@ public sealed class RecordingTaskRunner : IDisposable
 
         var failures = new string?[children.Count]; // 每子步骤一个错误槽（null=成功/取消）
         var cancelled = false;
+        var stopRequested = false; // 项5：分支内「停止任务」——先记账，全部分支结束后重抛（其余分支自然跑完）
         var parallelIndex = index; // ★ ref 参数不能在 lambda 里引用——并行期间 index 不会变（子步骤用各自 localIndex），取副本供失败明示用
         var threads = new Thread[children.Count];
         for (var i = 0; i < children.Count; i++)
@@ -1042,6 +1109,18 @@ public sealed class RecordingTaskRunner : IDisposable
                     ExecuteNode(child, flat, ref localIndex, round);
                 }
                 catch (OperationCanceledException) { cancelled = true; }
+                catch (StepSignalException sig)
+                {
+                    // 项5：并行分支是信号隔离边界——stop 只终止本分支（记 flag，Join 后重抛给任务级）；
+                    // break/continue 到这里=分支内无 循环/触发器 容器，按分支结束处理（文档负例：并行组内 break 只影响所在分支）。
+                    if (sig.SignalKind == StepKinds.StopTask)
+                    {
+                        stopRequested = true;
+                        AppLog.Write("TASK", $"Parallel branch: 分支发出「停止任务」→ 本分支结束，等待其余分支结束后终止任务");
+                    }
+                    else
+                        AppLog.Write("TASK", $"Parallel branch: 分支发出 {sig.SignalKind} → 分支内无循环容器，按分支结束处理");
+                }
                 catch (Exception ex)
                 {
                     failures[slot] = ex.Message;
@@ -1061,6 +1140,9 @@ public sealed class RecordingTaskRunner : IDisposable
         }
         foreach (var t in threads) t.Start();
         foreach (var t in threads) t.Join(); // 子线程经取消令牌协作退出，Join 不会久等
+
+        if (stopRequested)
+            throw new StepSignalException(StepKinds.StopTask); // 项5：分支内 stop 在全部结束后重抛（先于取消检查——stop 是主动语义，按正常完成记账）
 
         if (cancelled || _cts.IsCancellationRequested)
             _cts.Token.ThrowIfCancellationRequested(); // 统一走取消通道（Run 捕获 OCE → Cancelled）
@@ -1116,8 +1198,17 @@ public sealed class RecordingTaskRunner : IDisposable
                 {
                     SetLastVars(true, value); // 内置变量：触发时读到值进 last
                     AppLog.Write("TASK", $"Trigger MET: '{t.ElementName}' {t.Property} = '{value}' → 执行子步骤 {node.Children.Count} 个");
-                    foreach (var child in node.Children)
-                        ExecuteNode(child, flat, ref index, round: round);
+                    try
+                    {
+                        foreach (var child in node.Children)
+                            ExecuteNode(child, flat, ref index, round: round);
+                    }
+                    catch (StepSignalException sig) when (sig.SignalKind is StepKinds.Break or StepKinds.Continue)
+                    {
+                        // 项5：触发器是信号容器的边界——触发器无"下一轮"语义，break/continue 到此为止
+                        //（=结束等待按触发完成收场）；stop 不在此拦，穿透到任务级。
+                        AppLog.Write("TASK", $"Trigger: 子步骤发出 {sig.SignalKind} → 触发器无下一轮语义，结束等待并继续");
+                    }
                     return $"已触发：{t.Property} = '{value}'，子步骤 {node.Children.Count} 个已执行";
                 }
                 lastValue = value;
@@ -1157,6 +1248,156 @@ public sealed class RecordingTaskRunner : IDisposable
             return true;
         }
         catch { return false; }
+    }
+
+    // ==== 通用触发器（项4，批2）：多源条件 AND/OR/NOT + 边沿 + 防抖 + 冷却 ====
+
+    /// <summary>单条件的边沿判定基线（PropertyChange 任意变化模式：首读作基线不触发）。</summary>
+    private sealed class GenCondState
+    {
+        public bool HasBaseline;
+        public string Baseline = "";
+    }
+
+    /// <summary>通用触发器等待循环：冷却检查 → 逐条件求值 → AND/OR/NOT 组合 → 防抖（组合结果持续 HoldMs 为真）
+    /// → 边沿判定 → 触发子步骤 →（CooldownMs>0=重复触发模式：进冷却继续等待，超时已触发≥1 次=成功收场；
+    /// =0=单次触发即完成，与旧触发器同语义）。变量类条件默认上升沿（Rise）防重复。</summary>
+    private string ExecuteGeneralTrigger(StepNode node, List<StepNode> flat, ref int index, int round)
+    {
+        var g = node.GeneralTrigger!;
+        if (g.Conditions.Count == 0)
+            throw new InvalidOperationException("通用触发器未配置任何条件");
+
+        Set(RecTaskRunState.WaitingTrigger, node.DisplayText, index: index, round: round, nodeId: node.Id);
+        AppLog.Write("TASK", $"General trigger: {g.Summary()}（timeout {g.TimeoutSec}s，poll {g.PollIntervalMs}ms）");
+        var deadline = g.TimeoutSec > 0 ? DateTime.Now.AddSeconds(g.TimeoutSec) : (DateTime?)null;
+        var waitStart = DateTime.Now;
+        var states = new GenCondState[g.Conditions.Count];
+        for (var i = 0; i < states.Length; i++) states[i] = new GenCondState();
+
+        bool? prevHeld = null;      // 组合结果的上一拍（null=首拍，无沿可判——首拍为真不算上升沿）
+        DateTime? trueSince = null; // 防抖计时起点（组合结果连续为真才有效，翻假清零）
+        var cooldownUntil = DateTime.MinValue;
+        var firedCount = 0;
+
+        while (true)
+        {
+            _cts.Token.ThrowIfCancellationRequested();
+
+            if (DateTime.Now >= cooldownUntil)
+            {
+                var held = EvalGenCombined(g, states, waitStart);
+                if (held && trueSince is null) trueSince = DateTime.Now;
+                if (!held) trueSince = null;
+                var stable = held && (g.HoldMs <= 0 || (DateTime.Now - trueSince!.Value).TotalMilliseconds >= g.HoldMs);
+                // 边沿：上升沿只认"假→稳定真"；下降沿在结果翻假那一刻（防抖只防假信号持续成真，不拦瞬时翻转）
+                var rise = stable && prevHeld != true;
+                var fall = !held && prevHeld == true;
+                var fire = g.Edge switch
+                {
+                    TriggerEdges.Fall => fall,
+                    TriggerEdges.Both => rise || fall,
+                    _ => rise, // rise 默认（变量类条件防重复触发）
+                };
+                prevHeld = held;
+
+                if (fire)
+                {
+                    firedCount++;
+                    SetLastVars(true, g.Summary()); // 内置变量：触发时的条件摘要进 last
+                    AppLog.Write("TASK", $"General trigger MET（{(firedCount == 1 ? "首次" : $"第 {firedCount} 次")}）: {g.Summary()} → 执行子步骤 {node.Children.Count} 个");
+                    try
+                    {
+                        foreach (var child in node.Children)
+                            ExecuteNode(child, flat, ref index, round: round);
+                    }
+                    catch (StepSignalException sig) when (sig.SignalKind is StepKinds.Break or StepKinds.Continue)
+                    {
+                        // 项5：与旧触发器同语义——触发器是信号容器边界，break/continue=结束等待
+                        AppLog.Write("TASK", $"General trigger: 子步骤发出 {sig.SignalKind} → 触发器无下一轮语义，结束等待并继续");
+                    }
+                    if (g.CooldownMs <= 0)
+                        return $"已触发（{g.Summary()}），子步骤 {node.Children.Count} 个已执行";
+                    // 重复触发模式：冷却后继续等待；冷却期内的状态不参与边沿判定（重立基线）
+                    cooldownUntil = DateTime.Now.AddMilliseconds(g.CooldownMs);
+                    prevHeld = null;
+                    trueSince = null;
+                    AppLog.Write("TASK", $"General trigger: 冷却 {g.CooldownMs}ms 后继续等待重复触发");
+                }
+            }
+
+            if (deadline is not null && DateTime.Now > deadline)
+            {
+                if (firedCount >= 1)
+                {
+                    // 重复触发模式超时：期间已触发过=目的达成，成功收场（0 次=失败）
+                    AppLog.Write("TASK", $"General trigger: 超时收场（期间已触发 {firedCount} 次）→ 按成功继续");
+                    return $"已触发 {firedCount} 次（{g.Summary()}），超时收场";
+                }
+                throw new InvalidOperationException($"通用触发器等待超时（{g.TimeoutSec}s）：{g.Summary()}"); // RunResult 失败记账由 ExecuteNode 统一写
+            }
+            Sleep(Math.Max(50, g.PollIntervalMs));
+        }
+    }
+
+    /// <summary>组合求值：逐条件 → AND/OR 短路组合 → NOT 整体取反。</summary>
+    private bool EvalGenCombined(GeneralTriggerSpec g, GenCondState[] states, DateTime waitStart)
+    {
+        var combined = g.Logic == TriggerLogic.And;
+        for (var i = 0; i < g.Conditions.Count; i++)
+        {
+            var v = EvalGenCondition(g.Conditions[i], states[i], waitStart);
+            combined = g.Logic == TriggerLogic.And ? combined && v : combined || v;
+        }
+        return g.Not ? !combined : combined;
+    }
+
+    /// <summary>单条件求值：⏰时间（绝对时刻已过=立即满足 / 间隔自等待开始计）/ 📊变量（比较符复用条件步骤）
+    /// / ⚡元素事件（出现=可解析定位、消失=解析失败、属性变化=首读作基线，ExpectedValue 非空=变为期望值）。
+    /// 解析失败/读值失败一律按"条件不满足"继续轮询（与旧触发器 ReadElementProperty 同口径，不判失败）。</summary>
+    private bool EvalGenCondition(TriggerCondition c, GenCondState state, DateTime waitStart)
+    {
+        switch (c.Source)
+        {
+            case TriggerSources.Time:
+                return c.TimeMode == TriggerTimeModes.Absolute
+                    ? DateTime.Now >= c.At
+                    : (DateTime.Now - waitStart).TotalMilliseconds >= c.IntervalMs;
+
+            case TriggerSources.Var:
+                return CompareOperands(c.Op, ResolveOperand(c.Expression), ResolveOperand(c.Threshold));
+
+            case TriggerSources.Element:
+                switch (c.Event)
+                {
+                    case TriggerEvents.Appear:
+                        return ElementPresent(c.ElementSpec);
+                    case TriggerEvents.Disappear:
+                        return !ElementPresent(c.ElementSpec);
+                    default: // PropertyChange
+                    {
+                        var value = TryReadProperty(ResolveForRead, c.ElementSpec, c.Property, out var v) ? v : null;
+                        if (!string.IsNullOrEmpty(c.ExpectedValue))
+                            return value is not null && value == c.ExpectedValue; // 变为期望值（与旧触发器 Equals 同口径，不做变量替换）
+                        if (!state.HasBaseline)
+                        {
+                            state.HasBaseline = true; // 首读作基线，不触发
+                            state.Baseline = value ?? "";
+                            return false;
+                        }
+                        return value is not null && value != state.Baseline; // 任意变化
+                    }
+                }
+
+            default:
+                throw new InvalidOperationException($"通用触发器未知触发源: {c.Source}");
+        }
+
+        bool ElementPresent(string spec)
+        {
+            try { return ResolveForRead(spec) is not null; }
+            catch { return false; }
+        }
     }
 
     /// <summary>pixels 帧差触发器（spec-v3-双路线契约方案 §3.5 阶段④）：sig[0] 窗口身份+尺寸校验
@@ -1234,8 +1475,16 @@ public sealed class RecordingTaskRunner : IDisposable
                         SetLastVars(true, signal); // 内置变量：触发时的变化信号进 last
                         AppLog.Write("TASK", $"Pixels trigger MET: {signal} → 执行子步骤 {node.Children.Count} 个" +
                             (warnings.Count > 0 ? $"（等待期间 warning {warnings.Count} 条）" : ""));
-                        foreach (var child in node.Children)
-                            ExecuteNode(child, flat, ref index, round: round);
+                        try
+                        {
+                            foreach (var child in node.Children)
+                                ExecuteNode(child, flat, ref index, round: round);
+                        }
+                        catch (StepSignalException sig) when (sig.SignalKind is StepKinds.Break or StepKinds.Continue)
+                        {
+                            // 项5：与旧触发器同语义——pixels 触发器也是信号容器边界，break/continue=结束等待
+                            AppLog.Write("TASK", $"Pixels trigger: 子步骤发出 {sig.SignalKind} → 触发器无下一轮语义，结束等待并继续");
+                        }
                         return $"已触发：{signal}" + (warnings.Count > 0 ? $"；等待期间 warning {warnings.Count} 条（见日志）" : "");
                     }
                 }
@@ -1259,6 +1508,14 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>节拍制补睡量（纯函数，便于单测）：周期−本轮已耗时（向上取整毫秒）；已超时=0（不补睡）。</summary>
     public static int LoopRemainMs(int intervalMs, double elapsedMs)
         => intervalMs <= 0 ? 0 : Math.Max(0, (int)Math.Ceiling(intervalMs - elapsedMs));
+
+    /// <summary>循环目标文案（项11 {loopTarget}）：count=轮数 / duration=毫秒 / deadline=截至时刻。</summary>
+    private static string LoopTargetText(StepNode node) => node.LoopEndMode switch
+    {
+        LoopEndModes.Duration => node.LoopDurationMs.ToString(),
+        LoopEndModes.Deadline => node.LoopDeadline.ToString("yyyy-MM-dd HH:mm:ss"),
+        _ => node.LoopCount.ToString(),
+    };
 
     private void Sleep(int ms)
     {

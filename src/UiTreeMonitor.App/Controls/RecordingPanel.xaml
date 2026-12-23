@@ -197,11 +197,18 @@
                               ToolTip="组内子步骤各自线程并发执行（如 采集数据、截图1、截图2 同时跑），全部结束才继续；插入后 Shift 多选行按 Tab 移入作为子步骤；任一子步骤失败=组失败"/>
                     <MenuItem Header="⚗ 插入触发器（元素监控）" Click="MenuInsertTrigger_Click"
                               ToolTip="启动随鼠标捕获：把鼠标移到目标元素上，点蓝框右上角烧杯按钮后弹编辑"/>
+                    <MenuItem Header="🧲 插入通用触发器（多源条件）" Click="MenuInsertGenTrigger_Click"
+                              ToolTip="启动随鼠标捕获：烧杯选定目标元素 → 弹编辑（预填一条元素事件条件，可再加 ⏰时间/📊变量 条件；AND·OR·NOT 组合 + 边沿/防抖/冷却，批2 项4）"/>
+                    <MenuItem Header="🎯 响应动作" ToolTip="控制信号节点（批2 项5）：无参数，执行即发信号——break/continue 由最近的 循环/触发器 捕获；停止任务=终止全任务（按正常完成记账）。嵌套循环 break 只退一层；并行组内只影响所在分支">
+                        <MenuItem Header="⏹ 停止任务（终止整个任务）" Click="MenuInsertStopTask_Click"/>
+                        <MenuItem Header="⏭ 退出循环（break）" Click="MenuInsertBreak_Click"/>
+                        <MenuItem Header="↪ 进入下一轮（continue）" Click="MenuInsertContinue_Click"/>
+                    </MenuItem>
                     <Separator x:Name="SepStepB"/>
                     <MenuItem Header="⬆ 上移" x:Name="MenuMoveUp" Click="MenuMoveUp_Click"/>
                     <MenuItem Header="⬇ 下移" x:Name="MenuMoveDown" Click="MenuMoveDown_Click"/>
-                    <MenuItem Header="📂 移入上方循环/并行组/触发器" x:Name="MenuMoveInto" Click="MenuMoveIntoContainer_Click"
-                              ToolTip="把选中步骤移动到其上方最近的 循环/并行组/触发器 容器内"/>
+                    <MenuItem Header="📂 移入上方循环/条件/并行组/触发器" x:Name="MenuMoveInto" Click="MenuMoveIntoContainer_Click"
+                              ToolTip="把选中步骤移动到其上方最近的 循环/条件判断/并行组/触发器 容器内"/>
                     <Separator x:Name="SepStepC"/>
                     <MenuItem Header="🚦 启用/禁用" x:Name="MenuToggleEnabled" Click="MenuToggleEnabled_Click"/>
                     <MenuItem Header="🗑 删除" x:Name="MenuDeleteStep" Click="MenuDeleteStep_Click"
