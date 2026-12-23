@@ -103,6 +103,14 @@ public sealed class RecordingTaskRunner : IDisposable
     /// 写线程 定时1s/定量64条 双条件刷盘；中断/停止/失败 出口 FlushSync 收余量）。null=未启用或创建失败（走全量回退）。</summary>
     private MonitorDataWriter? _dataWriter;
 
+    // ==== 步骤寻址结果表（项10，2026-12-23 批3）====
+    /// <summary>节点引用 → 步骤树序号（IndexText 同款编号：根级 1、2…；子级 1.1、1.1.1…，与步骤树显示一致）。
+    /// Run() 启动时对全树（含禁用步骤，编号口径与 UI 显示一致）一次性构建。</summary>
+    private readonly Dictionary<StepNode, string> _nodeIndexText = new();
+    /// <summary>已执行步骤的结果（序号 → RunResult 文本）：{N.结果} 的取数源。
+    /// 序号不在表里=该步尚未执行（条件跳过/在引用点之后）→ 替换处 fail-closed 报错，绝不静默空串。</summary>
+    private readonly Dictionary<string, string> _stepResults = new(StringComparer.Ordinal);
+
     /// <summary>任务变量只读视图（测试/UI 展示用）。每次取快照副本——并行组运行期间后台线程仍在写入，
     /// 直接暴露活字典会与 _varsGate 的加锁纪律打架。</summary>
     public IReadOnlyDictionary<string, string> Variables
@@ -114,6 +122,52 @@ public sealed class RecordingTaskRunner : IDisposable
     private Dictionary<string, string> VarsSnapshot()
     {
         lock (_varsGate) return new Dictionary<string, string>(_vars, _vars.Comparer);
+    }
+
+    /// <summary>构建步骤序号表（项10）：树形递归编号——根级 1..n，子级父号.j，与步骤树 IndexText 显示同款。
+    /// 全树含禁用步骤都编号（编号是"位置"，与 UI 显示一致，禁用与否不影响后面步骤的序号）。</summary>
+    private void BuildStepNumbering()
+    {
+        _nodeIndexText.Clear();
+        void Walk(List<StepNode> list, string prefix)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                var idx = prefix.Length == 0 ? $"{i + 1}" : $"{prefix}{i + 1}";
+                _nodeIndexText[list[i]] = idx;
+                Walk(list[i].Children, idx + ".");
+            }
+        }
+        Walk(Task.Steps, "");
+    }
+
+    /// <summary>步骤结果记账（项10）：每步执行完（成功或失败）把 RunResult 写进序号表，供 {N.结果} 取用。</summary>
+    private void RecordStepResult(StepNode node, string result)
+    {
+        if (!_nodeIndexText.TryGetValue(node, out var idx)) return;
+        lock (_varsGate) _stepResults[idx] = result ?? "";
+    }
+
+    /// <summary>变量替换（全任务统一入口）：{变量} + 项10 {N.结果} 步骤寻址。
+    /// 顺序：先普通 {变量} 再 {N.结果}（步骤结果文本可能含花括号如 "{a} = OK"，后替换避免被二次展开）。
+    /// {N.结果} fail-closed——序号不存在 / 序号存在但该步尚未执行（被条件跳过或排在引用点之后）
+    /// 都抛出并说明原因，绝不静默替换为空串（引用错步比报错更坏）。</summary>
+    private string SubstituteText(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw) || !raw.Contains('{')) return raw ?? "";
+        var text = TaskExpression.Substitute(raw, VarsSnapshot());
+        return TaskExpression.StepResultPattern.Replace(text, m =>
+        {
+            var idx = m.Groups[1].Value;
+            lock (_varsGate)
+            {
+                if (!_stepResults.TryGetValue(idx, out var r))
+                    throw new InvalidOperationException(_nodeIndexText.ContainsValue(idx)
+                        ? $"步骤 {idx} 尚未执行（被条件跳过，或排在引用它的步骤之后），{{{idx}.结果}} 不可用"
+                        : $"引用的步骤序号 {{{idx}.结果}} 不存在（步骤树没有第 {idx} 步——插入/删除步骤后序号会漂移，请重新核对引用）");
+                return r ?? "";
+            }
+        });
     }
 
     public RecordingTask Task { get; }
@@ -158,7 +212,9 @@ public sealed class RecordingTaskRunner : IDisposable
     private void Run()
     {
         Set(RecTaskRunState.Running, "启动");
-        lock (_varsGate) _vars.Clear();
+        lock (_varsGate) { _vars.Clear(); _stepResults.Clear(); }
+        Uia.ProfileProbe.Reset(); // E5 埋点：每个任务独立样本窗口
+        BuildStepNumbering(); // 项10：步骤序号表（{N.结果} 取数与 fail-closed 校验的依据）
         var index = 0;
         var endedByStop = false;
         try
@@ -207,6 +263,10 @@ public sealed class RecordingTaskRunner : IDisposable
         // 项C：快速截图后台编码队列冲刷——完成/失败/停止三条出口都等余量落盘（帧已取到的不丢）
         if (!Uia.ShotPersister.FlushAll(TimeSpan.FromSeconds(10)))
             AppLog.Write("TASK", "截图后台落盘 10s 未清空队列，剩余帧由后台线程继续处理（不丢，详见 SHOT 日志）");
+        // E5 埋点（2026-12-23 拍距塌方实验）：完成/失败/停止三条出口都出分段汇总（定案后移除）
+        var prof = Uia.ProfileProbe.Summary();
+        if (prof.Length > 0)
+            AppLog.Write("TASK", $"埋点汇总: {prof}");
         // 项3：监控采样自动落盘——完成/失败/停止三条出口都生成（已采到的数据不随任务失败丢掉）
         FinalizeMonitorData();
     }
@@ -321,6 +381,7 @@ public sealed class RecordingTaskRunner : IDisposable
         catch (Exception ex) when (ex is not OperationCanceledException and not StepSignalException)
         {
             node.RunResult = $"失败: {ex.Message}"; // ★ 统一记账（失败分支）：各 ExecuteXxx 不再自行写结果
+            RecordStepResult(node, node.RunResult); // 项10：失败结果同样入序号表（{N.结果} 可引用失败原因）
             SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 last（任务随即中止）
             node.LastVarChanges = ComputeVarChanges(node, varsBefore, VarsSnapshot()); // 失败步也记账（引用/改写一并呈现）
             if (ex is StepFailureException) throw; // 子步骤失败已带上下文，原样上抛（防逐层包成"步骤[循环]失败: 步骤[子]失败: …"）
@@ -540,18 +601,20 @@ public sealed class RecordingTaskRunner : IDisposable
         }
 
         if (result.Length > 0)
+        {
             node.RunResult = result; // ★ 统一记账（成功分支）：唯一写点
+            RecordStepResult(node, result); // 项10：结果入序号表，后续步骤 {N.结果} 可寻址引用
+        }
     }
 
     /// <summary>通知步骤：弹 Windows 弹窗通知（发后即忘，不阻塞任务）。
     /// 文案默认=任务名 + 执行进度；自定义文案支持 {变量} 传参（未定义变量=该步失败，fail-closed）。</summary>
     private string ExecuteNotification(StepNode node, List<StepNode> flat, int index)
     {
-        var vars = VarsSnapshot();
-        var title = string.IsNullOrEmpty(node.NotifyTitle) ? Task.Name : TaskExpression.Substitute(node.NotifyTitle, vars);
+        var title = string.IsNullOrEmpty(node.NotifyTitle) ? Task.Name : SubstituteText(node.NotifyTitle);
         var text = string.IsNullOrEmpty(node.NotifyText)
             ? $"执行到第 {index + 1}/{flat.Count} 步（通知步骤）"
-            : TaskExpression.Substitute(node.NotifyText, vars);
+            : SubstituteText(node.NotifyText);
         if (_ui?.Notify is null)
         {
             // 无 UI 通道（如未来无界面宿主）：如实记账，不阻塞
@@ -582,11 +645,10 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException("弹窗步骤需要 UI 通道（应用内运行才可用）");
         // 展示层变量替换：弹窗标题/说明/默认值允许 {变量} 引用（与通知文案同语义）；
         // 用 Clone 快照传展示副本，避免改写编辑中的任务树（应答仍以原 node 的 VarName 落变量）
-        var vars = VarsSnapshot();
         var displayNode = node.Clone();
-        displayNode.PromptTitle = TaskExpression.Substitute(node.PromptTitle, vars);
-        displayNode.PromptText = TaskExpression.Substitute(node.PromptText, vars);
-        displayNode.PromptDefault = TaskExpression.Substitute(node.PromptDefault, vars);
+        displayNode.PromptTitle = SubstituteText(node.PromptTitle);
+        displayNode.PromptText = SubstituteText(node.PromptText);
+        displayNode.PromptDefault = SubstituteText(node.PromptDefault);
         var answer = _ui.Prompt(displayNode);
         if (answer.Cancelled)
             throw new InvalidOperationException("用户取消了弹窗，任务中止");
@@ -660,19 +722,24 @@ public sealed class RecordingTaskRunner : IDisposable
         return $"{{{node.VarName}}} = {value ?? "(空)"}";
     }
 
-    /// <summary>计算步骤：{变量} 替换后算术求值（+ - * / % 括号）→ 结果存入任务变量。</summary>
+    /// <summary>计算步骤：{变量} 替换后求值（项6 批3 类型化）——+ - * / % 算术（数值）、&amp; 文本拼接、
+    /// abs/round/len 函数、true/false 布尔字面量；结果类型随表达式（数值/文本/布尔），类型与值一并存入变量并进 RunResult。</summary>
     private string ExecuteCalc(StepNode node)
     {
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
         if (string.IsNullOrWhiteSpace(node.CalcExpression))
             throw new InvalidOperationException("计算步骤未配置表达式");
-        var value = TaskExpression.SubstituteAndEval(node.CalcExpression, VarsSnapshot());
-        var text = value.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+        var value = TaskExpression.EvalAny(SubstituteText(node.CalcExpression));
+        var text = TaskExpression.TextOf(value);
+        var kind = value switch
+        {
+            double => "数值", bool => "布尔", _ => "文本",
+        };
         SetTaskVar(node.VarName, text);
         SetLastVars(true, text);
-        AppLog.Write("TASK", $"Calc step OK: {node.CalcExpression} → {{{node.VarName}}} = {text}");
-        return $"{{{node.VarName}}} = {text}";
+        AppLog.Write("TASK", $"Calc step OK: {node.CalcExpression} → {{{node.VarName}}} = {text}（{kind}）");
+        return $"{{{node.VarName}}} = {text}（{kind}）";
     }
 
     /// <summary>设置变量步骤：值按字面文本存入任务变量（先做 {变量} 替换，未定义变量=该步失败 fail-closed）；
@@ -681,20 +748,21 @@ public sealed class RecordingTaskRunner : IDisposable
     {
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
-        var value = TaskExpression.Substitute(node.VarValue, VarsSnapshot());
+        var value = SubstituteText(node.VarValue);
         SetTaskVar(node.VarName, value);
         SetLastVars(true, value);
         AppLog.Write("TASK", $"SetVar step OK: {{{node.VarName}}} = {value}");
         return $"{{{node.VarName}}} = {value}";
     }
 
-    /// <summary>条件判断步骤：左值 条件 右值（两侧先 {变量} 替换，含算术符号再按表达式求值）；
-    /// 满足才执行子步骤，不满足整段跳过（不是失败）。数值两侧可解析则按数值比较（= ≠ > ≥ < ≤），否则按字符串。</summary>
+    /// <summary>条件判断步骤：左值 条件 右值（两侧先 {变量}/{N.结果} 替换，含算术符号再按表达式求值）；
+    /// 满足才执行子步骤，不满足整段跳过（不是失败）。比较类型（项6）：Auto=双侧可解析数值按数值比否则文本比；
+    /// 显式 数值/文本/文本忽略大小写/布尔 优先（不合法即该步失败，fail-closed）。</summary>
     private string ExecuteCondition(StepNode node, List<StepNode> flat, ref int index, int round)
     {
         var left = ResolveOperand(node.ConditionLeft);
         var right = ResolveOperand(node.ConditionRight);
-        var met = CompareOperands(node.ConditionOp, left, right);
+        var met = CompareOperands(node.ConditionOp, left, right, node.ConditionMode);
 
         var conditionText = $"{left} {node.ConditionOp} {right}";
         SetLastVars(true, met ? "满足" : "不满足"); // 步骤本身执行成功；满足与否看 last
@@ -706,10 +774,66 @@ public sealed class RecordingTaskRunner : IDisposable
     }
 
     /// <summary>条件比较符求值（条件步骤与通用触发器变量条件共用，批2 重构收口）：
-    /// Contains 文本包含；Equal/NotEqual 双侧可解析数值按数值比否则文本比；> ≥ < ≤ fail-closed 要求双侧数值。</summary>
-    private static bool CompareOperands(string op, string left, string right)
+    /// mode=Auto（默认，旧行为）——Contains 文本包含；Equal/NotEqual 双侧可解析数值按数值比否则文本比；
+    /// > ≥ < ≤ fail-closed 要求双侧数值。显式类型（项6 批3）优先：数值/文本/文本忽略大小写/布尔按类型比，
+    /// 不满足类型前提即抛错（fail-closed，不静默回退）。</summary>
+    private static bool CompareOperands(string op, string left, string right, string mode = CompareModes.Auto)
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
+        switch (mode)
+        {
+            case CompareModes.Number:
+            {
+                if (!double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out var nl)
+                    || !double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out var nr))
+                    throw new InvalidOperationException($"数值比较要求两侧都是数值（左='{left}' 右='{right}'）");
+                return op switch
+                {
+                    ConditionOps.Contains => throw new InvalidOperationException("「包含」只适用于文本比较（当前比较类型=数值）"),
+                    ConditionOps.Equal => nl == nr,
+                    ConditionOps.NotEqual => nl != nr,
+                    ConditionOps.GreaterOrEqual => nl >= nr,
+                    ConditionOps.Less => nl < nr,
+                    ConditionOps.LessOrEqual => nl <= nr,
+                    _ => nl > nr,
+                };
+            }
+            case CompareModes.Text:
+            case CompareModes.TextIgnoreCase:
+            {
+                var ignore = mode == CompareModes.TextIgnoreCase;
+                var cmpType = ignore ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                return op switch
+                {
+                    ConditionOps.Equal => string.Equals(left, right, cmpType),
+                    ConditionOps.NotEqual => !string.Equals(left, right, cmpType),
+                    ConditionOps.Contains => left.Contains(right, cmpType),
+                    // 文本排序按当前比较口径（字典序；忽略大小写变体同口径）
+                    ConditionOps.GreaterOrEqual => string.Compare(left, right, cmpType) >= 0,
+                    ConditionOps.Less => string.Compare(left, right, cmpType) < 0,
+                    ConditionOps.LessOrEqual => string.Compare(left, right, cmpType) <= 0,
+                    _ => string.Compare(left, right, cmpType) > 0,
+                };
+            }
+            case CompareModes.Bool:
+            {
+                if (!bool.TryParse(left, out var bl) || !bool.TryParse(right, out var br))
+                    throw new InvalidOperationException($"布尔比较要求两侧都是 True/False（左='{left}' 右='{right}'）");
+                var il = bl ? 1 : 0; var ir = br ? 1 : 0; // 排序口径：false < true
+                return op switch
+                {
+                    ConditionOps.Equal => bl == br,
+                    ConditionOps.NotEqual => bl != br,
+                    ConditionOps.GreaterOrEqual => il >= ir,
+                    ConditionOps.Less => il < ir,
+                    ConditionOps.LessOrEqual => il <= ir,
+                    ConditionOps.Greater => il > ir,
+                    _ => throw new InvalidOperationException("「包含」只适用于文本比较（当前比较类型=布尔）"),
+                };
+            }
+        }
+
+        // Auto（默认）=旧行为：双侧可解析数值按数值比，否则文本比；> ≥ < ≤ 要求双侧数值
         switch (op)
         {
             case ConditionOps.Contains:
@@ -727,7 +851,7 @@ public sealed class RecordingTaskRunner : IDisposable
             {
                 if (!double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out var gl)
                     || !double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out var gr))
-                    throw new InvalidOperationException($"条件 {op} 需要两侧都是数值（左='{left}' 右='{right}'）");
+                    throw new InvalidOperationException($"条件 {op} 需要两侧都是数值（左='{left}' 右='{right}'）；如按文本比较请选比较类型=文本");
                 return op switch
                 {
                     ConditionOps.GreaterOrEqual => gl >= gr,
@@ -739,11 +863,11 @@ public sealed class RecordingTaskRunner : IDisposable
         }
     }
 
-    /// <summary>条件操作数求值：{变量} 替换；替换后含算术符号再按表达式求值（如 "{limit} * 2"），
+    /// <summary>条件操作数求值：{变量}/{N.结果} 替换；替换后含算术符号再按表达式求值（如 "{limit} * 2"），
     /// 否则原样返回（纯数值或文本）。</summary>
     private string ResolveOperand(string raw)
     {
-        var text = TaskExpression.Substitute(raw, VarsSnapshot()).Trim();
+        var text = SubstituteText(raw).Trim();
         if (text.IndexOfAny(['+', '*', '/', '%']) >= 0
             || (text.IndexOf('-') > 0)) // 负号开头是数值字面量，不作表达式处理
             return TaskExpression.Eval(text).ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
@@ -789,15 +913,15 @@ public sealed class RecordingTaskRunner : IDisposable
                     AppLog.Write("TASK", $"Action step resolve note: {resolveNote}");
                 _resolveNote = resolveNote;
             }
-            // ★ 传参：字符串参数里的 {变量} 引用（读值/计算/弹窗输入产生的任务变量）在执行前替换，
+            // ★ 传参：字符串参数里的 {变量}/{N.结果} 引用（读值/计算/弹窗输入产生的任务变量）在执行前替换，
             //   写类动作的写后回读期望值同样取替换后的参数，语义一致。
-            //   快照替换：并行组子线程可能同时在写 _vars，不在锁内做替换
-            if (record.Parameters is { Length: > 0 } && VarsSnapshot() is { Count: > 0 } vars)
+            //   并行组子线程可能同时在写 _vars——SubstituteText 内部先取快照再替换，不在锁内做替换
+            if (record.Parameters is { Length: > 0 } && record.Parameters.Any(p => p is string s && s.Contains('{', StringComparison.Ordinal)))
             {
                 var substituted = new object?[record.Parameters.Length];
                 for (var i = 0; i < record.Parameters.Length; i++)
                     substituted[i] = record.Parameters[i] is string s && s.Contains('{', StringComparison.Ordinal)
-                        ? TaskExpression.Substitute(s, vars)
+                        ? SubstituteText(s)
                         : record.Parameters[i];
                 record = record with { Parameters = substituted };
             }
@@ -938,11 +1062,10 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException("截图步骤未配置目标元素");
         if (string.IsNullOrEmpty(node.ScreenshotDir))
             throw new InvalidOperationException("截图步骤未配置保存目录");
-        var vars = VarsSnapshot(); // 并行组子线程可能在写变量——快照替换
-        var dir = TaskExpression.Substitute(node.ScreenshotDir, vars);
-        var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : TaskExpression.Substitute(node.ScreenshotFile, vars).Trim();
+        var dir = SubstituteText(node.ScreenshotDir);
+        var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : SubstituteText(node.ScreenshotFile).Trim();
 
-        var el = ResolveForRead(node.ScreenshotSpec);
+        var el = Uia.ProfileProbe.Measure("截图.定位", () => ResolveForRead(node.ScreenshotSpec));
         if (el is null || el.BoundingRectangle.IsEmpty)
         {
             var note = Uia.PlaybackResolve.Detail;
@@ -1024,7 +1147,10 @@ public sealed class RecordingTaskRunner : IDisposable
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
 
-        if (!TryReadProperty(ResolveForRead, m.ElementSpec, m.Property, out var raw))
+        var readSw = System.Diagnostics.Stopwatch.StartNew();
+        var readOk = TryReadProperty(ResolveForRead, m.ElementSpec, m.Property, out var raw);
+        Uia.ProfileProbe.Add("监控.定位+读值", readSw.ElapsedMilliseconds);
+        if (!readOk)
         {
             var note = Uia.PlaybackResolve.Detail;
             throw new InvalidOperationException($"监控采样目标元素未找到: {m.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
@@ -1365,7 +1491,7 @@ public sealed class RecordingTaskRunner : IDisposable
                     : (DateTime.Now - waitStart).TotalMilliseconds >= c.IntervalMs;
 
             case TriggerSources.Var:
-                return CompareOperands(c.Op, ResolveOperand(c.Expression), ResolveOperand(c.Threshold));
+                return CompareOperands(c.Op, ResolveOperand(c.Expression), ResolveOperand(c.Threshold), c.CompareMode);
 
             case TriggerSources.Element:
                 switch (c.Event)

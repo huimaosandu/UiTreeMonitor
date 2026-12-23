@@ -855,7 +855,7 @@ public class RecordingTaskTests
             Kind = StepKinds.Trigger,
             Trigger = new ElementTriggerSpec { ElementName = "温度", Property = "Value", Condition = "Greater", ExpectedValue = "80" },
         };
-        Assert.Equal("⚗ 触发器：温度 的 Value > 80", trig.DisplayText);
+        Assert.Equal("⚗ 触发器（元素·旧版）：温度 的 Value > 80", trig.DisplayText); // 批2.5：元素触发器标注"旧版"
         Assert.Contains("纯等待点", trig.DetailText);
 
         // 动作：Pattern.Method 元素名
@@ -1168,7 +1168,7 @@ public class RecordingTaskTests
         Assert.Equal("3", runner.Variables["total"]);
         Assert.Equal("50", runner.Variables["last"]);
         Assert.Equal("True", runner.Variables["lastOk"]);
-        Assert.Equal("{y} = 50", task.Steps[1].Children[0].RunResult); // RunResult 记账（项7：{变量} 形态）
+        Assert.Equal("{y} = 50（数值）", task.Steps[1].Children[0].RunResult); // RunResult 记账（批3：结果类型一并标注）
     }
 
     [Fact]

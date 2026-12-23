@@ -65,7 +65,7 @@ public class GeneralTriggerSignalLoopVarTests
             Conditions =
             {
                 new TriggerCondition { Source = TriggerSources.Time, TimeMode = TriggerTimeModes.Interval, IntervalMs = 1500 },
-                new TriggerCondition { Source = TriggerSources.Var, Expression = "{x}", Op = ConditionOps.Greater, Threshold = "3" },
+                new TriggerCondition { Source = TriggerSources.Var, Expression = "{x}", Op = ConditionOps.Greater, Threshold = "3", CompareMode = CompareModes.Text },
             },
         };
         var copy = node.Clone();
@@ -82,6 +82,7 @@ public class GeneralTriggerSignalLoopVarTests
         Assert.Equal(200, copy.GeneralTrigger.PollIntervalMs);
         Assert.Equal(1500, copy.GeneralTrigger.Conditions[0].IntervalMs);
         Assert.Equal(ConditionOps.Greater, copy.GeneralTrigger.Conditions[1].Op);
+        Assert.Equal(CompareModes.Text, copy.GeneralTrigger.Conditions[1].CompareMode); // 项6 批3：比较类型随 Clone
     }
 
     [Fact]
@@ -96,7 +97,7 @@ public class GeneralTriggerSignalLoopVarTests
                 {
                     g.Logic = TriggerLogic.Or;
                     g.CooldownMs = 500;
-                    g.Conditions.Add(new TriggerCondition { Source = TriggerSources.Var, Expression = "{a}", Op = ConditionOps.Less, Threshold = "10" });
+                    g.Conditions.Add(new TriggerCondition { Source = TriggerSources.Var, Expression = "{a}", Op = ConditionOps.Less, Threshold = "10", CompareMode = CompareModes.TextIgnoreCase });
                 }, MakeSetVar("b", "1")),
             },
         };
@@ -113,6 +114,7 @@ public class GeneralTriggerSignalLoopVarTests
         Assert.Equal("{a}", cond.Expression);
         Assert.Equal(ConditionOps.Less, cond.Op);
         Assert.Equal("10", cond.Threshold);
+        Assert.Equal(CompareModes.TextIgnoreCase, cond.CompareMode); // 项6 批3：比较类型 JSON 往返
         Assert.Single(node.Children);
     }
 
@@ -136,7 +138,7 @@ public class GeneralTriggerSignalLoopVarTests
     [Fact]
     public void DisplayText_GeneralTriggerAndResponseActions_DescribeBehavior()
     {
-        Assert.Contains("通用触发器", MakeGenTrigger().DisplayText);
+        Assert.Contains("触发器", MakeGenTrigger().DisplayText); // 批2.5：菜单改名"插入触发器"，旧版元素触发器走"旧版"后缀
         Assert.Contains("退出循环", new StepNode { Kind = StepKinds.Break }.DisplayText);
         Assert.Contains("进入下一轮", new StepNode { Kind = StepKinds.Continue }.DisplayText);
         Assert.Contains("停止任务", new StepNode { Kind = StepKinds.StopTask }.DisplayText);

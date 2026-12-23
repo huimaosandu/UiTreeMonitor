@@ -42,6 +42,23 @@ public static class ConditionOps
     public const string LessOrEqual = "≤";
 }
 
+/// <summary>比较类型（项6，2026-12-23 批3）：显式指定条件/触发器条件两侧按什么类型比较。
+/// Auto=旧行为（双侧可解析数值按数值比，否则文本比），兼容旧任务默认值。</summary>
+public static class CompareModes
+{
+    public const string Auto = "auto";
+    public const string Number = "number";
+    public const string Text = "text";
+    public const string TextIgnoreCase = "textIgnoreCase";
+    public const string Bool = "bool";
+
+    /// <summary>类型中文名（UI 显示/报错文案）。</summary>
+    public static string DisplayName(string mode) => mode switch
+    {
+        Number => "数值", Text => "文本", TextIgnoreCase => "文本（忽略大小写）", Bool => "布尔", _ => "自动",
+    };
+}
+
 /// <summary>弹窗步骤的交互模式。</summary>
 public static class PromptModes
 {
@@ -178,8 +195,9 @@ public sealed class TriggerCondition
     public string Expression { get; set; } = "";   // 左值（可 {变量} 引用监控产出）
     public string Op { get; set; } = ConditionOps.Equal;
     public string Threshold { get; set; } = "";    // 右值
+    public string CompareMode { get; set; } = CompareModes.Auto; // 项6：比较类型（Auto=旧行为）
 
-    // ---- 元素源（TriggerSources.Element）----
+    // ---- 元素源（TriggerSources.Element；旧任务兼容保留，编辑器已移除该触发源——批2.5）----
     public string ElementSpec { get; set; } = "";
     public string ElementName { get; set; } = "";
     public string Property { get; set; } = "Value";
@@ -189,7 +207,7 @@ public sealed class TriggerCondition
     public TriggerCondition Clone() => new()
     {
         Source = Source, TimeMode = TimeMode, IntervalMs = IntervalMs, At = At,
-        Expression = Expression, Op = Op, Threshold = Threshold,
+        Expression = Expression, Op = Op, Threshold = Threshold, CompareMode = CompareMode,
         ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
         Event = Event, ExpectedValue = ExpectedValue,
     };
@@ -357,6 +375,7 @@ public sealed class StepNode
     public string ConditionLeft { get; set; } = "";      // Kind=condition 左值（数值/文本/{变量}）
     public string ConditionOp { get; set; } = ConditionOps.Equal;   // Kind=condition 比较运算符（ConditionOps）
     public string ConditionRight { get; set; } = "";     // Kind=condition 右值（数值/文本/{变量}）
+    public string ConditionMode { get; set; } = CompareModes.Auto;  // Kind=condition 比较类型（项6，Auto=旧行为）
     public List<StepNode> Children { get; set; } = new(); // loop/trigger/condition 子步骤
 
     /// <summary>深拷贝（保存任务=对内存树做快照，克隆漏字段=配置静默丢失。
@@ -377,6 +396,7 @@ public sealed class StepNode
         Monitor = Monitor?.Clone(),
         VarName = VarName, VarValue = VarValue, CalcExpression = CalcExpression,
         ConditionLeft = ConditionLeft, ConditionOp = ConditionOp, ConditionRight = ConditionRight,
+        ConditionMode = ConditionMode,
         Children = Children.ConvertAll(c => c.Clone()),
     };
 
@@ -401,12 +421,12 @@ public sealed class StepNode
         StepKinds.Delay => $"⏱ 延时 {DelayMs}ms",
         StepKinds.Timer => $"⏰ 定时 {TriggerAt:yyyy-MM-dd HH:mm:ss}",
         StepKinds.Trigger => GeneralTrigger is not null
-            ? $"🧲 通用触发器：{GeneralTrigger.Summary()}（子步骤 {Children.Count} 个）"
+            ? $"⏱ 触发器：{GeneralTrigger.Summary()}（子步骤 {Children.Count} 个）"
             : Trigger is null
             ? "⚗ 触发器（未配置）"
             : Trigger.IsPixels
-                ? $"⚗ 触发器（pixels）：{Brief(Trigger.ElementName)} 动作点邻域变化 ≥{Trigger.PixelsThresholdPct:0.#}%（连续 {Trigger.PixelsDebounce} 次）"
-                : $"⚗ 触发器：{Brief(Trigger.ElementName)} 的 {Trigger.Property} {CondText(Trigger.Condition)} {(Trigger.Condition == "Changed" ? "" : Trigger.ExpectedValue ?? "")}",
+                ? $"⚗ 触发器（元素·pixels·旧版）：{Brief(Trigger.ElementName)} 动作点邻域变化 ≥{Trigger.PixelsThresholdPct:0.#}%（连续 {Trigger.PixelsDebounce} 次）"
+                : $"⚗ 触发器（元素·旧版）：{Brief(Trigger.ElementName)} 的 {Trigger.Property} {CondText(Trigger.Condition)} {(Trigger.Condition == "Changed" ? "" : Trigger.ExpectedValue ?? "")}",
         StepKinds.Screenshot => string.IsNullOrEmpty(ScreenshotSpec)
             ? "📷 截图（未配置）"
             : $"📷 截图 {ScreenshotName}{(ScreenshotFastMode ? "（快速）" : "")}",

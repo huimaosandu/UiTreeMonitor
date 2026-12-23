@@ -59,7 +59,6 @@ public partial class MainWindow : Window
     private MouseCaptureResult? _lastHoverResult; // 当前悬停选中的元素（烧杯按钮回调用）
     private bool _screenshotPicking;  // 截图目标拾取中（蓝框右上角已临时切换为剪刀）：烧杯回调走截图分叉
     private bool _screenshotPickSolo; // 截图拾取由右键插入发起且为此单独启动了静默捕获：完成后停止并恢复烧杯图标
-    private bool _triggerPicking;     // 触发器目标拾取中（右键"插入触发器"显式发起）：烧杯回调走触发器分叉
                                       // （监控采样步骤=录制中裸烧杯的默认语义，无需拾取标志）
     private TreeNodeViewModel? _selectedNode; // 当前树选中节点（Details 面板联动）
 
@@ -713,24 +712,9 @@ public partial class MainWindow : Window
             _settings.RecordMouseLeft, _settings.RecordMouseRight,
             _settings.RecordKeyboard,
             _settings.RecordMouseDouble, _settings.RecordMouseWheel);
-        // ★ 注入触发器目标捕获通道（右键"插入触发器"用）：启动/停止随鼠标捕获（蓝框+烧杯）
-        RecordingPanel.StartTriggerCapture = () =>
-        {
-            if (!_silentCapturing) StartSilentCapture();
-            // 触发器拾取覆盖截图拾取（两者共用蓝框右上角按钮，后发起者优先）：退出截图模式并恢复烧杯
-            if (_screenshotPicking)
-            {
-                _screenshotPicking = false;
-                _screenshotPickSolo = false;
-                try { HollowHighlightDriver.GetDefaultInstance().SetSnapshotIcon("\uF3A6"); } catch { /* 忽略 */ }
-            }
-            // ★ 工单②：录制中裸点烧杯默认=监控采样步骤，触发器改为仅右键显式入口（优先级：截图>触发器>监控）
-            _triggerPicking = true;
-            return true;
-        };
-        RecordingPanel.StopTriggerCapture = StopSilentCapture;
         // ★ 注入截图目标捕获通道（右键"插入截图步骤"用）：蓝框右上角烧杯临时切换为剪刀
         //   （✂ U+2702 用系统字体 Segoe UI Symbol 绘制——Fabric 私有字体无剪刀字形）
+        //   （批2.5：触发器插入已改为直接弹编辑弹窗，不再有触发器目标捕获通道）
         RecordingPanel.StartScreenshotCapture = () =>
         {
             var solo = !_silentCapturing;       // 录制中静默捕获本就在跑（复用，完成后不停）；否则为截图单独启动
@@ -1027,7 +1011,6 @@ public partial class MainWindow : Window
         // 防御：截图拾取挂起时被停止（如停止录制）——清除拾取标志并确保烧杯图标还原（同值 SetIcon 短路，无副作用）
         _screenshotPicking = false;
         _screenshotPickSolo = false;
-        _triggerPicking = false;
         try { HollowHighlightDriver.GetDefaultInstance().SetSnapshotIcon("\uF3A6"); } catch { /* 忽略 */ }
         Log("静默捕获已停止");
     }
@@ -1118,35 +1101,8 @@ public partial class MainWindow : Window
                 }
                 return;
             }
-            // ★ 触发器分叉：仅右键"插入触发器"显式入口（工单②起录制中裸烧杯默认=监控采样步骤）
-            if (_triggerPicking)
-            {
-                _triggerPicking = false;
-                var r = _lastHoverResult;
-                _detailsLocked = true; // 锁定 Details（弹窗期间不跟随刷新）
-                if (r is null || !r.IsValid)
-                {
-                    TxtStatus.Text = "未选中有效元素，未创建触发器";
-                    return;
-                }
-                // 弹窗期间暂停悬停处理（蓝框不跟随到弹窗上），关闭后恢复——静默捕获不停（录制可继续）
-                _mouseCapture.ResultProduced -= OnCaptureResult;
-                try { HollowHighlightDriver.GetDefaultInstance().Clear(); } catch { /* 忽略 */ }
-                try
-                {
-                    var spec = BuildSpecFromCapture(r);
-                    var name = string.IsNullOrEmpty(r.Name) ? $"{r.ControlType}（pid {r.ProcessId}）" : r.Name!;
-                    Log($"[TRIGGER-PICK] beaker on '{name}' → spec={Trunc(spec, 80)}");
-                    RecordingPanel.OnTriggerElementCaptured(spec, name);
-                }
-                finally
-                {
-                    _mouseCapture.ResultProduced += OnCaptureResult;
-                }
-                return;
-            }
-
             // ★ 监控分叉（录制中裸点烧杯=监控采样步骤，唯一入口）：目标选定 → 弹配置
+            //   （批2.5：触发器分叉已删——插入触发器不再经烧杯捕获，直接弹编辑弹窗）
             //   （属性/提取规则/存入变量）→ 插入步骤树（录制不中断）
             var mr = _lastHoverResult;
             _detailsLocked = true;

@@ -17,6 +17,11 @@ public static class TaskExpression
 
     private static readonly Regex VarNamePattern = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
 
+    /// <summary>步骤寻址引用 {N.结果}（项10，2026-12-23 批3）：N=步骤树序号（IndexText 同款编号 1、1.1）。
+    /// 替换不在本类做——运行期由 RecordingTaskRunner 把已执行步骤的结果并入替换表（未执行/不存在序号
+    /// 在 Runner 侧 fail-closed 报错，错误文案要指出"哪一步没执行"，通用变量报错说不清）。</summary>
+    public static readonly Regex StepResultPattern = new(@"\{([0-9]+(?:\.[0-9]+)*)\.结果\}", RegexOptions.Compiled);
+
     /// <summary>变量名是否合法（编辑器校验用）。</summary>
     public static bool IsValidVarName(string name) => VarNamePattern.IsMatch(name ?? "");
 
@@ -38,17 +43,42 @@ public static class TaskExpression
     /// 除以 0 抛错。例："({a} + 2) * 3.5"。</summary>
     public static double Eval(string expression)
     {
+        var v = EvalAny(expression);
+        return v switch
+        {
+            double d => d,
+            bool => throw new InvalidOperationException("表达式结果是布尔值，不能作为数值使用（结果类型由表达式决定：true/false→布尔，&→文本）"),
+            _ => throw new InvalidOperationException($"表达式结果是文本 '{v}'，不能作为数值使用（文本拼接结果请直接存变量，勿再参与算术）"),
+        };
+    }
+
+    /// <summary>表达式求值（项6 批3，类型化版）：返回 double（纯算术）/ string（含 &amp; 拼接或文本字面量）/ bool（true·false 字面量）。
+    /// · 运算符：+ - * / %（仅数值，遇到文本 fail-closed 报错）与 &amp;（文本拼接，最低优先级，任意类型转文本相连）。
+    /// · 函数：abs(x)、round(x[,小数位])（数值），len(x)（任意值的字符数）。
+    /// · 字面量：数字、'单引号'/"双引号" 字符串、true/false（不区分大小写）、裸标识词（如 len(成功)）。
+    /// 例："({a} + 2) * 3.5"、"''{名字}' 的得分：' &amp; {分数}"、"len('{last}') &gt; 0"。</summary>
+    public static object EvalAny(string expression)
+    {
         if (string.IsNullOrWhiteSpace(expression))
             throw new InvalidOperationException("表达式为空");
         var p = new Parser(expression);
-        var value = p.ParseExpr();
+        var value = p.ParseConcat();
         p.SkipWs();
         if (p.AtEnd)
             return value;
         throw new InvalidOperationException($"表达式位置 {p.Pos} 有多余字符：'{expression}'");
     }
 
-    /// <summary>先替换变量再求值（calc/condition 两侧共用）。</summary>
+    /// <summary>任意值 → 展示文本（&amp; 拼接与 len 的统一口径）：数值 "0.######" Invariant、布尔 True/False、文本原样。</summary>
+    public static string TextOf(object value) => value switch
+    {
+        double d => d.ToString("0.######", CultureInfo.InvariantCulture),
+        bool b => b ? "True" : "False",
+        string s => s,
+        _ => value?.ToString() ?? "",
+    };
+
+    /// <summary>先替换变量再求值（条件操作数共用，返回数值）。</summary>
     public static double SubstituteAndEval(string expression, IReadOnlyDictionary<string, string> vars)
         => Eval(Substitute(expression, vars));
 
@@ -63,8 +93,23 @@ public static class TaskExpression
 
         public void SkipWs() { while (_i < _s.Length && char.IsWhiteSpace(_s[_i])) _i++; }
 
-        // 加减（最低优先级）
-        public double ParseExpr()
+        // 拼接（最低优先级）：& 把两侧按文本口径相连，结果类型=文本
+        public object ParseConcat()
+        {
+            var left = ParseExpr();
+            while (true)
+            {
+                SkipWs();
+                if (AtEnd || _s[_i] != '&') return left;
+                _i++;
+                var right = ParseExpr();
+                left = TextOf(left) + TextOf(right);
+            }
+        }
+
+        // 加减（数值；遇文本/布尔 fail-closed 报错）。AsNum 惰性：只在真的出现运算符时才要求数值——
+        // 纯文本/布尔表达式（'ab'、true）原样通过（批3 修正：急切 AsNum 会误拒无运算符的类型化结果）
+        public object ParseExpr()
         {
             var left = ParseTerm();
             while (true)
@@ -74,13 +119,13 @@ public static class TaskExpression
                 var c = _s[_i];
                 if (c is not '+' and not '-') return left;
                 _i++;
-                var right = ParseTerm();
-                left = c == '+' ? left + right : left - right;
+                var right = AsNum(ParseTerm(), "加减");
+                left = c == '+' ? AsNum(left, "加减") + right : AsNum(left, "加减") - right;
             }
         }
 
-        // 乘除模
-        private double ParseTerm()
+        // 乘除模（数值）——同上惰性 AsNum
+        private object ParseTerm()
         {
             var left = ParseFactor();
             while (true)
@@ -90,37 +135,94 @@ public static class TaskExpression
                 var c = _s[_i];
                 if (c is not '*' and not '/' and not '%') return left;
                 _i++;
-                var right = ParseFactor();
-                if ((c == '/' || c == '%') && right == 0)
+                var l = AsNum(left, "乘除模");
+                var r = AsNum(ParseFactor(), "乘除模");
+                if ((c == '/' || c == '%') && r == 0)
                     throw new InvalidOperationException("表达式中出现除以 0");
-                left = c switch { '*' => left * right, '/' => left / right, _ => left % right };
+                left = c switch { '*' => l * r, '/' => l / r, _ => l % r };
             }
         }
 
-        // 一元负号 / 括号 / 数字
-        private double ParseFactor()
+        /// <summary>运算数取数值：double 放行；字符串可解析数值则解析（变量替换产出的 "3"），否则报错指明运算种类。</summary>
+        private static double AsNum(object v, string opKind)
+        {
+            if (v is double d) return d;
+            if (v is string s && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var n))
+                return n;
+            throw new InvalidOperationException(
+                v is bool ? $"布尔值不能参与{opKind}运算（比较布尔请用条件步骤的布尔类型）"
+                : $"{opKind}运算遇到非数值文本 '{v}'（文本拼接请用 &）");
+        }
+
+        // 函数调用 / 一元负号 / 括号 / 字面量
+        private object ParseFactor()
         {
             SkipWs();
             if (AtEnd) throw new InvalidOperationException($"表达式在位置 {_i} 意外结束");
-            if (_s[_i] == '-') { _i++; return -ParseFactor(); }
-            if (_s[_i] == '+') { _i++; return ParseFactor(); }
-            if (_s[_i] == '(')
+            var c = _s[_i];
+            if (c == '-') { _i++; return -AsNum(ParseFactor(), "负号"); }
+            if (c == '+') { _i++; return AsNum(ParseFactor(), "正号"); }
+            if (c == '(')
             {
                 _i++;
-                var inner = ParseExpr();
+                var inner = ParseConcat();
                 SkipWs();
                 if (AtEnd || _s[_i] != ')')
                     throw new InvalidOperationException("表达式括号不配对");
                 _i++;
                 return inner;
             }
-            var start = _i;
-            while (_i < _s.Length && (char.IsDigit(_s[_i]) || _s[_i] == '.')) _i++;
-            if (_i == start)
-                throw new InvalidOperationException($"表达式位置 {_i} 不是数字/括号/负号：'{_s[_i]}'");
-            if (!double.TryParse(_s[start.._i], NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
-                throw new InvalidOperationException($"'{_s[start.._i]}' 不是合法数值");
-            return value;
+            if (c is '\'' or '"') // 引号字符串字面量：'任意文本'（无转义，到配对引号为止）
+            {
+                _i++;
+                var end = _s.IndexOf(c, _i);
+                if (end < 0) throw new InvalidOperationException($"位置 {_i} 的引号字符串没有配对结束引号");
+                var text = _s[_i..end];
+                _i = end + 1;
+                return text;
+            }
+            if (char.IsDigit(c) || c == '.')
+            {
+                var start = _i;
+                while (_i < _s.Length && (char.IsDigit(_s[_i]) || _s[_i] == '.')) _i++;
+                if (!double.TryParse(_s[start.._i], NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                    throw new InvalidOperationException($"'{_s[start.._i]}' 不是合法数值");
+                return value;
+            }
+            if (char.IsLetter(c) || c == '_') // 函数 / true·false / 裸标识词（按文本）
+            {
+                var start = _i;
+                while (_i < _s.Length && (char.IsLetterOrDigit(_s[_i]) || _s[_i] == '_')) _i++;
+                var word = _s[start.._i];
+                SkipWs();
+                if (_i < _s.Length && _s[_i] == '(')
+                {
+                    _i++;
+                    var arg = ParseConcat();
+                    SkipWs();
+                    double? optArg = null;
+                    if (!AtEnd && _s[_i] == ',') // round(x, 小数位)
+                    {
+                        _i++;
+                        optArg = AsNum(ParseConcat(), "函数参数");
+                        SkipWs();
+                    }
+                    if (AtEnd || _s[_i] != ')')
+                        throw new InvalidOperationException("函数调用的括号不配对");
+                    _i++;
+                    return word switch
+                    {
+                        "abs" => Math.Abs(AsNum(arg, "abs()")),
+                        "round" => Math.Round(AsNum(arg, "round()"), (int?)optArg ?? 0, MidpointRounding.AwayFromZero),
+                        "len" => (double)TextOf(arg).Length,
+                        _ => throw new InvalidOperationException($"未知函数 '{word}'（仅支持 abs/round/len）"),
+                    };
+                }
+                if (word.Equals("true", StringComparison.OrdinalIgnoreCase)) return true;
+                if (word.Equals("false", StringComparison.OrdinalIgnoreCase)) return false;
+                return word; // 裸标识词按文本（len(成功)=2）
+            }
+            throw new InvalidOperationException($"表达式位置 {_i} 不是数字/括号/引号/负号：'{c}'");
         }
     }
 }

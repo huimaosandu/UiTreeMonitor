@@ -48,8 +48,6 @@ public partial class RecordingPanel : UserControl
     private StepVm? _anchorVm;          // Shift 范围多选锚点（上次单选项）
     private StepVm? _contextVm;         // 右键命中的行（"查看结果"/菜单分派用它，未命中则回落到 _selectedVm）
     private bool _listSelected;         // 项7：选中列表控件本身（空白点击态；灰框指示，行选中时清除）
-    private bool _triggerPickSolo;      // 触发器捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获
-    private bool _pendingGenTrigger;    // 通用触发器捕获流（项4 批2）：烧杯回调按通用触发器建节点（预填元素事件条件）
     private bool _screenshotPickSolo;   // 截图捕获由右键插入发起（非录制中）：完成/取消后停止静默捕获并恢复烧杯
     /// <summary>任务变量声明表（无打开任务时的编辑缓冲；"保存为新任务"时随任务落盘）。</summary>
     private readonly List<TaskVariable> _sessionVariables = new();
@@ -127,12 +125,6 @@ public partial class RecordingPanel : UserControl
 
     /// <summary>获取录制捕获选项（MainWindow 注入：设置持久化的鼠标/键盘/UIA 开关）。</summary>
     public Func<CaptureOptions>? GetCaptureOptions { get; set; }
-
-    /// <summary>启动触发器目标捕获（MainWindow 注入：开始随鼠标捕获显示蓝框烧杯；false=正常捕获占用无法启动）。</summary>
-    public Func<bool>? StartTriggerCapture { get; set; }
-
-    /// <summary>停止触发器目标捕获（MainWindow 注入：停静默捕获——右键插入且未录制时用）。</summary>
-    public Action? StopTriggerCapture { get; set; }
 
     /// <summary>启动截图目标捕获（MainWindow 注入：蓝框右上角烧杯换剪刀按钮；点剪刀→选目录→插入截图步骤）。</summary>
     public Func<bool>? StartScreenshotCapture { get; set; }
@@ -2762,8 +2754,7 @@ public partial class RecordingPanel : UserControl
         string name = node.Kind == StepKinds.Screenshot ? node.ScreenshotName : node.Trigger?.ElementName ?? "";
         var dlg = new StepEditDialog(node, spec, name,
             prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
-            CurrentVariables(), position, isNew,
-            (sp, pr) => RecordingTaskRunner.TryReadProperty(ResolveElement, sp, pr, out var ep) ? ep : null)
+            CurrentVariables(), position, isNew)
         { Owner = Window.GetWindow(this) };
         var ok = dlg.ShowDialog() == true;
         if (ok) RegisterStepWrittenVar(node); // 项2：写入型步骤（计算/条件存变量等）确认后自动登记变量表
@@ -2834,65 +2825,6 @@ public partial class RecordingPanel : UserControl
         return names;
     }
 
-    /// <summary>烧杯捕获完成（MainWindow OnSnapshotAddTarget 调用，UI 线程）：弹触发器编辑。
-    /// 确认后按"下方插入"规则（ResolveInsertPosition，项5b）加入步骤树。</summary>
-    internal void OnTriggerElementCaptured(string spec, string elementName)
-    {
-        try
-        {
-            StepNode node;
-            StepEditDialog dlg;
-            if (_pendingGenTrigger)
-            {
-                // 项4（批2）：通用触发器插入——预填一条元素事件条件（烧杯刚捕获的元素），弹编辑确认
-                _pendingGenTrigger = false;
-                node = new StepNode { Kind = StepKinds.Trigger, Route = StepRoutes.FromSpec(spec) };
-                node.GeneralTrigger = new GeneralTriggerSpec();
-                node.GeneralTrigger.Conditions.Add(new TriggerCondition
-                {
-                    Source = TriggerSources.Element,
-                    ElementSpec = spec,
-                    ElementName = elementName,
-                    Event = TriggerEvents.PropertyChange, // 已捕获的元素默认监控属性变化（出现=恒真无意义）
-                    Property = "Value",
-                });
-                dlg = new StepEditDialog(node, spec, elementName,
-                    prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var gv) ? gv : null,
-                    CurrentVariables(), isNew: true,
-                    readElementProperty: (sp, pr) => RecordingTaskRunner.TryReadProperty(ResolveElement, sp, pr, out var gev) ? gev : null)
-                { Owner = Window.GetWindow(this) };
-            }
-            else
-            {
-                node = new StepNode { Kind = StepKinds.Trigger, Route = StepRoutes.FromSpec(spec) };
-                dlg = new StepEditDialog(node, spec, elementName,
-                    prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
-                    CurrentVariables(), isNew: true)
-                { Owner = Window.GetWindow(this) };
-            }
-
-            if (dlg.ShowDialog() == true)
-            {
-                var (list, index) = ResolveInsertPosition();
-                list.Insert(index, node);
-                RefreshTree();
-                RefreshUI();
-                TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
-            }
-            else
-                TxtStatus.Text = "已取消触发器插入";
-        }
-        finally
-        {
-            // 右键插入发起的捕获（非录制中）：完成后停止静默捕获；录制中点烧杯则录制继续不受影响
-            if (_triggerPickSolo)
-            {
-                _triggerPickSolo = false;
-                StopTriggerCapture?.Invoke();
-            }
-        }
-    }
-
     /// <summary>监控采样目标捕获完成（MainWindow OnSnapshotAddTarget 监控分叉调用，UI 线程）：
     /// monitor=null=用户取消配置。确认后按"下方插入"规则（项5b）加入步骤树（录制不中断）。
     /// varName=弹窗"存入变量"值（单拍语义：读到并提取的值存入该变量，回放时 Runner 落 StepNode.VarName）。</summary>
@@ -2949,29 +2881,30 @@ public partial class RecordingPanel : UserControl
     /// <summary>当前生效的任务变量表：打开的任务优先，否则用会话缓冲（保存为新任务时随任务落盘）。</summary>
     private List<TaskVariable> CurrentVariables() => _currentTask?.Variables ?? _sessionVariables;
 
-    private void MenuInsertTrigger_Click(object sender, RoutedEventArgs e)
-    {
-        if (StartTriggerCapture?.Invoke() != true)
-        {
-            TxtStatus.Text = "无法启动捕获（正常\"随鼠标捕获\"进行中？先停止它再插入触发器）";
-            return;
-        }
-        _triggerPickSolo = !_isRecording; // 录制中静默捕获本就在跑（用完不停）；未录制则为插入而启动（完成即停）
-        TxtStatus.Text = "⚗ 触发器：把鼠标移到要监控的元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
-    }
-
-    /// <summary>插入通用触发器（项4，批2）：与旧触发器同一烧杯捕获流，OnTriggerElementCaptured 按
-    /// _pendingGenTrigger 分叉建节点（预填一条元素事件条件）。</summary>
+    /// <summary>插入触发器（批2.5 改版）：不再走烧杯捕获——直接建通用触发器节点（预填一条变量条件，
+    /// 触发源=前面步骤写入的变量），立即弹编辑弹窗；取消=放弃插入（与 InsertNode 同款回滚）。
+    /// 旧版元素触发器节点仍可加载/编辑/运行（兼容保留），但已无插入入口。</summary>
     private void MenuInsertGenTrigger_Click(object sender, RoutedEventArgs e)
     {
-        if (StartTriggerCapture?.Invoke() != true)
+        var (list, index) = ResolveInsertPosition();
+        var node = new StepNode { Kind = StepKinds.Trigger };
+        node.GeneralTrigger = new GeneralTriggerSpec();
+        node.GeneralTrigger.Conditions.Add(new TriggerCondition
         {
-            TxtStatus.Text = "无法启动捕获（正常\"随鼠标捕获\"进行中？先停止它再插入触发器）";
-            return;
+            Source = TriggerSources.Var,
+            Expression = "{last}",
+            Op = ConditionOps.Contains,
+            Threshold = "",
+        });
+        list.Insert(index, node);
+        if (EditNodeDialog(node, isNew: true))
+        {
+            RefreshTree();
+            RefreshUI();
+            TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
         }
-        _pendingGenTrigger = true;
-        _triggerPickSolo = !_isRecording;
-        TxtStatus.Text = "🧲 通用触发器：把鼠标移到要监控的元素上，点蓝框右上角 🧪 烧杯按钮选定目标…";
+        else
+            list.RemoveAt(index); // 取消编辑=放弃插入
     }
 
     // ---- 插入响应动作（项5，批2）：无参数可配，直接落节点不弹编辑（与并行组同款） ----
