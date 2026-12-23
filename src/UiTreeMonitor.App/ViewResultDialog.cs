@@ -72,10 +72,15 @@ public sealed class ViewResultDialog : Window
         }
 
         // 数据产物（截图 png / 监控 csv·html；Runner 执行时记入 LastArtifacts）
+        // 项1：长任务产物可达几十条，全列出把弹窗撑得很长——只显示前 5 条，其余省略
+        //（文件都在同一目录，"打开文件夹"一键全见）
         if (node.LastArtifacts.Count > 0)
         {
+            var all = node.LastArtifacts.Distinct().ToList();
+            const int showMax = 5;
+            var shown = all.Take(showMax).ToList();
             var panel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
-            foreach (var file in node.LastArtifacts.Distinct())
+            foreach (var file in shown)
             {
                 var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2), LastChildFill = true };
                 var btn = new Button
@@ -94,7 +99,29 @@ public sealed class ViewResultDialog : Window
                 row.Children.Add(tb);
                 panel.Children.Add(row);
             }
-            root.Children.Add(MakeSection($"数据产物（{node.LastArtifacts.Distinct().Count()} 个）", panel));
+            if (all.Count > shown.Count)
+            {
+                var dir = System.IO.Path.GetDirectoryName(shown[0]);
+                var more = new DockPanel { Margin = new Thickness(0, 2, 0, 2), LastChildFill = true };
+                var openAll = new Button
+                {
+                    Content = "📁 打开文件夹",
+                    Padding = new Thickness(8, 2, 8, 2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                openAll.Click += (_, _) => OpenContainingFolder(shown[0]);
+                DockPanel.SetDock(openAll, Dock.Right);
+                more.Children.Add(openAll);
+                more.Children.Add(new TextBlock
+                {
+                    Text = $"…其余 {all.Count - shown.Count} 条省略（产物都在同一目录）",
+                    Foreground = Brushes.Gray,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0),
+                });
+                panel.Children.Add(more);
+            }
+            root.Children.Add(MakeSection($"数据产物（{all.Count} 个）", panel));
         }
 
         // 按钮：复制结果文本（原"复制结果"入口的延续） / 关闭
