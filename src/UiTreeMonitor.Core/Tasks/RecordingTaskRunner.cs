@@ -63,6 +63,29 @@ public sealed class RecordingTaskRunner : IDisposable
     private readonly ActionReplayer _replayer = new();
     /// <summary>最近一次元素解析的附注（weak 定位原因）；空串=正常定位。</summary>
     private string _resolveNote = "";
+    // ★ 读路径定位 TTL 缓存（项B 同拍，2026-12-23）：循环内 监控→截图 相邻两步常指向同一元素，
+    //   第二步复用 150ms 内的同 spec 定位结果——省一次逐层校验（实测 ~26ms/次），
+    //   值读与截图间隔从 ~90ms 缩到 <15ms（异步跳变信号两源一致性窗口）。
+    //   只用于读类（监控/截图/触发器读值）；动作路径不走缓存——写后回读重定位要拿动作后的
+    //   新 COM 引用，缓存会喂回旧引用使 unverified/mismatch 判定失真。TTL 过期/解析失败不缓存
+    //   （fail-closed：漂移校验语义不变，只是 150ms 内信任同一身份）。
+    private static readonly TimeSpan ReadResolveTtl = TimeSpan.FromMilliseconds(150);
+    private readonly Dictionary<string, (A11yElement Elem, DateTime Tick)> _readResolveCache = new();
+
+    /// <summary>读类步骤的元素解析（带 150ms TTL 缓存，线程安全——并行组子线程并发读）。</summary>
+    private A11yElement? ResolveForRead(string spec)
+    {
+        var now = DateTime.Now;
+        lock (_readResolveCache)
+        {
+            if (_readResolveCache.TryGetValue(spec, out var hit) && now - hit.Tick < ReadResolveTtl)
+                return hit.Elem;
+        }
+        var el = _elementResolver(spec);
+        if (el is not null)
+            lock (_readResolveCache) { _readResolveCache[spec] = (el, now); }
+        return el;
+    }
     /// <summary>任务变量（readvalue/calc/prompt-input 步骤写入；动作参数与条件两侧经 {名} 引用）。
     /// 名不区分大小写；一次任务运行内共享，启动时清空。
     /// ★ 内置默认变量（每步自动维护，用户直接 {名} 引用）：last=最近一步结果 / lastOk=最近一步是否成功
@@ -163,6 +186,9 @@ public sealed class RecordingTaskRunner : IDisposable
             AppLog.Write("TASK", $"RecordingTask '{Task.Name}' FAILED: {ex.Message}");
             Set(RecTaskRunState.Failed, "失败", error: ex.Message);
         }
+        // 项C：快速截图后台编码队列冲刷——完成/失败/停止三条出口都等余量落盘（帧已取到的不丢）
+        if (!Uia.ShotPersister.FlushAll(TimeSpan.FromSeconds(10)))
+            AppLog.Write("TASK", "截图后台落盘 10s 未清空队列，剩余帧由后台线程继续处理（不丢，详见 SHOT 日志）");
         // 项3：监控采样自动落盘——完成/失败/停止三条出口都生成（已采到的数据不随任务失败丢掉）
         FinalizeMonitorData();
     }
@@ -365,21 +391,34 @@ public sealed class RecordingTaskRunner : IDisposable
             case StepKinds.Loop:
             {
                 // 三种结束条件（StepNode.LoopEndMode）：count=次数 / duration=运行时长 / deadline=截至时刻。
-                // ★ 每轮开始前判定（含第 1 轮）——截至时刻已过=跳过循环体（与定时步骤"已过立即继续"同语义）；
-                //   轮间隔计入时长/截至判定（Sleep 后再判下一轮）。
+                // ★ 每轮开始前判定（含第 1 轮）——截至时刻已过=跳过循环体（与定时步骤"已过立即继续"同语义）。
+                // ★ 项A 节拍制（2026-12-23 拍板）：间隔语义=采样周期（轮首对齐），不再是"干完活再睡满 N ms"——
+                //   只补睡 周期−本轮工作时长（用户实测 100ms 间隔跑出 200ms 周期的根因=旧语义把工作量整段叠加）；
+                //   工作已超周期则不补睡（实际周期=工作时长，警告一次，绝不静默降级）。
                 var start = DateTime.Now;
                 int i = 0;
+                var slowWarned = false;
                 while (node.LoopHasMoreRounds(i, start))
                 {
                     _cts.Token.ThrowIfCancellationRequested();
+                    var roundStart = DateTime.Now;
                     i++;
                     Set(RecTaskRunState.Running, $"{node.DisplayText} 第 {i} 轮", index: index, round: i, nodeId: node.Id);
                     foreach (var child in node.Children)
                         ExecuteNode(child, flat, ref index, round: i);
                     if (node.LoopIntervalMs > 0 && node.LoopHasMoreRounds(i, start))
-                        Sleep(node.LoopIntervalMs);
+                    {
+                        var remain = LoopRemainMs(node.LoopIntervalMs, (DateTime.Now - roundStart).TotalMilliseconds);
+                        if (remain > 0)
+                            Sleep(remain);
+                        else if (!slowWarned)
+                        {
+                            slowWarned = true;
+                            AppLog.Write("TASK", $"Loop pacing: 单轮工作 {(DateTime.Now - roundStart).TotalMilliseconds:F0}ms 已超间隔 {node.LoopIntervalMs}ms → 不补睡，实际周期=工作时长");
+                        }
+                    }
                 }
-                AppLog.Write("TASK", $"Loop finished: {i} rounds (mode={node.LoopEndMode})");
+                AppLog.Write("TASK", $"Loop finished: {i} rounds (mode={node.LoopEndMode}, 平均周期 {(DateTime.Now - start).TotalMilliseconds / Math.Max(1, i):F0}ms)");
                 result = $"循环完成 {i} 轮";
                 break;
             }
@@ -542,7 +581,7 @@ public sealed class RecordingTaskRunner : IDisposable
         if (t is null || string.IsNullOrEmpty(t.ElementSpec))
             throw new InvalidOperationException("读值步骤未配置目标元素");
 
-        if (!TryReadProperty(_elementResolver, t.ElementSpec, t.Property, out var value))
+        if (!TryReadProperty(ResolveForRead, t.ElementSpec, t.Property, out var value))
         {
             var note = Uia.PlaybackResolve.Detail;
             throw new InvalidOperationException($"读值目标元素未找到: {t.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
@@ -837,7 +876,7 @@ public sealed class RecordingTaskRunner : IDisposable
         var dir = TaskExpression.Substitute(node.ScreenshotDir, vars);
         var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : TaskExpression.Substitute(node.ScreenshotFile, vars).Trim();
 
-        var el = _elementResolver(node.ScreenshotSpec);
+        var el = ResolveForRead(node.ScreenshotSpec);
         if (el is null || el.BoundingRectangle.IsEmpty)
         {
             var note = Uia.PlaybackResolve.Detail;
@@ -862,22 +901,27 @@ public sealed class RecordingTaskRunner : IDisposable
 
         // ★ 用户交互感知（仅常规模式）：高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
         //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
-        //   FastMode（项2b 用户拍板"红框可以常驻，但不要占采集周期"）：高亮请求即发即走、零 Sleep——
-        //   hwnd 路径走 PrintWindow 离屏（不拍本软件叠加层像素）→ on → 捕获 → off，循环下红框近似常驻；
-        //   region 路径是屏幕像素拷贝（会拍到框）→ 必须 on → off → 捕获。
-        if (node.ScreenshotFastMode)
-        {
-            AppLog.Write("TASK", "Screenshot fast mode: 红框瞬时标记（不占采集周期，零延时）");
-            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
-            if (hwnd == IntPtr.Zero)
-                _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false); // 屏幕拷贝会拍到框：拍前先关
-        }
-        else
+        // ★ 快速模式（2026-12-23 用户拍板：红框彻底删除）：零高亮 + 零内联编码——
+        //   hwnd 路线 CaptureWindowFrame 内联取帧（像素=此刻，零相位差链路的内联段），
+        //   验黑+PNG 编码+写盘（实测 30-45ms）交 ShotPersister 后台段，采集周期只承担 定位+取帧；
+        //   region 路线（拿不到句柄的稀有回退）无分段版，仍同步捕获落盘。
+        if (!node.ScreenshotFastMode)
         {
             _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
             AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
             Sleep(ScreenFlash.FlashMs);
             _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
+        }
+        else if (hwnd != IntPtr.Zero)
+        {
+            var (frame, reason) = ScreenCapture.CaptureWindowFrame(hwnd, el.BoundingRectangle, dir, fileName: file);
+            if (frame is null)
+                throw new InvalidOperationException($"截图失败: {reason}");
+            Uia.ShotPersister.Enqueue(frame);
+            SetLastVars(true, frame.File); // 内置变量：截图文件路径进 last
+            node.LastArtifacts.Add(frame.File); // 项2：产物路径供查看结果弹窗"打开所在文件夹"
+            AppLog.Write("TASK", $"Screenshot step OK (fast): '{node.ScreenshotName}' → {frame.File}（编码落盘后台进行）");
+            return $"已捕获 {frame.File}（后台落盘中）";
         }
 
         // 捕获路线：有窗口句柄走窗口内容离屏捕获（遮挡/非前台都能拍到目标本身，置前不再必要，
@@ -886,8 +930,6 @@ public sealed class RecordingTaskRunner : IDisposable
         var (shotOk, shotFile) = hwnd != IntPtr.Zero
             ? ScreenCapture.CaptureWindow(hwnd, el.BoundingRectangle, dir, fileName: file)
             : ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
-        if (node.ScreenshotFastMode && hwnd != IntPtr.Zero)
-            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false); // 离屏路线拍完关框（region 路径已在拍前关）
         if (!shotOk)
             throw new InvalidOperationException($"截图失败: {shotFile}");
         SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last
@@ -908,7 +950,7 @@ public sealed class RecordingTaskRunner : IDisposable
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
 
-        if (!TryReadProperty(_elementResolver, m.ElementSpec, m.Property, out var raw))
+        if (!TryReadProperty(ResolveForRead, m.ElementSpec, m.Property, out var raw))
         {
             var note = Uia.PlaybackResolve.Detail;
             throw new InvalidOperationException($"监控采样目标元素未找到: {m.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
@@ -1082,7 +1124,7 @@ public sealed class RecordingTaskRunner : IDisposable
 
     /// <summary>读取触发器目标元素的监控属性（找不到/读取失败/属性不可读 → IsAvailable=false，继续轮询）。</summary>
     private (bool IsAvailable, string? Value) ReadElementProperty(ElementTriggerSpec t)
-        => TryReadProperty(_elementResolver, t.ElementSpec, t.Property, out var v) && v is not null
+        => TryReadProperty(ResolveForRead, t.ElementSpec, t.Property, out var v) && v is not null
             ? (true, v) : (false, null);
 
     /// <summary>按 spec 解析元素并读取监控属性（触发器编辑弹窗"读取当前值"复用）。
@@ -1205,6 +1247,10 @@ public sealed class RecordingTaskRunner : IDisposable
             AppLog.Write("TASK", $"Pixels trigger warning: {msg}");
         }
     }
+
+    /// <summary>节拍制补睡量（纯函数，便于单测）：周期−本轮已耗时（向上取整毫秒）；已超时=0（不补睡）。</summary>
+    public static int LoopRemainMs(int intervalMs, double elapsedMs)
+        => intervalMs <= 0 ? 0 : Math.Max(0, (int)Math.Ceiling(intervalMs - elapsedMs));
 
     private void Sleep(int ms)
     {
