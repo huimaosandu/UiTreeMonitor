@@ -862,11 +862,15 @@ public sealed class RecordingTaskRunner : IDisposable
 
         // ★ 用户交互感知（仅常规模式）：高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
         //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
-        //   FastMode（并行/快速模式，项3）跳过高亮与延时——并行组内 1.5s 停留=组时长的 97%（实测日志
-        //   20261223_084623.log：监控 30.909 完成 vs 截图 32.466 才拍），且采样与像素相差 1.5s 根本不"一致"。
+        //   FastMode（项2b 用户拍板"红框可以常驻，但不要占采集周期"）：高亮请求即发即走、零 Sleep——
+        //   hwnd 路径走 PrintWindow 离屏（不拍本软件叠加层像素）→ on → 捕获 → off，循环下红框近似常驻；
+        //   region 路径是屏幕像素拷贝（会拍到框）→ 必须 on → off → 捕获。
         if (node.ScreenshotFastMode)
         {
-            AppLog.Write("TASK", "Screenshot fast mode: 跳过高亮与延时，定位后立即捕获（并行同拍）");
+            AppLog.Write("TASK", "Screenshot fast mode: 红框瞬时标记（不占采集周期，零延时）");
+            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
+            if (hwnd == IntPtr.Zero)
+                _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false); // 屏幕拷贝会拍到框：拍前先关
         }
         else
         {
@@ -882,6 +886,8 @@ public sealed class RecordingTaskRunner : IDisposable
         var (shotOk, shotFile) = hwnd != IntPtr.Zero
             ? ScreenCapture.CaptureWindow(hwnd, el.BoundingRectangle, dir, fileName: file)
             : ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
+        if (node.ScreenshotFastMode && hwnd != IntPtr.Zero)
+            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false); // 离屏路线拍完关框（region 路径已在拍前关）
         if (!shotOk)
             throw new InvalidOperationException($"截图失败: {shotFile}");
         SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last

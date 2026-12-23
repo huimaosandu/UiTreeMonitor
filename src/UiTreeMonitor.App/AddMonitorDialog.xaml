@@ -71,7 +71,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="存入变量：" VerticalAlignment="Center"/>
                     <TextBox x:Name="TxtVarName" Grid.Column="1" Height="28" VerticalContentAlignment="Center"
-                             ToolTip="读到的值（按提取规则处理后）存入该任务变量，后续步骤以 {变量名} 引用；须字母/下划线开头，仅字母数字下划线"/>
+                             ToolTip="读到的值（按提取规则处理后）存入该任务变量，后续步骤以 {变量名} 引用；输入框按 {名} 形态显示（括号自动剥除），须字母/下划线开头，仅字母数字下划线"/>
                 </Grid>
 
                 <!-- 项3（仅步骤模式）：随时增量落盘 CSV（中断不丢）+ 任务结束生成 HTML 绘图报告 -->

@@ -90,6 +90,11 @@ public partial class RecordingPanel : UserControl
     private int _primedX, _primedY;
     private DateTime _primedTick = DateTime.MinValue;
 
+    // ★ 右键"按下"时刻的窗口身份（项3）：右键抬起后目标立刻弹出上下文菜单（瞬态浮层），
+    //   Up 时刻 WindowAtPoint 会命中「主机弹出窗口」这类浮层 → pixels spec 锚瞬态窗，回放必 window_not_found。
+    //   Down 时刻菜单尚未创建，锚的是持久窗。回放新鲜度校验（±4px/3s）通过才采纳，否则回退 Up 时刻解析。
+    private (IntPtr Hwnd, string Title, int L, int T, int W, int H, int X, int Y, DateTime Tick)? _primedRightWin;
+
     // ★ "输入锚"：最近一次用户输入（点击/键入/拖动）命中的元素 RuntimeId。
     //   UIA 属性变化事件是**结果**而不是动作：一次操作会连带触发大量后代元素的连锁事件
     //   （实测展开一行 → 139 条 ExpandCollapse Changed，元素名甚至是 "AccessKey: Property does not exist"
@@ -401,6 +406,19 @@ public partial class RecordingPanel : UserControl
         catch { _primedElem = null; /* 预热失败不影响正式录制（Up 回调还会再解析一次） */ }
     }
 
+    /// <summary>右键"按下"时刻抓窗口身份（项3，纯 Win32 不碰 UIA）：此刻上下文菜单尚未弹出
+    /// （目标在 Up 处理后才创建），WindowAtPoint 命中的必然是持久窗。pixels 回放锚这个身份，
+    /// 不再锚抬起时刻的瞬态浮层（「主机弹出窗口」→ window_not_found 的根因）。</summary>
+    private void PrimeRightWindow(InputActionRecord input)
+    {
+        try
+        {
+            var (hwnd, title, l, t, w, h) = PixelRouteWin32.WindowAtPoint(input.X, input.Y);
+            _primedRightWin = hwnd != IntPtr.Zero ? (hwnd, title, l, t, w, h, input.X, input.Y, DateTime.Now) : null;
+        }
+        catch { _primedRightWin = null; /* 预热失败不影响 Up 回退 */ }
+    }
+
     /// <summary>
     /// 输入动作回调（钩子线程 → UI 线程）：UIA 定位动作目标元素（鼠标=坐标命中、键盘=当前焦点），
     /// 过滤本软件自己的 UI。UIA 语义模式下先尝试 Pattern 语义化（点击→Invoke、文本键→SetValue、
@@ -408,13 +426,19 @@ public partial class RecordingPanel : UserControl
     /// </summary>
     private void OnInputAction(InputActionRecord input)
     {
-        // ★ 按下预热：只抓元素快照，绝不产生录制步骤。
+        // ★ 按下预热：只抓快照，绝不产生录制步骤。
         //   用 Send 优先级立即执行——从"按下"到"目标处理并关掉菜单"通常只有几十毫秒，
         //   排到普通优先级队列里往往就晚了（那时菜单已经关了，抓到的是新页面元素）。
-        if (input.Kind == InputActionKind.MouseLeftDown)
+        //   右键同款：Down 时刻上下文菜单尚未创建，抓窗口身份锚持久窗（项3）。
+        if (input.Kind is InputActionKind.MouseLeftDown or InputActionKind.MouseRightDown)
         {
             if (!_isRecording) return;
-            Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() => PrimeClickElement(input)));
+            var kind = input.Kind; // 闭包捕获局部副本
+            Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
+            {
+                if (kind == InputActionKind.MouseLeftDown) PrimeClickElement(input);
+                else PrimeRightWindow(input);
+            }));
             return;
         }
 
@@ -779,10 +803,25 @@ public partial class RecordingPanel : UserControl
             {
                 // 项8：右键无 UIA 语义等价，但点击真实发生 → pixels 物理点击（录制时窗口身份锚点，
                 // 回放真右键 SendInput）。右键弹出的上下文菜单随后照常语义化录制（菜单项逐个左键可录）。
-                var (_, menuTitle, _, _, _, _) = PixelRouteWin32.WindowAtPoint(input.X, input.Y);
-                var pixels = MakePixelsRecord(input, "右键点击（UIA 无语义等价，物理点击回放）", rightClick: true);
+                // 项3：优先用按下时刻窗口身份——Up 时刻上下文菜单已弹出（瞬态浮层），
+                // WindowAtPoint 会锚到「主机弹出窗口」→ 回放 window_not_found（用户实测）。
+                // 新鲜度校验（±4px/3s，与左键预热同款）通过才采纳；失败回退 Up 时刻解析。
+                var up = PixelRouteWin32.WindowAtPoint(input.X, input.Y);
+                (IntPtr Hwnd, string Title, int Left, int Top, int Width, int Height)? win = up;
+                var anchoredAtDown = false;
+                var pw = _primedRightWin;
+                _primedRightWin = null; // 用后即清，连续右键不复用旧快照
+                if (pw is { Hwnd: not 0 } q
+                    && (DateTime.Now - q.Tick).TotalSeconds <= 3.0
+                    && Math.Abs(input.X - q.X) <= 4 && Math.Abs(input.Y - q.Y) <= 4)
+                {
+                    win = (q.Hwnd, q.Title, q.L, q.T, q.W, q.H);
+                    anchoredAtDown = true;
+                }
+                var pixels = MakePixelsRecord(input, "右键点击（UIA 无语义等价，物理点击回放）", rightClick: true, win);
                 AppendRecord(pixels, replacePrevious: false, source: "input-semantic pixels-rightclick");
-                AppLog.Write("RECORD", $"OnInputAction→pixels-rightclick @({input.X},{input.Y}) elem={elemName} type={ctrlType} pid={pid} 窗口「{menuTitle}」");
+                AppLog.Write("RECORD", $"OnInputAction→pixels-rightclick @({input.X},{input.Y}) elem={elemName} type={ctrlType} pid={pid} " +
+                    $"窗口「{win.Value.Title}」{(anchoredAtDown ? "（按下时刻锚定，浮层未弹出）" : "（Up 时刻回退）")}");
                 return;
             }
 
@@ -1412,10 +1451,12 @@ public partial class RecordingPanel : UserControl
     /// + 录制时 winrect + 窗口相对动作点 at。回放走 PixelRoute.ReplayClick 的 fail-closed 六步链
     /// （sig[0] 认窗→最小化→尺寸校验→前台化→落点遮挡预检→物理点击）。
     /// 落点取不到窗口（桌面空白等）或窗口身份读不出/无锚（无 Name/AutoId——运行时必 ambiguous）→
-    /// spec 留空串，回放 ValidateSpec 显式失败（不静默丢步、不录无身份的像素步）。</summary>
-    private static ActionRecord MakePixelsRecord(InputActionRecord input, string why, bool rightClick = false)
+    /// spec 留空串，回放 ValidateSpec 显式失败（不静默丢步、不录无身份的像素步）。
+    /// window 非空 = 调用方已持有窗口身份（右键按下时刻锚定，项3）——不再按 Up 时刻坐标重解析。</summary>
+    private static ActionRecord MakePixelsRecord(InputActionRecord input, string why, bool rightClick = false,
+        (IntPtr Hwnd, string Title, int Left, int Top, int Width, int Height)? window = null)
     {
-        var (hwnd, title, l, t, w, h) = PixelRouteWin32.WindowAtPoint(input.X, input.Y);
+        var (hwnd, title, l, t, w, h) = window ?? PixelRouteWin32.WindowAtPoint(input.X, input.Y);
         var spec = "";
         if (hwnd != IntPtr.Zero)
         {
@@ -2528,14 +2569,36 @@ public partial class RecordingPanel : UserControl
             }
     }
 
-    /// <summary>Tab：把多选（或单选）步骤批量移入上方最近的循环/触发器容器。</summary>
+    /// <summary>Tab：把多选（或单选）步骤批量移入上方最近的循环/触发器容器；
+    /// Del：删除多选（或单选）步骤——直接删无确认弹窗（项4 用户拍板；右键菜单删除保留确认）。</summary>
     private void TvSteps_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key != System.Windows.Input.Key.Tab) return;
-        var targets = MultiOrSingleNodes();
-        if (targets.Count == 0) return;
+        if (e.Key == System.Windows.Input.Key.Tab)
+        {
+            var targets = MultiOrSingleNodes();
+            if (targets.Count == 0) return;
+            e.Handled = true;
+            MoveNodesIntoContainer(targets);
+            return;
+        }
+        if (e.Key != System.Windows.Input.Key.Delete) return;
+        var nodes = MultiOrSingleNodes();
+        if (nodes.Count == 0) return;
         e.Handled = true;
-        MoveNodesIntoContainer(targets);
+        int deleted = 0;
+        foreach (var node in nodes)
+        {
+            // 祖先容器已被先删的节点在树里找不到父列表 → 自然跳过（与右键删除同款）
+            var list = FindParentList(node, _steps, out var idx);
+            if (list is null) continue;
+            list.RemoveAt(idx);
+            deleted++;
+        }
+        _selectedVm = null;
+        _anchorVm = null;
+        RefreshTree();
+        RefreshUI();
+        TxtStatus.Text = deleted == 1 ? $"已删除 {nodes[0].DisplayText}（Del）" : $"已删除 {deleted} 个步骤（Del）";
     }
 
     /// <summary>命中坐标处的行 ViewModel（沿可视树向上找 TreeViewItem.Header）。</summary>
@@ -2914,6 +2977,10 @@ public partial class RecordingPanel : UserControl
                 ScreenshotSpec = specStr,
                 ScreenshotName = elementName,
                 ScreenshotDir = dir,
+                // 项2a：捕获插入默认快速模式（红框瞬时标记不占采集周期，与监控采集同拍）；
+                // 用户实测 50ms 循环因 flash 1500ms 变 1.7s/轮——旧默认已在并行组才自动开，覆盖不全。
+                // 需要高亮演示效果的可右键编辑取消勾选。
+                ScreenshotFastMode = true,
                 Route = StepRoutes.FromSpec(specStr), // spec v3：路线录制时固化
             };
             var (list, index) = ResolveInsertPosition();

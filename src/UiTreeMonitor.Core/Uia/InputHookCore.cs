@@ -20,6 +20,8 @@ public enum InputActionKind
     KeyDown,
     MouseLeftDown,      // 仅"按下"瞬间的预热通知（不产生录制步骤）：弹出菜单/页内弹层在"抬起"
                         // 时就被目标关闭，等 Up 回调再去解析元素必然拿不到（Chromium 实测）
+    MouseRightDown,     // 仅"按下"瞬间的预热通知（不产生录制步骤）：右键的上下文菜单在"抬起"后才弹出，
+                        // pixels 锚定须取按下时刻的窗口身份（Up 时刻 WindowAtPoint 会命中瞬态浮层，项3）
 }
 
 /// <summary>一次输入动作（钩子线程产出；元素信息由订阅方另行解析）。</summary>
@@ -231,6 +233,15 @@ public sealed class InputHookCore : IDisposable
                     break;
                 case WM_RBUTTONDOWN when CaptureMouseRight:
                     _downValid = true; _downRight = true; _downX = m.pt.X; _downY = m.pt.Y;
+                    // ★ 右键同款"按下"预热：上下文菜单由目标在 Up 处理后才创建，按下时刻屏幕上
+                    //   还是原样——订阅方此刻抓窗口身份，锚到的必然是持久窗（项3）
+                    try
+                    {
+                        Raise(new InputActionRecord(
+                            DateTime.Now, InputActionKind.MouseRightDown, m.pt.X, m.pt.Y, m.pt.X, m.pt.Y,
+                            0, false, false, false, WindowFromPoint(new POINT { X = m.pt.X, Y = m.pt.Y })));
+                    }
+                    catch { /* 预热失败不影响正式录制 */ }
                     break;
                 case WM_LBUTTONUP when _downValid && !_downRight:
                 case WM_RBUTTONUP when _downValid && _downRight:

@@ -170,7 +170,8 @@ public partial class AddMonitorDialog : Window
             Title = "插入监控采样步骤";
             BtnOK.Content = "确定插入";
             GridVarName.Visibility = Visibility.Visible;
-            TxtVarName.Text = varName is { Length: > 0 } ? varName : "value"; // 默认变量名（可自由编辑）
+            // 项1b：变量统一 {} 形态展示（与变量列表/步骤结果一致）；确认时剥括号存裸名
+            TxtVarName.Text = varName is { Length: > 0 } ? $"{{{varName}}}" : "{value}"; // 默认变量名（可自由编辑）
             GridInterval.Visibility = Visibility.Collapsed;
             GridDuration.Visibility = Visibility.Collapsed;
             SepAfterDuration.Visibility = Visibility.Collapsed;
@@ -198,16 +199,36 @@ public partial class AddMonitorDialog : Window
     /// <summary>编辑已有监控采样步骤：反填 提取规则（目标元素已固化，属性下拉仅含原属性；变量名由调用方经 varName 传入）。</summary>
     private void PrefillForEdit(MonitorStepSpec m)
     {
-        // 提取规则：编译后的正则以 re: 形式回填（与只读查看同款）；无规则=保留构造时的示例原文行。
-        // re: 行的预览样本=编辑时实时读到的裸值（LiveValue，项1 预览修复的数据源）
+        // 项1a 同源回填：与插入态同形态——用编辑时实时裸值重建标记样本（在捕获组位置插标记对）。
+        // 重建成功=用户看到的就是插入态那种"样本+标记"；确认后重新编译为锚点规则（语义等价的泛化形态）。
+        // 重建失败（空样本/无匹配/无捕获组）回退 re: 文本（与只读查看同款）。
         if (m.Extractors.Count > 0)
         {
             _rules.Clear();
             foreach (var rx in m.Extractors)
-                _rules.Add(new ExtractRuleItem(_marker, $"re:{rx}") { LiveValue = TxtSampleValue.Text });
+            {
+                var marked = RemarkFromRegex(TxtSampleValue.Text, rx);
+                _rules.Add(new ExtractRuleItem(_marker, marked ?? $"re:{rx}") { LiveValue = TxtSampleValue.Text });
+            }
         }
         ChkAutoSaveData.IsChecked = m.AutoSaveData; // 项3：勾选态随编辑回显
         ChkAutoReport.IsChecked = m.AutoReport;
+    }
+
+    /// <summary>re: 正则 → 标记样本（项1a）：在实时裸值的捕获组位置插标记对，使编辑态与插入态同源显示。
+    /// 无捕获组时圈整个匹配。返回 null = 无法重建（空样本/编译失败/无匹配/空匹配）→ 调用方回退 re: 文本。</summary>
+    private string? RemarkFromRegex(string liveValue, string rx)
+    {
+        if (string.IsNullOrEmpty(liveValue) || string.IsNullOrWhiteSpace(rx)) return null;
+        try
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(liveValue, rx);
+            if (!m.Success) return null;
+            var g = m.Groups.Count > 1 && m.Groups[1].Success ? m.Groups[1] : m.Groups[0];
+            if (g.Length == 0) return null;
+            return liveValue[..g.Index] + _marker + g.Value + _marker + liveValue[(g.Index + g.Length)..];
+        }
+        catch { return null; }
     }
 
     /// <summary>
@@ -340,7 +361,8 @@ public partial class AddMonitorDialog : Window
         // 步骤模式（单拍语义）：没有时长概念；变量名 fail-closed（回放端 Runner 同款校验，提前到弹窗内拦截）
         if (_stepMode)
         {
-            VarName = TxtVarName.Text.Trim();
+            // 项1b：输入框展示形态是 {名}，剥括号存裸名（用户手写裸名也兼容）
+            VarName = TxtVarName.Text.Trim().Trim('{', '}').Trim();
             if (!UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(VarName))
             {
                 MessageBox.Show(this, "变量名不合法：须字母/下划线开头，仅字母、数字、下划线。\n请修改后重新点击\"确定插入\"。",
