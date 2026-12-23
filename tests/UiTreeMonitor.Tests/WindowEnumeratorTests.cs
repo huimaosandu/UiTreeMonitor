@@ -27,6 +27,32 @@ public class WindowEnumeratorTests
     }
 
     [Fact]
+    public void DescribeHostCandidates_PidZero_SaysNoWindows()
+    {
+        Assert.Contains("无可见顶层窗",
+            WindowEnumerator.DescribeHostCandidates(0, System.Drawing.Rectangle.Empty));
+    }
+
+    [Fact]
+    public void DescribeHostCandidates_OwnProcess_ListsRectsAndElementRect()
+    {
+        var hwnd = CreateWindowExW(0, "STATIC", "UiTreeMonitorTests_DescribeHosts", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            10, 10, 300, 200, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        Assert.NotEqual(IntPtr.Zero, hwnd);
+        try
+        {
+            var desc = WindowEnumerator.DescribeHostCandidates((uint)Environment.ProcessId,
+                new System.Drawing.Rectangle(20, 30, 100, 50));
+            Assert.Contains("元素矩形 (20,30,120,80)", desc); // 未落入 → 逐窗候选必须给出，供归因
+            Assert.Contains("hwnd", desc);
+        }
+        finally
+        {
+            DestroyWindow(hwnd);
+        }
+    }
+
+    [Fact]
     public void EnumerateWindowRects_FindsOwnVisibleWindow_WithValidRect()
     {
         // 本进程内建一个可见顶层窗（纯 user32，不依赖 WinForms/WPF；用完即毁）

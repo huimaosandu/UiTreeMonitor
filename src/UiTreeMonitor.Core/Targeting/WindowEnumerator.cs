@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace UiTreeMonitor.Core.Targeting;
@@ -79,6 +80,25 @@ public static class WindowEnumerator
             return true;
         }, IntPtr.Zero);
         return result;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    /// <summary>截图宿主窗拒绝时的诊断（冷路径，仅在 fail-closed 抛异常前调用）：逐窗列出该 pid
+    /// 可见顶层窗的矩形与最小化态，让拒绝消息能自己区分"目标全部最小化"（最常见：用户把目标
+    /// 最小化后 UIA 读值/树遍历照常，唯独包容判定落空，2026-12-23 17:56 实踩）与"矩形真不落窗"。</summary>
+    public static string DescribeHostCandidates(uint pid, System.Drawing.Rectangle elRect)
+    {
+        var cands = EnumerateWindowRects(pid);
+        if (cands.Count == 0)
+            return $"spec pid {pid} 下无可见顶层窗（进程可能已退出）";
+        var allIconic = cands.All(w => IsIconic(w.Handle));
+        if (allIconic)
+            return $"该进程全部 {cands.Count} 个顶层窗均已最小化——最小化窗口无可渲染内容，元素矩形 ({elRect.Left},{elRect.Top},{elRect.Right},{elRect.Bottom}) 落不进任何窗，恢复目标窗口后重跑";
+        return "可见顶层窗：" + string.Join("；", cands.Select(w =>
+            $"hwnd {w.Handle} rect({w.Left},{w.Top},{w.Left + w.Width},{w.Top + w.Height}){(IsIconic(w.Handle) ? "[已最小化]" : "")}"))
+            + $"；元素矩形 ({elRect.Left},{elRect.Top},{elRect.Right},{elRect.Bottom}) 未落入其中任何一个";
     }
 
     /// <summary>按句柄构造窗口信息（不经过枚举过滤）。EnumerateWindows 的"无标题不纳入"过滤

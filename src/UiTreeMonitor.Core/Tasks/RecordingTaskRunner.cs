@@ -1219,8 +1219,11 @@ public sealed class RecordingTaskRunner : IDisposable
         if (hwnd == IntPtr.Zero)
             hwnd = TryHostWindowByPid(rect, PidOfSpec(node.ScreenshotSpec));
         if (hwnd == IntPtr.Zero && PidOfSpec(node.ScreenshotSpec) != 0)
+            // 拒绝消息自带逐窗诊断（冷路径）：全部最小化→说人话让用户恢复窗口；否则列出候选矩形供归因
+            // （2026-12-23 17:56 实踩：目标最小化后 UIA 读值/树遍历照常，唯独这里包容判定落空→任务 FAILED，
+            //   旧消息"spec pid 进程下无包含元素矩形的顶层窗"读起来像系统 bug）。
             throw new InvalidOperationException(
-                $"截图宿主窗口未确定: {node.ScreenshotName}（子控件无独立 HWND，且 spec pid 进程下无包含元素矩形的顶层窗）——拒绝屏幕拷贝，避免拍到遮挡窗口的像素");
+                $"截图宿主窗口未确定: {node.ScreenshotName}（子控件无独立 HWND，{Targeting.WindowEnumerator.DescribeHostCandidates(PidOfSpec(node.ScreenshotSpec), rect)}）——拒绝屏幕拷贝，避免拍到遮挡/陈旧像素");
         var iconic = ScreenCapture.MinimizedReason(hwnd);
         Uia.ProfileProbe.Add("截图.hwnd解析", hwndSw.ElapsedMilliseconds);
         if (iconic != null)
