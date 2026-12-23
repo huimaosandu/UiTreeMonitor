@@ -690,6 +690,8 @@ public partial class MainWindow : Window
 
         // 录制回放面板：注入元素解析回调（ElementPath → 实时 A11yElement，需 STA 线程抓树）
         RecordingPanel.ResolveElement = ResolveElementForPlayback;
+        // 带徽章版：读路径定位缓存（rid 快校验）用；动作路径仍走无徽章版
+        RecordingPanel.ResolveElementLocated = ResolveElementForPlaybackLocated;
         // 截图步骤高亮：回放线程经主线程 Dispatcher 显示/关闭屏幕空心框
         RecordingPanel.ShowScreenHighlight = ShowScreenHighlight;
         // 通知/弹窗步骤：右下角通知 + 模态用户应答（均调度回主线程）
@@ -1893,9 +1895,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>回放时的元素解析器：只认 spec 定位串（契约：回放契约重构方案 §6.2）。
-    /// spec:v2（逐层 path+sig）与捕获 spec（rid 精确）经 ResolveBySpec；其余定位串（v1 旧脚本、
-    /// 裸名称等）一律显式失败——不做任何模糊兜底，宁可失败也不猜。</summary>
+    /// spec:v2/v3 经 ResolveBySpec；其余定位串（v1 旧脚本、裸名称等）一律显式失败——
+    /// 不做任何模糊兜底，宁可失败也不猜。</summary>
     private Axe.Windows.Core.Bases.A11yElement? ResolveElementForPlayback(string elementPath)
+        => ResolveElementForPlaybackLocated(elementPath)?.Elem;
+
+    /// <summary>上式的带徽章版（定位缓存 B 方案）：返回值多一枚 rid 活性徽章供读路径快校验；
+    /// 定位语义与日志一字不差（同一实现体，徽章只是搭车）。</summary>
+    private Core.Uia.LocatedElement? ResolveElementForPlaybackLocated(string elementPath)
     {
         if (elementPath.StartsWith("spec:", StringComparison.Ordinal))
         {
@@ -1904,7 +1911,7 @@ public partial class MainWindow : Window
             //   菜单第 2 步实测）。短重试：命中即返回（零额外开销），只有真没命中才等这 400ms。
             for (var attempt = 0; attempt < 3; attempt++)
             {
-                var bySpec = ResolveBySpec(elementPath);
+                var bySpec = ResolveBySpecLocated(elementPath);
                 if (bySpec is not null) return bySpec;
                 if (attempt < 2)
                 {
@@ -1926,11 +1933,15 @@ public partial class MainWindow : Window
         return null;
     }
 
-    /// <summary>解析录制 spec 并在候选窗口中精确定位元素（零模糊兜底，回放契约重构方案 §6.2）：
-    /// · spec:v2 带 path/sig → 逐层身份校验（verified/weak/drifted 三态，drifted 一个动作都不发）；
-    /// · 无 path/sig 但带 rid（截图/触发器捕获 spec）→ RuntimeId 精确匹配；
+    /// <summary>解析录制 spec 并在候选窗口中精确定位元素（零模糊兜底，回放契约重构方案 §6.2）。
+    /// 无徽章包装：定位语义见 ResolveBySpecLocated。</summary>
+    private Axe.Windows.Core.Bases.A11yElement? ResolveBySpec(string spec) => ResolveBySpecLocated(spec)?.Elem;
+
+    /// <summary>上式的带徽章版（定位缓存 B 方案，2026-12-23）：结构路线命中时除 A11yElement 外
+    /// 再发一枚 rid 活性徽章（FindLocatedByPathSig 与 FindByPathSig 同一内核，校验语义一字不差）。
+    /// · spec:v3 带 path/sig → 逐层身份校验（verified/drifted 两态，drifted 一个动作都不发）；
     /// · spec:v1 / 无身份信息 → 显式失败（旧契约已停用，提示重录）。</summary>
-    private Axe.Windows.Core.Bases.A11yElement? ResolveBySpec(string spec)
+    private Core.Uia.LocatedElement? ResolveBySpecLocated(string spec)
     {
         try
         {
@@ -1983,12 +1994,13 @@ public partial class MainWindow : Window
                     try
                     {
                         // sig[0] 先行：窗口层身份不符即 ms 级否定一个窗口，逐窗试到命中为止
-                        var hit = Core.Uia.SpecResolver.FindByPathSig(h, f.Path!, f.Sig!, out var verdict, out var vdetail);
-                        if (hit is not null)
+                        // （FindLocatedByPathSig 与 FindByPathSig 同一内核 FindRawByPathSig，多带一枚 rid 徽章）
+                        var located = Core.Uia.SpecResolver.FindLocatedByPathSig(h, f.Path!, f.Sig!, out var verdict, out var vdetail);
+                        if (located is not null)
                         {
                             Log($"ResolveBySpec: {vdetail} (hwnd {h}) → 回放目标");
                             Core.Uia.PlaybackResolve.SetDetail(""); // 仅 verified 命中，无弱相符可记账
-                            return hit;
+                            return located;
                         }
                         candidateDetails.Add($"hwnd {h}: {vdetail}");
                         lastDetail = vdetail;

@@ -107,6 +107,10 @@ public partial class RecordingPanel : UserControl
     /// <summary>请求解析元素的回调（MainWindow 注入：ElementPath → 实时 A11yElement）。</summary>
     public Func<string, A11yElement?>? ResolveElement { get; set; }
 
+    /// <summary>带徽章版解析回调（定位缓存 B 方案，MainWindow 注入）：命中元素 + rid 活性徽章，
+    /// 供读路径快校验；null=回退旧解析器（无徽章，快校验禁用）。</summary>
+    public Func<string, Core.Uia.LocatedElement?>? ResolveElementLocated { get; set; }
+
     /// <summary>截图步骤的屏幕高亮（MainWindow 注入：主线程上显示/关闭空心框；on=false 关闭）。</summary>
     public static Action<System.Drawing.Rectangle, bool>? ShowScreenHighlight { get; set; }
     /// <summary>通知步骤的弹窗通道（MainWindow 注入，主线程 Dispatcher 上弹右下角通知）。</summary>
@@ -1892,7 +1896,7 @@ public partial class RecordingPanel : UserControl
             // 通知发后即忘：BeginInvoke 不阻塞回放线程；弹窗必须等用户应答：Invoke 同步阻塞
             Notify = (t, x, sec) => Dispatcher.BeginInvoke(() => ShowNotify?.Invoke(t, x, sec)),
             Prompt = n => Dispatcher.Invoke(() => ShowPrompt?.Invoke(n) ?? Core.Tasks.PromptAnswer.Cancel()),
-        });
+        }, locatedResolver: ResolveElementLocated); // 定位缓存 B 方案：读路径带 rid 徽章（快校验+梯度全校验）
         _playRunner.StateChanged += snap => Dispatcher.BeginInvoke(() =>
         {
             // ★ 颜色标注：当前步骤黄、已执行完绿、失败红（按 NodeId 找行，循环回绕也不会错）

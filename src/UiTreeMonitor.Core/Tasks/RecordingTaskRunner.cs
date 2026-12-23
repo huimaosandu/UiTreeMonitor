@@ -54,6 +54,8 @@ public sealed class TaskRunSnapshot
 public sealed class RecordingTaskRunner : IDisposable
 {
     private readonly Func<string, A11yElement?> _elementResolver;
+    /// <summary>带徽章的读路径定位器（定位缓存 B 方案）：命中元素 + rid 活性徽章；徽章缺省=不可快校验。</summary>
+    private readonly Func<string, Uia.LocatedElement?> _locatedResolver;
     /// <summary>UI 交互通道（截图高亮 / 弹窗通知 / 模态用户应答），App 注入、主线程 Dispatcher 上执行。
     /// null 或通道为 null = 对应交互不可用（通知静默跳过；弹窗步骤按失败处理）。</summary>
     private readonly PlaybackUi? _ui;
@@ -63,29 +65,127 @@ public sealed class RecordingTaskRunner : IDisposable
     private readonly ActionReplayer _replayer = new();
     /// <summary>最近一次元素解析的附注（weak 定位原因）；空串=正常定位。</summary>
     private string _resolveNote = "";
-    // ★ 读路径定位 TTL 缓存（项B 同拍，2026-12-23）：循环内 监控→截图 相邻两步常指向同一元素，
-    //   第二步复用 150ms 内的同 spec 定位结果——省一次逐层校验（实测 ~26ms/次），
-    //   值读与截图间隔从 ~90ms 缩到 <15ms（异步跳变信号两源一致性窗口）。
+    // ★ 读路径定位缓存（B 方案：rid 快校验，2026-12-23）：首拍全量定位（取窗根+树遍历+身份读值+包装），
+    //   后续拍对缓存元素活查 RuntimeId（~1ms）证明"还活着且还是那个实例"→ 直接复用，四段成本全免。
+    //   · 带徽章：信任到徽章死为止（死/抛错 → 当拍全量重定位）；位置漂移由周期全校验独立线程兜底
+    //     （LocateRefresh 梯度间隔；drifted → 缓存失效，下一拍全量重定位，fail-closed 语义不变）。
+    //   · 无徽章（元素没 rid / 解析器不带徽章）：退回 150ms TTL 短缓存（原"同拍两源一致"语义）。
     //   只用于读类（监控/截图/触发器读值）；动作路径不走缓存——写后回读重定位要拿动作后的
-    //   新 COM 引用，缓存会喂回旧引用使 unverified/mismatch 判定失真。TTL 过期/解析失败不缓存
-    //   （fail-closed：漂移校验语义不变，只是 150ms 内信任同一身份）。
+    //   新 COM 引用，缓存会喂回旧引用使 unverified/mismatch 判定失真。解析失败不缓存（fail-closed）。
     private static readonly TimeSpan ReadResolveTtl = TimeSpan.FromMilliseconds(150);
-    private readonly Dictionary<string, (A11yElement Elem, DateTime Tick)> _readResolveCache = new();
+    private readonly Dictionary<string, (A11yElement Elem, Uia.LocatedElement? Located, DateTime Tick)> _readResolveCache = new();
+    /// <summary>周期全校验线程（独立于采集线程——全校验的跨进程遍历不占采集节奏；梯度间隔见 LocateRefresh）。</summary>
+    private Thread? _locateVerifier;
 
-    /// <summary>读类步骤的元素解析（带 150ms TTL 缓存，线程安全——并行组子线程并发读）。</summary>
+    /// <summary>读类步骤的元素解析（定位缓存：rid 快校验优先，无徽章退回 150ms TTL）。线程安全——并行组子线程并发读。</summary>
     private A11yElement? ResolveForRead(string spec)
     {
         var now = DateTime.Now;
         lock (_readResolveCache)
         {
-            if (_readResolveCache.TryGetValue(spec, out var hit) && now - hit.Tick < ReadResolveTtl)
-                return hit.Elem;
+            if (_readResolveCache.TryGetValue(spec, out var hit))
+            {
+                if (hit.Located is { HasBadge: true } badge)
+                {
+                    if (Uia.ProfileProbe.Measure("定位.rid快校验", badge.BadgeAlive))
+                        return hit.Elem;
+                    _readResolveCache.Remove(spec); // 徽章已死：废条目出缓存，全量重定位说话
+                }
+                else if (now - hit.Tick < ReadResolveTtl)
+                {
+                    return hit.Elem;
+                }
+            }
         }
-        var el = _elementResolver(spec);
-        if (el is not null)
-            lock (_readResolveCache) { _readResolveCache[spec] = (el, now); }
-        return el;
+        var located = _locatedResolver(spec);
+        if (located is not null)
+            lock (_readResolveCache) { _readResolveCache[spec] = (located.Elem, located, now); }
+        return located?.Elem;
     }
+
+    /// <summary>按梯度间隔启动周期全校验线程（仅当任务含读类步骤且预期时长 ≥5min；短任务只靠快校验）。</summary>
+    private void StartLocateVerifierIfWarranted(List<StepNode> flat)
+    {
+        var hasRead = flat.Exists(n => n.Kind is StepKinds.Monitor or StepKinds.Screenshot or StepKinds.ReadValue);
+        if (!hasRead) return;
+        var interval = LocateRefresh.IntervalFor(ExpectedRunDuration());
+        if (interval is not { } iv) return;
+        _locateVerifier = new Thread(() => LocateVerifierLoop(iv))
+        {
+            IsBackground = true,
+            Name = $"LocateVerify:{Task.Name}",
+        };
+        _locateVerifier.SetApartmentState(ApartmentState.STA); // UIA COM 与采集线程同口径
+        _locateVerifier.Start();
+        AppLog.Write("TASK", $"定位缓存：rid 快校验已启用；周期全校验每 {iv.TotalSeconds:F0}s 一次（独立线程，不占采集节奏）");
+    }
+
+    private void StopLocateVerifier()
+    {
+        if (_locateVerifier is null) return;
+        try { _cts.Cancel(); } catch { /* 已取消 */ }
+        _locateVerifier.Join(2000);
+        _locateVerifier = null;
+    }
+
+    /// <summary>任务预期时长（梯度全校验周期的依据）：启用 loop 步骤的时长贡献求和
+    /// （duration=LoopDurationMs；deadline=自此刻起的挂钟跨度）。无 loop → TimeSpan.Zero（未知，按 1h 档）。</summary>
+    private TimeSpan ExpectedRunDuration()
+    {
+        var startedAt = DateTime.Now;
+        var total = TimeSpan.Zero;
+        foreach (var node in FlattenEnabled(Task.Steps))
+        {
+            if (node.Kind != StepKinds.Loop) continue;
+            switch (node.LoopEndMode)
+            {
+                case LoopEndModes.Duration: total += TimeSpan.FromMilliseconds(node.LoopDurationMs); break;
+                case LoopEndModes.Deadline:
+                    if (node.LoopDeadline > startedAt) total += node.LoopDeadline - startedAt;
+                    break;
+            }
+        }
+        return total;
+    }
+
+    /// <summary>周期全校验循环（独立线程）：对带徽章的缓存条目按梯度间隔全量重定位——
+    /// 命中 → 换新元素与徽章（缓存保鲜）；drifted → 缓存失效并记日志（下一拍全量重定位，
+    /// 该拍按 drifted fail-closed 失败，与无缓存时的每拍校验同语义）。
+    /// 全校验的跨进程遍历只发生在此线程，采集线程只做 ~1ms 的 rid 快校验。</summary>
+    private void LocateVerifierLoop(TimeSpan interval)
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            try { if (_cts.Token.WaitHandle.WaitOne(interval)) break; }
+            catch (ObjectDisposedException) { break; }
+            string[] specs;
+            lock (_readResolveCache)
+                specs = _readResolveCache.Where(kv => kv.Value.Located is { HasBadge: true }).Select(kv => kv.Key).ToArray();
+            foreach (var spec in specs)
+            {
+                if (_cts.IsCancellationRequested) break;
+                Uia.LocatedElement? fresh = null;
+                try { fresh = Uia.ProfileProbe.Measure("定位.周期全校验", () => _locatedResolver(spec)); }
+                catch { /* 单条失败按 drifted 处理 */ }
+                if (fresh is not null)
+                {
+                    lock (_readResolveCache)
+                    {
+                        if (_readResolveCache.ContainsKey(spec)) // 已被采集线程移除/清空的条目不复活
+                            _readResolveCache[spec] = (fresh.Elem, fresh, DateTime.Now);
+                    }
+                }
+                else
+                {
+                    lock (_readResolveCache) _readResolveCache.Remove(spec);
+                    AppLog.Write("TASK", $"定位周期全校验：spec 漂移 → 缓存失效，下一拍全量重定位: {TruncSpec(spec)}");
+                }
+            }
+        }
+    }
+
+    private static string TruncSpec(string spec) => spec.Length <= 60 ? spec : spec[..60] + "…";
+
     /// <summary>任务变量（readvalue/calc/prompt-input 步骤写入；动作参数与条件两侧经 {名} 引用）。
     /// 名不区分大小写；一次任务运行内共享，启动时清空。
     /// ★ 内置默认变量（每步自动维护，用户直接 {名} 引用）：last=最近一步结果 / lastOk=最近一步是否成功
@@ -177,10 +277,12 @@ public sealed class RecordingTaskRunner : IDisposable
     public event Action<TaskRunSnapshot>? StateChanged;
 
     public RecordingTaskRunner(RecordingTask task, Func<string, A11yElement?> elementResolver,
-        PlaybackUi? ui = null)
+        PlaybackUi? ui = null, Func<string, Uia.LocatedElement?>? locatedResolver = null)
     {
         Task = task;
         _elementResolver = elementResolver;
+        // 定位缓存 B 方案：未注入带徽章解析器时用旧解析器包一层（无徽章 → 快校验禁用，行为=原 150ms 短缓存）
+        _locatedResolver = locatedResolver ?? (spec => _elementResolver(spec) is { } e ? new Uia.LocatedElement(e, null) : null);
         _ui = ui;
     }
 
@@ -225,6 +327,7 @@ public sealed class RecordingTaskRunner : IDisposable
             var flat = FlattenEnabled(Task.Steps).ToList();
             lock (_varsGate) _vars["total"] = flat.Count.ToString(); // 内置默认变量
             StartMonitorDataWriter(flat); // 项3 加固：首拍前建 CSV 文件，增量写线程就位
+            StartLocateVerifierIfWarranted(flat); // 定位缓存：梯度周期全校验（独立线程，不占采集节奏）
             foreach (var step in Task.Steps)
             {
                 if (_cts.IsCancellationRequested) break;
@@ -260,6 +363,7 @@ public sealed class RecordingTaskRunner : IDisposable
             AppLog.Write("TASK", $"RecordingTask '{Task.Name}' FAILED: {ex.Message}");
             Set(RecTaskRunState.Failed, "失败", error: ex.Message);
         }
+        StopLocateVerifier(); // 全校验线程随任务终止（自然完成也停——过期条目不跨任务解析）
         // 项C：快速截图后台编码队列冲刷——完成/失败/停止三条出口都等余量落盘（帧已取到的不丢）
         if (!Uia.ShotPersister.FlushAll(TimeSpan.FromSeconds(10)))
             AppLog.Write("TASK", "截图后台落盘 10s 未清空队列，剩余帧由后台线程继续处理（不丢，详见 SHOT 日志）");

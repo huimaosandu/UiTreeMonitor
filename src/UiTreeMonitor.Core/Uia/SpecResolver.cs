@@ -37,6 +37,37 @@ public static class SpecResolver
         return raw is null ? null : ProfileProbe.Measure("定位.元素包装", () => Wrap(raw));
     }
 
+    /// <summary>定位 + rid 活性徽章（读路径定位缓存 B 方案，2026-12-23）：与 FindByPathSig
+    /// 同一内核（FindRawByPathSig，校验语义一字不差），命中后除包装 A11yElement 外再发一枚
+    /// 徽章——闭包持有 raw 元素与命中时 RuntimeId，供循环拍活查"还活着且还是那个实例"。
+    /// rid 捕获时取不到（空/异常）→ 徽章为 null（HasBadge=false，调用方退回短缓存行为）。</summary>
+    public static LocatedElement? FindLocatedByPathSig(IntPtr hwnd, int[] path, string[] sigLayers,
+        out PathVerdict verdict, out string detail)
+    {
+        var raw = FindRawByPathSig(hwnd, path, sigLayers, out verdict, out detail);
+        if (raw is null) return null;
+        var elem = ProfileProbe.Measure("定位.元素包装", () => Wrap(raw));
+        if (elem is null) return null;
+        return new LocatedElement(elem, LiveRidBadge(raw));
+    }
+
+    /// <summary>活性徽章工厂：闭包持有 raw 元素与命中时 rid；每调用一次做一次 GetRuntimeId 活查
+    /// （RuntimeId 是 UIA 运行时发给元素实例的身份编号——活着且未变=就是当初那个元素，一次调用出结论）。
+    /// 命中时已取不到 rid → 返回 null 徽章（该元素不可快校验，退回短缓存）。</summary>
+    private static Func<string?>? LiveRidBadge(IUIAutomationElement raw)
+    {
+        string? expected;
+        try { expected = raw.GetRuntimeId() is { Length: > 0 } ids ? string.Join(".", ids) : null; }
+        catch { expected = null; }
+        if (expected is null) return null;
+        return () =>
+        {
+            if (raw.GetRuntimeId() is not { Length: > 0 } ids) return null;
+            var rid = string.Join(".", ids);
+            return rid == expected ? rid : null;
+        };
+    }
+
     /// <summary>path+sig 定位（raw 内核，2026-12-22 拍板：**确定性唯一，全部层一个规则**）——
     /// 含窗口层在内逐层走 IdentityPassed（ControlType+Name 或 AutomationId+Name 任一组合全等即放行，
     /// 段录空=通配，"-" 整层跳过）；不符或序号失效一律 drifted fail-closed。
