@@ -14,6 +14,7 @@
 //   rid 定位通道（FindByRuntimeId）与三态 weak 语义均已删除。
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Axe.Windows.Core.Bases;
 using UiTreeMonitor.Core.Sampler;
 using UIAutomationClient;
@@ -33,7 +34,7 @@ public static class SpecResolver
         out PathVerdict verdict, out string detail)
     {
         var raw = FindRawByPathSig(hwnd, path, sigLayers, out verdict, out detail);
-        return raw is null ? null : Wrap(raw);
+        return raw is null ? null : ProfileProbe.Measure("定位.元素包装", () => Wrap(raw));
     }
 
     /// <summary>path+sig 定位（raw 内核，2026-12-22 拍板：**确定性唯一，全部层一个规则**）——
@@ -54,7 +55,7 @@ public static class SpecResolver
         IUIAutomationTreeWalker? walker;
         try { walker = uia.ControlViewWalker; } catch { return null; }
         IUIAutomationElement? root;
-        try { root = uia.ElementFromHandle(hwnd); } catch { return null; }
+        try { root = ProfileProbe.Measure("定位.取窗根", () => uia.ElementFromHandle(hwnd)); } catch { return null; }
         if (root is null || walker is null) return null;
 
         // 窗口层（path[0]）：枚举窗口只是拿句柄的机械动作，身份校验从这里开始统一把关——
@@ -73,10 +74,21 @@ public static class SpecResolver
             return null;
         }
 
+        // 2 号埋伏（2026-12-23）：树遍历（walker 下行）与身份读值（ReadLayer 三属性）分开计时——
+        // 两者都是跨进程调用，但卡点不同：遍历慢=目标树结构响应慢，读值慢=目标属性提供方慢。
+        var walkMs = 0L;
+        var idMs = 0L;
+        void FlushProbe()
+        {
+            ProfileProbe.Add("定位.树遍历", walkMs);
+            ProfileProbe.Add("定位.身份读值", idMs);
+        }
+
         var cur = root;
         for (var i = 1; i < path.Length; i++)
         {
             IUIAutomationElement? next = null;
+            var walk = Stopwatch.StartNew();
             try
             {
                 var idx = 0;
@@ -89,10 +101,12 @@ public static class SpecResolver
                 }
             }
             catch { /* 子树枚举失败 */ }
+            walkMs += walk.ElapsedMilliseconds;
 
             if (next is null)
             {
                 // 序号失效（层被增删/移位）→ drifted，不重锚不猜测
+                FlushProbe();
                 verdict = PathVerdict.Empty with
                 {
                     Kind = PathVerifyKind.Drifted,
@@ -103,10 +117,13 @@ public static class SpecResolver
                 return null;
             }
 
+            var idRead = Stopwatch.StartNew();
             var layer = ReadLayer(next);
+            idMs += idRead.ElapsedMilliseconds;
             actual.Add(layer);
             if (!PathIdentity.IdentityPassed(sigLayers[i], layer))
             {
+                FlushProbe();
                 verdict = PathVerdict.Empty with
                 {
                     Kind = PathVerifyKind.Drifted,
@@ -120,6 +137,7 @@ public static class SpecResolver
         }
 
         var skipped = sigLayers.Count(s => s == "-");
+        FlushProbe();
         verdict = new PathVerdict
         {
             Kind = PathVerifyKind.Verified,
@@ -250,7 +268,7 @@ public static class SpecResolver
             {
                 var raw = FindRawByPathSig(h, f.Path, f.Sig, out _, out _);
                 if (raw is null) continue;
-                var (value, error) = LiveElementReader.ReadLive(raw, property);
+                var (value, error) = ProfileProbe.Measure("定位.兜底读值", () => LiveElementReader.ReadLive(raw, property));
                 if (error.Length == 0) return value;
             }
             return null;
