@@ -166,6 +166,7 @@ public partial class StepEditDialog : Window
                 _elementSpecUsed = shotSpec;
                 TxtShotDir.Text = node.ScreenshotDir;
                 TxtShotFile.Text = node.ScreenshotFile;
+                ChkShotFastMode.IsChecked = node.ScreenshotFastMode; // 项3：快速捕获勾选态回显
                 break;
 
             case StepKinds.Notification:
@@ -543,6 +544,7 @@ public partial class StepEditDialog : Window
                     : _elementName;
                 _node.ScreenshotDir = dir;
                 _node.ScreenshotFile = TxtShotFile.Text.Trim();
+                _node.ScreenshotFastMode = ChkShotFastMode.IsChecked == true; // 项3：快速捕获随确认写回
                 break;
 
             case StepKinds.Notification:

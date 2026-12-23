@@ -131,6 +131,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <TextBlock Grid.Row="0" Grid.Column="0" Text="目标元素：" Style="{StaticResource FieldLabel}" Margin="0,0,6,8"/>
@@ -160,6 +161,11 @@
             </DockPanel>
             <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Hint}"
                        Text="运行到此步按目标元素定位实时截图（元素移位自动跟随）；目录/文件名可 {变量}，未定义变量=该步失败；完整路径存入 {last}"/>
+
+            <!-- 项3：并行/快速捕获模式（移入并行组时自动勾上，可改） -->
+            <CheckBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" x:Name="ChkShotFastMode"
+                      Content="快速捕获（跳过高亮与延时，定位后立即拍）" Margin="0,2,0,4" VerticalAlignment="Center"
+                      ToolTip="勾选后不做高亮提示、不等延时，定位成功立即截图——供并行组内与监控采样同拍（数据时间对齐到 0.1s 内）；移入并行组时自动勾上。未勾选=常规交互（高亮圈出区域、停留后再拍）。"/>
         </Grid>
 
         <Grid Grid.Row="1" x:Name="PnlTrigger" Visibility="Collapsed">

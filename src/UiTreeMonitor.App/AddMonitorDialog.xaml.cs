@@ -20,11 +20,13 @@ public sealed class ExtractRuleItem : INotifyPropertyChanged
 {
     private readonly string _marker;
     private string _sample = "";
+    private string _liveValue = "";
 
     public ExtractRuleItem(string marker, string sample)
     {
         _marker = marker;
         _sample = sample;
+        _liveValue = sample; // 标记行预览用 Sample 自身；re: 行的实时值随后由弹窗刷新
     }
 
     /// <summary>示例文本（含用户插入的标记对；或 re: 开头的正则）。</summary>
@@ -40,6 +42,18 @@ public sealed class ExtractRuleItem : INotifyPropertyChanged
         }
     }
 
+    /// <summary>当前实时裸值（re: 正则行的预览样本——re: 行的 Sample 是规则文本本身，
+    /// 拿它当样本=正则套在自己身上，预览恒显示"re:…（文本）"假象；项1 预览修复）。</summary>
+    public string LiveValue
+    {
+        get => _liveValue;
+        set
+        {
+            _liveValue = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Preview)));
+        }
+    }
+
     /// <summary>
     /// 编译后的提取规则：re: 开头 → 剥前缀存正则；含成对标记 → 锚点正则；均否 → null（无效行，不保存）。
     /// </summary>
@@ -48,7 +62,7 @@ public sealed class ExtractRuleItem : INotifyPropertyChanged
         : ValueExtractor.CompileFromMarkedSample(Sample, _marker);
 
     /// <summary>
-    /// 提取预览（对示例剥离标记后的原文应用规则），随 Sample 变化实时刷新。
+    /// 提取预览（对实时裸值应用规则），随 Sample/LiveValue 变化实时刷新。
     /// 自动识别提取值类型并标注：数值（可画数据图）/ 文本。
     /// </summary>
     public string Preview
@@ -58,7 +72,9 @@ public sealed class ExtractRuleItem : INotifyPropertyChanged
             var rule = Rule;
             if (rule is null)
                 return $"（未识别规则：请在值中用 {_marker}…{_marker} 圈出要提取的部分，或以 re: 开头写正则）";
-            var plain = Sample.Replace(_marker, ""); // 示例去标记 = 原始值形态（预览不含标记字符）
+            var isRegex = Sample.TrimStart().StartsWith("re:", StringComparison.OrdinalIgnoreCase);
+            // re: 行对实时裸值求预览；标记行对示例去标记后的原文求预览
+            var plain = isRegex ? LiveValue : Sample.Replace(_marker, "");
             var result = ValueExtractor.ExtractOne(plain, rule);
             if (result.Length == 0) return "提取预览：（空，请检查标记位置或正则）";
             var type = double.TryParse(result.Trim(), System.Globalization.NumberStyles.Float,
@@ -105,7 +121,8 @@ public partial class AddMonitorDialog : Window
     public AddMonitorDialog(string monitorProperty, string processName, string? defaultMarker = null,
         string? sampleValue = null, Func<string, bool>? nameExists = null,
         IReadOnlyList<TargetOption>? targetOptions = null,
-        bool stepMode = false, MonitorStepSpec? prefill = null, string? varName = null)
+        bool stepMode = false, MonitorStepSpec? prefill = null, string? varName = null,
+        string? windowName = null)
     {
         InitializeComponent();
         // 打开即完整显示全部内容（超出屏幕时仍可滚动/拉伸：MaxHeight 限制 + 用户拖动后自动转手动尺寸）
@@ -162,6 +179,17 @@ public partial class AddMonitorDialog : Window
             TxtSaveHint.Visibility = Visibility.Collapsed;
             TxtTaskOnlyHint.Visibility = Visibility.Collapsed;
             PnlMonitorExport.Visibility = Visibility.Visible; // 项3：步骤模式的自动保存/报告勾选（任务模式有自己的保存面板）
+
+            // 项1 同源重构：步骤模式不显示目标进程（稳定标识是窗口不是进程）；
+            // "任务名称"行改为"监控窗口"只读展示捕获时固化的顶层窗口名
+            GridProcessName.Visibility = Visibility.Collapsed;
+            LblTaskName.Text = "监控窗口：";
+            TxtTaskName.IsReadOnly = true;
+            TxtTaskName.Background = new SolidColorBrush(Color.FromRgb(0xF4, 0xF9, 0xFF));
+            TxtTaskName.ToolTip = "捕获时固化的目标顶层窗口名（监控目标所在的窗口）";
+            TxtTaskName.Text = string.IsNullOrWhiteSpace(windowName)
+                ? "（未记录窗口名——旧任务编辑不回填，重录后固化）"
+                : windowName;
         }
         if (prefill is not null)
             PrefillForEdit(prefill);
@@ -170,12 +198,13 @@ public partial class AddMonitorDialog : Window
     /// <summary>编辑已有监控采样步骤：反填 提取规则（目标元素已固化，属性下拉仅含原属性；变量名由调用方经 varName 传入）。</summary>
     private void PrefillForEdit(MonitorStepSpec m)
     {
-        // 提取规则：编译后的正则以 re: 形式回填（与只读查看同款）；无规则=保留构造时的示例原文行
+        // 提取规则：编译后的正则以 re: 形式回填（与只读查看同款）；无规则=保留构造时的示例原文行。
+        // re: 行的预览样本=编辑时实时读到的裸值（LiveValue，项1 预览修复的数据源）
         if (m.Extractors.Count > 0)
         {
             _rules.Clear();
             foreach (var rx in m.Extractors)
-                _rules.Add(new ExtractRuleItem(_marker, $"re:{rx}"));
+                _rules.Add(new ExtractRuleItem(_marker, $"re:{rx}") { LiveValue = TxtSampleValue.Text });
         }
         ChkAutoSaveData.IsChecked = m.AutoSaveData; // 项3：勾选态随编辑回显
         ChkAutoReport.IsChecked = m.AutoReport;
@@ -192,6 +221,7 @@ public partial class AddMonitorDialog : Window
         TxtSampleValue.Text = newSample;
         foreach (var r in _rules)
         {
+            r.LiveValue = newSample; // re: 行预览样本跟随实时值（项1 预览修复）
             if (r.Sample.TrimStart().StartsWith("re:", StringComparison.OrdinalIgnoreCase))
                 continue; // 正则规则与具体值无关，保留
             r.Sample = RemarkSample(newSample, r.Sample) ?? newSample;
@@ -282,10 +312,12 @@ public partial class AddMonitorDialog : Window
 
     private void BtnOK_Click(object sender, RoutedEventArgs e)
     {
-        // 任务名称（空则回退默认）
-        TaskName = string.IsNullOrWhiteSpace(TxtTaskName.Text)
-            ? $"{ProcessName}-{MonitorProperty.Replace('.', '-')}"
-            : TxtTaskName.Text.Trim();
+        // 任务名称（空则回退默认；步骤模式=监控窗口只读展示，不走进程-属性回退——项1 同源重构）
+        TaskName = _stepMode
+            ? TxtTaskName.Text.Trim()
+            : string.IsNullOrWhiteSpace(TxtTaskName.Text)
+                ? $"{ProcessName}-{MonitorProperty.Replace('.', '-')}"
+                : TxtTaskName.Text.Trim();
 
         // ★ 重名检查：弹窗内提示并留在本弹窗（保留已编辑内容），用户改完再点确定
         if (_nameExists?.Invoke(TaskName) == true)

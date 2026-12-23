@@ -554,7 +554,7 @@ public sealed class RecordingTaskRunner : IDisposable
         SetTaskVar(node.VarName, value ?? "");
         SetLastVars(true, value ?? "");
         AppLog.Write("TASK", $"ReadValue step OK: '{t.ElementName}'.{t.Property} → {{{node.VarName}}} = {value}");
-        return $"{node.VarName} = {value ?? "(空)"}";
+        return $"{{{node.VarName}}} = {value ?? "(空)"}";
     }
 
     /// <summary>计算步骤：{变量} 替换后算术求值（+ - * / % 括号）→ 结果存入任务变量。</summary>
@@ -569,7 +569,7 @@ public sealed class RecordingTaskRunner : IDisposable
         SetTaskVar(node.VarName, text);
         SetLastVars(true, text);
         AppLog.Write("TASK", $"Calc step OK: {node.CalcExpression} → {{{node.VarName}}} = {text}");
-        return $"{node.VarName} = {text}";
+        return $"{{{node.VarName}}} = {text}";
     }
 
     /// <summary>设置变量步骤：值按字面文本存入任务变量（先做 {变量} 替换，未定义变量=该步失败 fail-closed）；
@@ -582,7 +582,7 @@ public sealed class RecordingTaskRunner : IDisposable
         SetTaskVar(node.VarName, value);
         SetLastVars(true, value);
         AppLog.Write("TASK", $"SetVar step OK: {{{node.VarName}}} = {value}");
-        return $"{node.VarName} = {value}";
+        return $"{{{node.VarName}}} = {value}";
     }
 
     /// <summary>条件判断步骤：左值 条件 右值（两侧先 {变量} 替换，含算术符号再按表达式求值）；
@@ -860,12 +860,21 @@ public sealed class RecordingTaskRunner : IDisposable
         if (iconic != null)
             throw new InvalidOperationException(iconic);
 
-        // ★ 用户交互感知：高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
+        // ★ 用户交互感知（仅常规模式）：高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
         //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
-        _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
-        AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
-        Sleep(ScreenFlash.FlashMs);
-        _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
+        //   FastMode（并行/快速模式，项3）跳过高亮与延时——并行组内 1.5s 停留=组时长的 97%（实测日志
+        //   20261223_084623.log：监控 30.909 完成 vs 截图 32.466 才拍），且采样与像素相差 1.5s 根本不"一致"。
+        if (node.ScreenshotFastMode)
+        {
+            AppLog.Write("TASK", "Screenshot fast mode: 跳过高亮与延时，定位后立即捕获（并行同拍）");
+        }
+        else
+        {
+            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
+            AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
+            Sleep(ScreenFlash.FlashMs);
+            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
+        }
 
         // 捕获路线：有窗口句柄走窗口内容离屏捕获（遮挡/非前台都能拍到目标本身，置前不再必要，
         // 全黑帧判失败不退回屏幕拷贝）；拿不到句柄才用屏幕区域拷贝（拍到的是屏幕真像素）。
@@ -943,7 +952,7 @@ public sealed class RecordingTaskRunner : IDisposable
         }
         var extra = values.Count > 1 ? $"（值1..值{values.Count}：{string.Join(" | ", values)}）" : "";
         AppLog.Write("TASK", $"Monitor step OK: '{m.ElementName}'.{m.Property} → {{{node.VarName}}} = {value}{extra}{warn}");
-        return $"{node.VarName} = {value}{extra}{warn}";
+        return $"{{{node.VarName}}} = {value}{extra}{warn}";
     }
 
     /// <summary>并行组步骤：子步骤各自 STA 线程并发执行，全部结束后组步骤才继续。

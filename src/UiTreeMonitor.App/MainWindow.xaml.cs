@@ -1169,8 +1169,11 @@ public partial class MainWindow : Window
                 //   圈 @@ 提取数字（2026-12-21 用户实测；构造器初始选中不触发示例刷新——示例必须由调用方给对）
                 var pickSample = pickOptions.FirstOrDefault(o => o.Name == pickDefaultProp)?.Value is { Length: > 0 } pv
                     ? pv : mr.Name;
+                // 项1"监控窗口"：捕获时固化目标顶层窗口名（按元素矩形中心点定根窗取标题；取不到=空串，
+                // 弹窗显示占位）——编辑弹窗同源展示与 MonitorStepSpec.WindowName 的数据源
+                var pickWindowName = ResolveCaptureWindowName(mr);
                 var pickDlg = new AddMonitorDialog(pickDefaultProp, mr.ProcessName ?? "", _settings.ExtractMarker, pickSample,
-                    targetOptions: pickOptions, stepMode: true) { Owner = this };
+                    targetOptions: pickOptions, stepMode: true, windowName: pickWindowName) { Owner = this };
                 // ★ spec 延迟到确认后构建：v2 逐层身份补建要在目标窗口子树按 rid 精确走一遍（数百次跨进程
                 //   COM 往返），弹窗前同步做=开窗卡顿（2026-12-21 用户实测"弹窗太慢"）；弹窗只依赖
                 //   Details 面板缓存，不需要 spec
@@ -1198,6 +1201,7 @@ public partial class MainWindow : Window
                             Extractors = pickDlg.Extractors.ToList(),
                             AutoSaveData = pickDlg.AutoSaveData, // 项3：自动保存/报告随插入落配置
                             AutoReport = pickDlg.AutoReport,
+                            WindowName = pickWindowName, // 项1：捕获时固化顶层窗口名
                         };
                         RecordingPanel.OnMonitorElementCaptured(spec, name, monitor, pickDlg.VarName);
                     }
@@ -1213,6 +1217,19 @@ public partial class MainWindow : Window
             }
             return;
         }
+    }
+
+    /// <summary>捕获结果的顶层窗口标题（项1"监控窗口"）：按元素矩形中心点定根窗取标题。
+    /// 取不到（桌面空白/结构异常）返回空串——弹窗显示占位，不猜。</summary>
+    private static string ResolveCaptureWindowName(MouseCaptureResult r)
+    {
+        try
+        {
+            if (r.BoundingRectangle is not { } rect) return "";
+            var root = PixelRouteWin32.RootWindowAtPoint((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
+            return root == IntPtr.Zero ? "" : PixelRouteWin32.GetTitle(root);
+        }
+        catch { return ""; }
     }
 
     /// <summary>从鼠标捕获结果构建捕获 spec（spec:v3|route=structure，逐层 path+sig；回放经

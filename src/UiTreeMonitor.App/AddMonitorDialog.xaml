@@ -15,13 +15,13 @@
         <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
             <StackPanel>
 
-                <!-- 任务名称（可自由编辑） -->
+                <!-- 任务名称（可自由编辑）/ 步骤模式=监控窗口（只读，显示捕获时固化的顶层窗口名，项1） -->
                 <Grid Margin="0,0,0,8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="90"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="任务名称：" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="LblTaskName" Text="任务名称：" VerticalAlignment="Center"/>
                     <TextBox x:Name="TxtTaskName" Grid.Column="1" Height="28" VerticalContentAlignment="Center"
                              ToolTip="可自由编辑，默认：进程-属性"/>
                 </Grid>
@@ -51,8 +51,8 @@
                              ToolTip="监控属性的当前值（提取规则示例），只读"/>
                 </Grid>
 
-                <!-- 目标进程 -->
-                <Grid Margin="0,0,0,10">
+                <!-- 目标进程（步骤模式隐藏——项1：监控步骤的稳定标识是窗口不是进程） -->
+                <Grid x:Name="GridProcessName" Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="90"/>
                         <ColumnDefinition Width="*"/>

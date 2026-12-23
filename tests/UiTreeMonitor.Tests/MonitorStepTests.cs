@@ -19,6 +19,7 @@ public class MonitorStepTests
         ElementName = "深度 Edit",
         Property = "ValuePattern.Value",
         Extractors = new List<string> { @"re:(\d+\.?\d*)" },
+        WindowName = "数据采集仪", // 项1：捕获时固化的顶层窗口名
     };
 
     private static StepNode MakeNode() => new()
@@ -43,6 +44,7 @@ public class MonitorStepTests
         Assert.Equal("深度 Edit", m.ElementName);
         Assert.Equal("ValuePattern.Value", m.Property);
         Assert.Equal(new List<string> { @"re:(\d+\.?\d*)" }, m.Extractors);
+        Assert.Equal("数据采集仪", m.WindowName); // 项1：窗口名随 Clone（漏字段=保存即静默丢配置）
         Assert.Equal(StepKinds.Monitor, copy.Kind);
         Assert.Equal(Routes.Structure, copy.Route);
         // 深拷贝：改副本提取规则不影响原步骤（漏 Clone = 保存即静默丢配置）
@@ -65,6 +67,7 @@ public class MonitorStepTests
         Assert.Equal(Spec, m!.ElementSpec);
         Assert.Equal("ValuePattern.Value", m.Property);
         Assert.Single(m.Extractors);
+        Assert.Equal("数据采集仪", m.WindowName); // 项1：窗口名随 JSON 往返（旧任务无此字段=null→空串）
         Assert.Equal(StepKinds.Monitor, node.Kind);
         Assert.Equal("depth", node.VarName); // 单拍语义：值落 StepNode.VarName（与读值/计算同一变量总线）
     }
@@ -181,7 +184,7 @@ public class MonitorStepTests
         Assert.Equal("False", runner.Variables["depth"]); // 值1 存变量
         Assert.Equal("False", runner.Variables["last"]);
         Assert.Equal("True", runner.Variables["lastOk"]); // lastOk 以 bool.ToString() 落变量（既有惯例）
-        Assert.Contains("depth = False", node.RunResult);
+        Assert.Contains("{depth} = False", node.RunResult); // 项7：结果统一 {变量} 形态
         Assert.Contains("值1..值2", node.RunResult); // 多规则：其余值仅进步骤结果
     }
 
@@ -198,7 +201,7 @@ public class MonitorStepTests
 
         Assert.Equal(RecTaskRunState.Completed, snap.State);
         Assert.Equal("False", runner.Variables["depth"]);
-        Assert.Equal("depth = False", node.RunResult);
+        Assert.Equal("{depth} = False", node.RunResult); // 项7：结果统一 {变量} 形态
     }
 
     [Fact]

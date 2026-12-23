@@ -229,6 +229,8 @@
                  ToolTip="实时运行日志（UI/录制/任务执行，与 logs\ 目录文件同内容）；排查定位问题用">
             <TextBox.ContextMenu>
                 <ContextMenu>
+                    <MenuItem Header="📁 打开日志文件" Click="MenuOpenLogFile_Click"
+                              ToolTip="在资源管理器中定位并选中本次运行的日志文件（logs\ 目录，启动时刻命名）；与日志栏同内容"/>
                     <MenuItem Header="清空日志" Click="BtnClearLogPanel_Click"
                               ToolTip="只清空本日志栏显示；logs\ 目录的日志文件不受影响（完整留档）"/>
                 </ContextMenu>

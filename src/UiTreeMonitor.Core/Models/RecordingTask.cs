@@ -156,13 +156,16 @@ public sealed class MonitorStepSpec
     public bool AutoSaveData { get; set; } = false;
     /// <summary>随数据一并生成 HTML 绘图报告（数值列画折线；依赖 AutoSaveData，联动勾选）。</summary>
     public bool AutoReport { get; set; } = false;
+    /// <summary>目标顶层窗口名（烧杯捕获时固化；项1"监控窗口"同源契约的数据源——编辑弹窗只读展示，
+    /// 旧任务无此字段=空，编辑显示占位提示，重录后固化）。</summary>
+    public string WindowName { get; set; } = "";
 
     /// <summary>深拷贝（同 ElementTriggerSpec.Clone 的新增字段纪律：漏字段=保存即静默丢配置）。</summary>
     public MonitorStepSpec Clone() => new()
     {
         ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
         Extractors = new List<string>(Extractors),
-        AutoSaveData = AutoSaveData, AutoReport = AutoReport,
+        AutoSaveData = AutoSaveData, AutoReport = AutoReport, WindowName = WindowName,
     };
 }
 
@@ -206,6 +209,7 @@ public sealed class StepNode
     public string ScreenshotName { get; set; } = "";     // Kind=screenshot 目标元素显示名（配置时快照）
     public string ScreenshotDir { get; set; } = "";      // Kind=screenshot 保存目录（可 {变量}，运行期替换后创建）
     public string ScreenshotFile { get; set; } = "";     // Kind=screenshot 文件名模板（可 {变量}，无扩展名自动补 .png；空=img-时间戳.png）
+    public bool ScreenshotFastMode { get; set; } = false; // Kind=screenshot 并行/快速模式：跳过高亮与延时，定位后立即拍（项3：与并行组监控同拍）
     public string NotifyTitle { get; set; } = "";        // Kind=notify 通知标题（空=任务名）
     public string NotifyText { get; set; } = "";         // Kind=notify 通知正文（空=默认：任务名 + 执行进度）
     public int NotifyDurationSec { get; set; } = 3;      // Kind=notify 自动关闭秒数（0=常驻，点一下才关；默认 3 秒）
@@ -234,7 +238,7 @@ public sealed class StepNode
         DelayMs = DelayMs, TriggerAt = TriggerAt,
         Trigger = Trigger?.Clone(),
         ScreenshotSpec = ScreenshotSpec, ScreenshotName = ScreenshotName,
-        ScreenshotDir = ScreenshotDir, ScreenshotFile = ScreenshotFile,
+        ScreenshotDir = ScreenshotDir, ScreenshotFile = ScreenshotFile, ScreenshotFastMode = ScreenshotFastMode,
         NotifyTitle = NotifyTitle, NotifyText = NotifyText, NotifyDurationSec = NotifyDurationSec,
         PromptMode = PromptMode, PromptTitle = PromptTitle, PromptText = PromptText, PromptDefault = PromptDefault,
         ReadValueTarget = ReadValueTarget?.Clone(),
@@ -271,7 +275,7 @@ public sealed class StepNode
                 : $"⚗ 触发器：{Brief(Trigger.ElementName)} 的 {Trigger.Property} {CondText(Trigger.Condition)} {(Trigger.Condition == "Changed" ? "" : Trigger.ExpectedValue ?? "")}",
         StepKinds.Screenshot => string.IsNullOrEmpty(ScreenshotSpec)
             ? "📷 截图（未配置）"
-            : $"📷 截图 {ScreenshotName}",
+            : $"📷 截图 {ScreenshotName}{(ScreenshotFastMode ? "（快速）" : "")}",
         StepKinds.Notification => string.IsNullOrEmpty(NotifyText)
             ? "🔔 通知（默认：执行进度）"
             : $"🔔 通知 {Brief(NotifyText)}",
@@ -288,9 +292,10 @@ public sealed class StepNode
             : $"📦 变量 {{{VarName}}} = {Brief(VarValue, 40)}",
         StepKinds.Prompt => PromptMode switch
         {
+            // 项7：输入类弹窗存变量时统一 {变量} 形态展示
             PromptModes.YesNo => $"💬 弹窗：是/否确认 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}",
-            PromptModes.Text => $"💬 弹窗：输入文本 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}",
-            PromptModes.Number => $"💬 弹窗：输入数值 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}",
+            PromptModes.Text => $"💬 弹窗：输入文本 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}{(string.IsNullOrEmpty(VarName) ? "" : $" → {{{VarName}}}")}",
+            PromptModes.Number => $"💬 弹窗：输入数值 {(string.IsNullOrEmpty(PromptText) ? "" : Brief(PromptText))}{(string.IsNullOrEmpty(VarName) ? "" : $" → {{{VarName}}}")}",
             _ => "💬 弹窗：用户确认",
         },
         _ => Action is null ? "(空动作)" : $"{Action.PatternName}.{Action.MethodName} {Brief(Action.ElementName)}",

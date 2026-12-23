@@ -14,7 +14,7 @@ namespace UiTreeMonitor.App.Controls;
 /// 新增校验变量名合法性（字母/下划线开头，仅字母数字下划线）与重名（fail-closed，不改名不跳过）。</summary>
 public static class VariablesDialog
 {
-    public static void Show(Window owner, List<TaskVariable> variables)
+    public static void Show(Window owner, List<TaskVariable> variables, IReadOnlyList<string>? stepWrittenVars = null)
     {
         var dlg = new Window
         {
@@ -189,6 +189,23 @@ public static class VariablesDialog
         ((StackPanel)dlg.Content).Children.Add(buttons);
         ((StackPanel)dlg.Content).Children.Add(lblMsg);
         ((StackPanel)dlg.Content).Children.Add(list);
+
+        // 项2：步骤写入只读分组——子步骤（监控/读值/计算/设置变量/输入弹窗）存入的变量
+        // 无论是否手动声明都能在这里找到（编辑对应步骤改名；运行期以 {名} 引用，子值 {名.2}..{名.N}）
+        if (stepWrittenVars is { Count: > 0 })
+        {
+            ((StackPanel)dlg.Content).Children.Add(new TextBlock
+            {
+                Text = "步骤写入（编辑对应步骤改名；子值以 {名.2}..{名.N} 引用）：",
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 10, 0, 4),
+            });
+            var stepList = new ListBox { Height = Math.Min(96, 24 * stepWrittenVars.Count + 10), FontSize = 12, IsEnabled = false };
+            foreach (var n in stepWrittenVars)
+                stepList.Items.Add("{" + n + "}");
+            ((StackPanel)dlg.Content).Children.Add(stepList);
+        }
+
         ((StackPanel)dlg.Content).Children.Add(hint);
 
         ReloadList();

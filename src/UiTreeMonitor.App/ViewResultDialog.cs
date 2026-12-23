@@ -111,7 +111,7 @@ public sealed class ViewResultDialog : Window
                 {
                     sb.AppendLine("变量变化:");
                     foreach (var c in changes)
-                        sb.AppendLine($"  {c.Name}（{c.KindText}）: '{c.Before}' → '{c.After}'");
+                        sb.AppendLine($"  {{{c.Name}}}（{c.KindText}）: '{c.Before}' → '{c.After}'"); // 项7：{名} 形态
                 }
                 foreach (var f in _node.LastArtifacts) sb.AppendLine($"产物: {f}");
                 Clipboard.SetText(sb.ToString().TrimEnd());
@@ -166,7 +166,7 @@ public sealed class ViewResultDialog : Window
     {
         public VarRow(VarChange c)
         {
-            Name = c.Name;
+            Name = "{" + c.Name + "}"; // 项7：变量统一 {名} 形态展示
             Before = c.IsNew ? "（新）" : c.Before;
             After = c.After;
             Kind = c.KindText;

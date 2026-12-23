@@ -650,7 +650,8 @@ public partial class RecordingPanel : UserControl
     ///   800ms 停顿/回车/非文本键/鼠标动作时读终值 → SetValue(merge)；Value（文本）/RangeValue（数字框）双通道
     /// - 回车：flush pending 后即时语义化——值类 SetValue(终值) / 按钮焦点 Invoke；全无 → 键盘 Enter 兜底记录
     /// - 左键拖动：起点元素 RangeValuePattern 终值 → SetValue(merge)；无 → 不记录
-    /// - 右键/右键拖动/其他键（Tab/方向/F 键等）：无 UIA 语义等价，不记录（Tab 先 flush 键入）
+    /// - 右键点击：pixels 物理点击记录（回放真右键 SendInput；右键弹出的上下文菜单项随后照常语义化）——项8
+    /// - 右键拖动/其他键（Tab/方向/F 键等）：无 UIA 语义等价且无回放语义，不记录（Tab 先 flush 键入）
     /// </summary>
     private void HandleUiaSemanticInput(InputActionRecord input, IUIAutomationElement? elem,
         int pid, string elemName, string procName, string ctrlType, string? specAtClick,
@@ -774,8 +775,19 @@ public partial class RecordingPanel : UserControl
                 }
                 return; // 无 RangeValuePattern 的拖动：探针日志已注明（drag-no-rangevalue），不录
 
+            case InputActionKind.MouseRightClick:
+            {
+                // 项8：右键无 UIA 语义等价，但点击真实发生 → pixels 物理点击（录制时窗口身份锚点，
+                // 回放真右键 SendInput）。右键弹出的上下文菜单随后照常语义化录制（菜单项逐个左键可录）。
+                var (_, menuTitle, _, _, _, _) = PixelRouteWin32.WindowAtPoint(input.X, input.Y);
+                var pixels = MakePixelsRecord(input, "右键点击（UIA 无语义等价，物理点击回放）", rightClick: true);
+                AppendRecord(pixels, replacePrevious: false, source: "input-semantic pixels-rightclick");
+                AppLog.Write("RECORD", $"OnInputAction→pixels-rightclick @({input.X},{input.Y}) elem={elemName} type={ctrlType} pid={pid} 窗口「{menuTitle}」");
+                return;
+            }
+
             default:
-                // 右键点击/右键拖动/双击/滚轮：无 UIA 可回放语义（双击已由两次独立语义点击覆盖），UIA 模式不录
+                // 右键拖动/双击/滚轮：无 UIA 可回放语义（双击已由两次独立语义点击覆盖），UIA 模式不录
                 AppLog.Write("RECORD", $"UIA mode: {input.Kind} @({input.X},{input.Y}) 无语义等价，不记录");
                 return;
         }
@@ -1401,7 +1413,7 @@ public partial class RecordingPanel : UserControl
     /// （sig[0] 认窗→最小化→尺寸校验→前台化→落点遮挡预检→物理点击）。
     /// 落点取不到窗口（桌面空白等）或窗口身份读不出/无锚（无 Name/AutoId——运行时必 ambiguous）→
     /// spec 留空串，回放 ValidateSpec 显式失败（不静默丢步、不录无身份的像素步）。</summary>
-    private static ActionRecord MakePixelsRecord(InputActionRecord input, string why)
+    private static ActionRecord MakePixelsRecord(InputActionRecord input, string why, bool rightClick = false)
     {
         var (hwnd, title, l, t, w, h) = PixelRouteWin32.WindowAtPoint(input.X, input.Y);
         var spec = "";
@@ -1420,10 +1432,10 @@ public partial class RecordingPanel : UserControl
             ElementName = spec != "" ? $"(pixels·「{title}」)" : "(pixels·窗口身份不可读)",
             ElementPath = spec,
             PatternName = PixelRoute.ClickPattern,
-            MethodName = "Click",
+            MethodName = rightClick ? InputSimulator.RightClickMethod : "Click", // 回放端按 MethodName 分流左右键
             Parameters = null,
             Success = true,
-            Result = $"pixels 物理点击 @({input.X},{input.Y})（{why}）",
+            Result = $"pixels {(rightClick ? "右键" : "")}点击 @({input.X},{input.Y})（{why}）",
         };
     }
 
@@ -2262,6 +2274,20 @@ public partial class RecordingPanel : UserControl
     /// <summary>右键"清空日志"：只清 UI 缓冲，logs\ 文件不动（完整留档）。</summary>
     private void BtnClearLogPanel_Click(object sender, RoutedEventArgs e) => LogPanel.Clear();
 
+    /// <summary>右键"打开日志文件"（项9）：资源管理器定位并选中本次运行的日志文件。</summary>
+    private void MenuOpenLogFile_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start("explorer.exe", $"/select, \"{AppLog.LogFilePath}\"");
+            TxtStatus.Text = $"已在资源管理器定位日志：{AppLog.LogFilePath}";
+        }
+        catch (Exception ex)
+        {
+            TxtStatus.Text = $"打开日志失败：{ex.Message}（日志文件：{AppLog.LogFilePath}）";
+        }
+    }
+
     private void RecPanel_Unloaded(object sender, RoutedEventArgs e) =>
         AppLog.EntryWritten -= OnRunLogEntry; // 面板卸载必须退订，否则泄漏+重复追加
 
@@ -2674,7 +2700,9 @@ public partial class RecordingPanel : UserControl
             prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
             CurrentVariables(), position, isNew)
         { Owner = Window.GetWindow(this) };
-        return dlg.ShowDialog() == true;
+        var ok = dlg.ShowDialog() == true;
+        if (ok) RegisterStepWrittenVar(node); // 项2：写入型步骤（计算/条件存变量等）确认后自动登记变量表
+        return ok;
     }
 
     /// <summary>监控采样步骤编辑弹窗（AddMonitorDialog 步骤模式反填）：确认后把 属性/提取规则/变量名 写回步骤
@@ -2688,7 +2716,7 @@ public partial class RecordingPanel : UserControl
         var sample = RecordingTaskRunner.TryReadProperty(ResolveElement, m.ElementSpec, m.Property, out var live)
             ? live ?? "" : "";
         var dlg = new AddMonitorDialog(m.Property, "", GetExtractMarker?.Invoke(), sample,
-            stepMode: true, prefill: m, varName: node.VarName)
+            stepMode: true, prefill: m, varName: node.VarName, windowName: m.WindowName)
         { Owner = Window.GetWindow(this) };
         if (dlg.ShowDialog() != true || !dlg.Confirmed) return false;
         m.Property = dlg.MonitorProperty;
@@ -2696,7 +2724,49 @@ public partial class RecordingPanel : UserControl
         m.AutoSaveData = dlg.AutoSaveData; // 项3：自动保存/报告勾选随编辑写回
         m.AutoReport = dlg.AutoReport;
         node.VarName = dlg.VarName;
+        RegisterStepWrittenVar(node); // 项2：变量改名/新增后同步登记进任务变量表
         return true;
+    }
+
+    /// <summary>步骤写入变量自动登记进任务变量表（项2：子步骤存入的变量都能在变量列表里找到）。
+    /// 名字不合法或已声明（不区分大小写）的跳过；登记为字符串类型并注明来源。
+    /// 运行期传递本就走全局变量总线（前置步骤写入、后置步骤 {名} 引用），这里补的是"声明表可见性"。</summary>
+    private void RegisterStepWrittenVar(StepNode node)
+    {
+        var name = node.Kind switch
+        {
+            StepKinds.Monitor or StepKinds.ReadValue or StepKinds.Calc or StepKinds.SetVar => node.VarName.Trim(),
+            StepKinds.Prompt when node.PromptMode is PromptModes.Text or PromptModes.Number => node.VarName.Trim(),
+            _ => "",
+        };
+        if (!UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(name)) return;
+        var vars = CurrentVariables();
+        if (vars.Any(v => v.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) return;
+        vars.Add(new TaskVariable { Name = name, Type = VarTypes.Text, Note = "步骤写入自动登记" });
+    }
+
+    /// <summary>扫描步骤树收集全部"步骤写入"变量名（监控/读值/计算/设置变量/输入弹窗；项2 变量列表只读分组数据源）。</summary>
+    private static List<string> CollectStepWrittenVars(List<StepNode> steps)
+    {
+        var names = new List<string>();
+        void Walk(List<StepNode> list)
+        {
+            foreach (var n in list)
+            {
+                var name = n.Kind switch
+                {
+                    StepKinds.Monitor or StepKinds.ReadValue or StepKinds.Calc or StepKinds.SetVar => n.VarName.Trim(),
+                    StepKinds.Prompt when n.PromptMode is PromptModes.Text or PromptModes.Number => n.VarName.Trim(),
+                    _ => "",
+                };
+                if (UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(name)
+                    && !names.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    names.Add(name);
+                Walk(n.Children);
+            }
+        }
+        Walk(steps);
+        return names;
     }
 
     /// <summary>烧杯捕获完成（MainWindow OnSnapshotAddTarget 调用，UI 线程）：弹触发器编辑。
@@ -2750,6 +2820,7 @@ public partial class RecordingPanel : UserControl
             Monitor = monitor,
             VarName = string.IsNullOrWhiteSpace(varName) ? "value" : varName.Trim(),
         };
+        RegisterStepWrittenVar(node); // 项2：捕获插入的监控变量同步登记进任务变量表
         var (list, index) = ResolveInsertPosition();
         list.Insert(index, node);
         RefreshTree();
@@ -2780,7 +2851,7 @@ public partial class RecordingPanel : UserControl
     private void MenuVariables_Click(object sender, RoutedEventArgs e)
     {
         var vars = CurrentVariables();
-        VariablesDialog.Show(Window.GetWindow(this), vars);
+        VariablesDialog.Show(Window.GetWindow(this), vars, CollectStepWrittenVars(_steps)); // 项2：步骤写入只读分组
         RefreshTree(); // 变量名可能变了，弹窗下拉提示的 ToolTip 依赖变量表（下次打开编辑器时生效）
         TxtStatus.Text = $"变量列表已更新（当前 {vars.Count} 个任务变量）";
     }
@@ -2979,7 +3050,7 @@ public partial class RecordingPanel : UserControl
     private void MoveNodesIntoContainer(List<StepNode> nodes)
     {
         if (nodes.Count == 0) return;
-        int moved = 0, blocked = 0;
+        int moved = 0, blocked = 0, fastSwitched = 0;
         foreach (var node in nodes)
         {
             var list = FindParentList(node, _steps, out var idx);
@@ -2989,6 +3060,12 @@ public partial class RecordingPanel : UserControl
                 if (list[i].Kind is StepKinds.Loop or StepKinds.Trigger or StepKinds.Parallel && !IsDescendantOrSelf(list[i], node))
                 {
                     list.RemoveAt(idx);
+                    // 项3：截图步移入并行组默认切快速捕获（跳过高亮+延时，与监控同拍）；可右键编辑取消
+                    if (list[i].Kind == StepKinds.Parallel && node.Kind == StepKinds.Screenshot && !node.ScreenshotFastMode)
+                    {
+                        node.ScreenshotFastMode = true;
+                        fastSwitched++;
+                    }
                     list[i].Children.Add(node);
                     moved++;
                     break;
@@ -2997,7 +3074,7 @@ public partial class RecordingPanel : UserControl
         }
         RefreshTree();
         TxtStatus.Text = moved > 0
-            ? $"已把 {moved} 个步骤移入上方容器{(blocked > 0 ? $"（{blocked} 个无上方容器/不可移）" : "")}（Tab=移入，多选生效）"
+            ? $"已把 {moved} 个步骤移入上方容器{(blocked > 0 ? $"（{blocked} 个无上方容器/不可移）" : "")}{(fastSwitched > 0 ? $"（{fastSwitched} 个截图步已切快速模式）" : "")}（Tab=移入，多选生效）"
             : "上方没有循环/并行组/触发器容器";
     }
 

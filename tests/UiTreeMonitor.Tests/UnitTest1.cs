@@ -741,6 +741,7 @@ public class RecordingTaskTests
                     ScreenshotSpec = "spec:v1|autoId=btnSave",
                     ScreenshotName = "保存按钮",
                     ScreenshotDir = @"D:\uitreemonitor\shots",
+                    ScreenshotFastMode = true, // 项3：快速捕获随 JSON 往返
                 },
                 new StepNode
                 {
@@ -800,12 +801,13 @@ public class RecordingTaskTests
         // timer：触发时刻
         Assert.Equal(new DateTime(2026, 12, 25, 8, 30, 0), back.Steps[2].TriggerAt);
 
-        // screenshot：spec/显示名/保存目录三字段完整往返
+        // screenshot：spec/显示名/保存目录/快速模式完整往返
         var shot = back.Steps[3];
         Assert.Equal(StepKinds.Screenshot, shot.Kind);
         Assert.Equal("spec:v1|autoId=btnSave", shot.ScreenshotSpec);
         Assert.Equal("保存按钮", shot.ScreenshotName);
         Assert.Equal(@"D:\uitreemonitor\shots", shot.ScreenshotDir);
+        Assert.True(shot.ScreenshotFastMode); // 项3
 
         // loop：参数与两层嵌套
         var loop = back.Steps[4];
@@ -1166,7 +1168,7 @@ public class RecordingTaskTests
         Assert.Equal("3", runner.Variables["total"]);
         Assert.Equal("50", runner.Variables["last"]);
         Assert.Equal("True", runner.Variables["lastOk"]);
-        Assert.Equal("y = 50", task.Steps[1].Children[0].RunResult); // RunResult 记账
+        Assert.Equal("{y} = 50", task.Steps[1].Children[0].RunResult); // RunResult 记账（项7：{变量} 形态）
     }
 
     [Fact]
@@ -1208,7 +1210,7 @@ public class RecordingTaskTests
         Assert.Equal("30", runner.Variables["total"]);         // calc 引用内置变量 index（第 3 步 index=3）→ 30
         Assert.Equal("待机-OK", runner.Variables["verdict"]);  // 条件子步骤引用变量
         Assert.Equal("True", runner.Variables["lastOk"]);
-        Assert.Equal("verdict = 待机-OK", task.Steps[3].Children[0].RunResult);
+        Assert.Equal("{verdict} = 待机-OK", task.Steps[3].Children[0].RunResult); // 项7：{变量} 形态
     }
 
     [Fact]
@@ -1622,7 +1624,7 @@ public class RecordingTaskTests
                 Condition = "Contains", ExpectedValue = "关键字", TimeoutSec = 9, PollIntervalMs = 77,
             },
             ScreenshotSpec = "spec:v2|b", ScreenshotName = "截图名",
-            ScreenshotDir = @"D:\shots", ScreenshotFile = "{shot}",
+            ScreenshotDir = @"D:\shots", ScreenshotFile = "{shot}", ScreenshotFastMode = true,
             NotifyTitle = "通知题", NotifyText = "通知文", NotifyDurationSec = 9,
             PromptMode = PromptModes.Text, PromptTitle = "弹窗题", PromptText = "弹窗文", PromptDefault = "默认值",
             ReadValueTarget = new ReadValueSpec { ElementSpec = "spec:v2|c", ElementName = "读值目标", Property = "Value" },
@@ -1658,6 +1660,7 @@ public class RecordingTaskTests
         Assert.Equal("截图名", clone.ScreenshotName);
         Assert.Equal(@"D:\shots", clone.ScreenshotDir);
         Assert.Equal("{shot}", clone.ScreenshotFile);
+        Assert.True(clone.ScreenshotFastMode); // 项3：快速捕获随 Clone（漏字段=保存即静默丢配置）
         Assert.Equal("通知题", clone.NotifyTitle);
         Assert.Equal("通知文", clone.NotifyText);
         Assert.Equal(9, clone.NotifyDurationSec);
