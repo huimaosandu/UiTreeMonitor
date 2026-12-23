@@ -907,10 +907,18 @@ public sealed class RecordingTaskRunner : IDisposable
         //   region 路线（拿不到句柄的稀有回退）无分段版，仍同步捕获落盘。
         if (!node.ScreenshotFastMode)
         {
-            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
-            AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
-            Sleep(ScreenFlash.FlashMs);
-            _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
+            // try/finally 保证关框无条件执行：1500ms 停留期间停止/失败会经 Sleep 抛取消异常，
+            // 关框被跳过 = 高亮框永久留屏（2026-12-23 用户实踩）。
+            try
+            {
+                _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
+                AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
+                Sleep(ScreenFlash.FlashMs);
+            }
+            finally
+            {
+                _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
+            }
         }
         else if (hwnd != IntPtr.Zero)
         {
