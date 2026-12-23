@@ -436,6 +436,8 @@ public partial class RecordingPanel : UserControl
             string elemName = "", ctrlType = "", procName = "";
             string? specAtClick = null;   // ★ 元素新鲜时刻的定位 spec（见下方说明）
             string? primedPattern = null, primedMethod = null;  // ★ 按下时刻探测到的点击语义
+            bool fromPrimed = false;      // ★ 元素来源可信级：按下时刻快照=true（捕获时窗口必然存在，
+                                          //   Up 时刻存活校验对它不适用——见下方竞态校验注释）
             try
             {
                 // 20261222 阶段B：原生 interop（托管桥 FromPoint 会污染全进程原生通道 Name）
@@ -482,6 +484,7 @@ public partial class RecordingPanel : UserControl
                 specAtClick = _primedSpec;
                 primedPattern = _primedPattern;
                 primedMethod = _primedMethod;
+                fromPrimed = true; // 快照元素自带最高可信级：跳过 Up 时刻竞态校验
                 try { procName = Process.GetProcessById(pid).ProcessName; } catch { }
                 AppLog.Write("RECORD", $"Input {input.Kind}: 采用按下时刻的元素快照 elem='{TruncLog(elemName, 40)}'" +
                     $" type={ctrlType} pid={pid}（抬起后元素已失效/已切换页面时以此为准）");
@@ -521,11 +524,19 @@ public partial class RecordingPanel : UserControl
             //   其后的窗口（曾把弹窗 OK 的 Invoke 记到主界面无关 Text 上）。钩子线程在 WM_LBUTTONUP
             //   时刻快照了真实目标顶层窗口句柄（input.Hwnd）——FromPoint 结果的顶层窗口不一致 → 元素不可信，丢弃
             //
+            // ★ 来源可信级（20261223 归因实锤：tkinter"跳步确认"否(N) 被误杀成 pixels）：
+            //   按下时刻快照（fromPrimed）跳过本校验——校验依赖 Up 时刻还能读到窗口句柄，而点击即关窗
+            //   目标在 Up 时刻 元素 hwnd=0 + click 窗口句柄已死（GetAncestor/GetWindowThreadProcessId 全返 0），
+            //   "读不到"会被误判成"元素属于背后窗口"，把捕获时窗口必然存在的最可信快照丢掉
+            //   （日志铁证：FromPoint top-level 0 = 0 ≠ click-time window 3084292 root 0）。
+            //   快照与 Up 坐标已 ±4px 匹配 = 同一次点击同一目标，身份天然成立。
+            //   非 primed 元素（Up 时刻 FromPoint 所得）维持全量校验——"落到背后活窗口"场景靠它拦截。
+            //
             // ★ 但 Chromium（Edge/Chrome）会误杀：WindowFromPoint 拿到的是**子窗口**
             //   （Chrome_RenderWidgetHostHWND 之类），而 UIA 元素向上只能爬到**顶层**窗口句柄，
             //   两者本来就不相等 → 每次点击都被判成"窗口已关闭"，整场录制全变 coord。
             //   所以先各自 GetAncestor(GA_ROOT) 归一到顶层再比；元素拿不到 hwnd 时退化为"同进程"判断。
-            if (elem is not null && input.Hwnd != IntPtr.Zero && pid != 0)
+            if (elem is not null && !fromPrimed && input.Hwnd != IntPtr.Zero && pid != 0)
             {
                 var topHwnd = TopLevelHwndOf(elem);
                 var sameWindow = topHwnd != IntPtr.Zero
