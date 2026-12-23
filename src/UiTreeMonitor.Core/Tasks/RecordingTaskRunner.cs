@@ -1191,8 +1191,13 @@ public sealed class RecordingTaskRunner : IDisposable
         var el = located?.Elem;
         // ★ 矩形活读（新鲜度契约）：缓存续命后 Axe 快照矩形是冻结的（窗口移动后裁旧位置），
         //   带 raw 一律 CurrentBoundingRectangle 直读此刻；raw 死/读不到才退快照（该拍徽章也会死，下拍即重定位）。
-        var rect = located?.LiveRect() is { } lr
-            ? System.Drawing.Rectangle.FromLTRB(lr.Left, lr.Top, lr.Right, lr.Bottom)
+        // 缝探针（2026-12-23 慢轮定位）：此前 定位↔取帧 之间这段没计量，165ms 慢轮的账对不上——
+        //   跨进程 LiveRect 与 hwnd 解析链都是嫌疑段，全链埋点后残差才收敛到真缝隙。
+        var rectSw = System.Diagnostics.Stopwatch.StartNew();
+        var lr = located?.LiveRect();
+        Uia.ProfileProbe.Add("截图.矩形活读", rectSw.ElapsedMilliseconds);
+        var rect = lr is { } lrv
+            ? System.Drawing.Rectangle.FromLTRB(lrv.Left, lrv.Top, lrv.Right, lrv.Bottom)
             : el?.BoundingRectangle ?? System.Drawing.Rectangle.Empty;
         if (el is null || rect.IsEmpty)
         {
@@ -1206,6 +1211,7 @@ public sealed class RecordingTaskRunner : IDisposable
         // ★ 宿主窗回退：Qt alien widget 等子控件 NativeWindowHandle=0 → 按 spec pid 找包含元素
         //   矩形的顶层窗。带 pid 却找不到宿主窗 → 拒绝执行：屏幕拷贝路线拍到的会是遮挡者的像素
         //   （实测拍到回放端自己的界面），污染比失败更糟（fail-closed，与回放定位零兜底同一纪律）。
+        var hwndSw = System.Diagnostics.Stopwatch.StartNew();
         var hwnd = TryNativeWindow(el);
         if (hwnd == IntPtr.Zero)
             hwnd = TryHostWindowByPid(rect, PidOfSpec(node.ScreenshotSpec));
@@ -1213,6 +1219,7 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException(
                 $"截图宿主窗口未确定: {node.ScreenshotName}（子控件无独立 HWND，且 spec pid 进程下无包含元素矩形的顶层窗）——拒绝屏幕拷贝，避免拍到遮挡窗口的像素");
         var iconic = ScreenCapture.MinimizedReason(hwnd);
+        Uia.ProfileProbe.Add("截图.hwnd解析", hwndSw.ElapsedMilliseconds);
         if (iconic != null)
             throw new InvalidOperationException(iconic);
 
@@ -1239,7 +1246,9 @@ public sealed class RecordingTaskRunner : IDisposable
         }
         else if (hwnd != IntPtr.Zero)
         {
+            var frameSw = System.Diagnostics.Stopwatch.StartNew();
             var (frame, reason) = ScreenCapture.CaptureWindowFrame(hwnd, rect, dir, fileName: file);
+            Uia.ProfileProbe.Add("截图.取帧墙钟", frameSw.ElapsedMilliseconds); // 与段内 PrintWindow+Clone 之差=画布准备残差
             if (frame is null)
                 throw new InvalidOperationException($"截图失败: {reason}");
             Uia.ShotPersister.Enqueue(frame);
