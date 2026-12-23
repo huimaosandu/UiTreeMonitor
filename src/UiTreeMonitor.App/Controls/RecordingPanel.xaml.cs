@@ -2753,7 +2753,9 @@ public partial class RecordingPanel : UserControl
         string spec = node.Kind == StepKinds.Screenshot ? node.ScreenshotSpec : node.Trigger?.ElementSpec ?? "";
         string name = node.Kind == StepKinds.Screenshot ? node.ScreenshotName : node.Trigger?.ElementName ?? "";
         var dlg = new StepEditDialog(node, spec, name,
-            prop => RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null,
+            // ★ 方案B（2026-12-23 AppHangB1）：弹窗内"读当前值"按钮同样走有界读——超时回 null（弹窗按读不到处理）
+            prop => UiBoundedReader.Read(() =>
+                RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null).Value,
             CurrentVariables(), position, isNew)
         { Owner = Window.GetWindow(this) };
         var ok = dlg.ShowDialog() == true;
@@ -2769,8 +2771,16 @@ public partial class RecordingPanel : UserControl
         var m = node.Monitor!;
         // 项4：编辑界面与录制（插入）时同一弹窗、同一形态——传实时读到的裸值作示例（与运行时读值
         // 同过 StripNodeValueDisplay 的形态），规则行可在当前真实值上重新圈标记，无需先跑一次任务
-        var sample = RecordingTaskRunner.TryReadProperty(ResolveElement, m.ElementSpec, m.Property, out var live)
-            ? live ?? "" : "";
+        // ★ 方案B（2026-12-23 AppHangB1）：UI 线程禁止无界跨进程读值——包后台+2s 超时，
+        //   超时给空示例并明示（此前目标 UI 线程不响应时此处无限阻塞主窗=整个应用挂起）
+        var (sample, readOk) = UiBoundedReader.Read(() =>
+            RecordingTaskRunner.TryReadProperty(ResolveElement, m.ElementSpec, m.Property, out var live)
+                ? live ?? "" : "");
+        if (!readOk)
+        {
+            TxtStatus.Text = "⚠ 监控步编辑弹窗：实时读值 2s 超时（目标无响应），示例为空——可在弹窗内重试";
+            AppLog.Write("UI", $"编辑弹窗实时读值 2s 超时（spec={TruncLog(m.ElementSpec, 60)}），空示例打开");
+        }
         var dlg = new AddMonitorDialog(m.Property, "", GetExtractMarker?.Invoke(), sample,
             stepMode: true, prefill: m, varName: node.VarName, windowName: m.WindowName)
         { Owner = Window.GetWindow(this) };
@@ -2957,9 +2967,12 @@ public partial class RecordingPanel : UserControl
 
             // 立即试截一张（img-时间戳.png 存入所选目录）：与任务运行时同一捕获路线（有句柄 PrintWindow 离屏，
             // 拿不到句柄才屏幕拷贝）——预览即运行时真相，验证的链路和任务跑的时候一致
-            var (ok, file) = nativeHwnd != IntPtr.Zero
+            // ★ 方案B（2026-12-23 AppHangB1）：PrintWindow 会同步等目标渲染，目标挂死=UI 线程无限等——
+            //   包后台+5s 超时，超时按既有"预览失败"分支收场（步骤照常插入）
+            var (preview, previewOk) = UiBoundedReader.Read(() => nativeHwnd != IntPtr.Zero
                 ? ScreenCapture.CaptureWindow(nativeHwnd, captureRect, dir)
-                : ScreenCapture.CaptureRegion(captureRect, dir);
+                : ScreenCapture.CaptureRegion(captureRect, dir), timeoutMs: 5000);
+            var (ok, file) = previewOk ? preview : (false, "试截超时（目标 5s 无响应）");
 
             var node = new StepNode
             {

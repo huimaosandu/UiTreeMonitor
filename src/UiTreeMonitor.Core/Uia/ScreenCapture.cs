@@ -182,15 +182,19 @@ public static class ScreenCapture
                 var hdc = _canvasGfx!.GetHdc();
                 try
                 {
+                    var pw = System.Diagnostics.Stopwatch.StartNew();
                     if (!PrintWindow(hwnd, hdc, PwRenderFullContent))
                         return (null, "PrintWindow 调用失败（目标窗口拒绝离屏渲染）");
+                    ProfileProbe.Add("截图.PrintWindow", pw.ElapsedMilliseconds);
                 }
                 finally
                 {
                     _canvasGfx.ReleaseHdc(hdc);
                 }
 
+                var cl = System.Diagnostics.Stopwatch.StartNew();
                 var shot = _canvasBmp!.Clone(crop, PixelFormat.Format32bppArgb);
+                ProfileProbe.Add("截图.Clone", cl.ElapsedMilliseconds);
                 return (new CaptureFrame(shot, Path.Combine(dir, name), DateTime.Now), "");
             }
         }

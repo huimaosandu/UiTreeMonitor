@@ -1,0 +1,63 @@
+// E5 埋点探针（2026-12-23 拍距塌方实验，一次性脚手架——实验定案后整体移除）：
+// 分段计时聚合。样本全量留内存（10s×20fps≈200 样本/段，开销可忽略）；
+// 尖峰(≥SpikeMs)即时记一行（带线程号——判读"哪个线程卡住"）；任务终态 Summary 出各段 count/avg/p95/max。
+// 判读表（实验设计）：PrintWindow 尖峰+定位快 → 目标离屏渲染阻塞（方案C 换 DXGI/WGC）；
+// PrintWindow 快+定位尖峰 → 目标 UIA 提供方排队（方案C 或 UIA CacheRequest）；
+// 两段都快但单轮工作仍塌 → 我方进程 GC/调度（查帧对象池/服务器 GC）。
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+
+namespace UiTreeMonitor.Core.Uia;
+
+public static class ProfileProbe
+{
+    /// <summary>尖峰阈值：超过即即时记一行（塌方段是 300-1500ms，50ms 阈值足够分辨且 20fps 健康轮不触发）。</summary>
+    public const int SpikeMs = 50;
+    private sealed class Seg { public readonly object Gate = new(); public readonly List<long> Samples = new(); }
+    private static readonly ConcurrentDictionary<string, Seg> Segs = new();
+
+    /// <summary>包一层计时：action 执行毫秒数计入 name 段（原样返回结果，异常也记账）。</summary>
+    public static T Measure<T>(string name, Func<T> action)
+    {
+        var sw = Stopwatch.StartNew();
+        try { return action(); }
+        finally { Add(name, sw.ElapsedMilliseconds); }
+    }
+
+    /// <summary>手工记账（call site 已有 Stopwatch 或需要包多语句时用）。</summary>
+    public static void Add(string name, long ms)
+    {
+        var seg = Segs.GetOrAdd(name, _ => new Seg());
+        lock (seg.Gate) seg.Samples.Add(ms);
+        if (ms >= SpikeMs)
+            AppLog.Write("TASK", $"埋点尖峰: {name} = {ms}ms（线程 {Environment.CurrentManagedThreadId}）");
+    }
+
+    /// <summary>任务终态汇总：各段 count/avg/p95/max/尖峰数。无样本返回空串。</summary>
+    public static string Summary()
+    {
+        var lines = new List<string>();
+        foreach (var kv in Segs.OrderBy(k => k.Key))
+        {
+            List<long> s;
+            lock (kv.Value.Gate) s = new List<long>(kv.Value.Samples);
+            if (s.Count == 0) continue;
+            s.Sort();
+            var n = s.Count;
+            var p95 = s[Math.Min(n - 1, (int)(0.95 * n))];
+            var spikes = s.Count(v => v >= SpikeMs);
+            lines.Add($"{kv.Key}: n={n} avg={s.Average():F1}ms p95={p95}ms max={s[n - 1]}ms 尖峰{spikes}");
+        }
+        return string.Join(" | ", lines);
+    }
+
+    /// <summary>实验样本清零（同进程连跑多个任务时隔离）。</summary>
+    public static void Reset()
+    {
+        foreach (var kv in Segs)
+            lock (kv.Value.Gate) kv.Value.Samples.Clear();
+    }
+}
