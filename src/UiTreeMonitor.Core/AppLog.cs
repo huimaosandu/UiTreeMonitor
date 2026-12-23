@@ -41,6 +41,7 @@ public static class AppLog
     /// </summary>
     public static void Write(string tag, string message)
     {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         lock (WriteGate)
         {
             try
@@ -48,7 +49,7 @@ public static class AppLog
                 var line = $"{DateTime.Now:HH:mm:ss.fff} [{tag}] {message}{Environment.NewLine}";
                 try { EntryWritten?.Invoke(line); } catch { } // 订阅方异常不影响文件落盘
                 Directory.CreateDirectory(LogDir);
-                try { File.AppendAllText(LogFilePath, line); return; }
+                try { File.AppendAllText(LogFilePath, line); Probe(sw.ElapsedMilliseconds); return; }
                 catch
                 {
                     // 主文件刚被删除且并发写入句柄尚未释放（delete-pending，毫秒级窗口）时，
@@ -56,19 +57,31 @@ public static class AppLog
                     for (int r = 0; r < 3; r++)
                     {
                         Thread.Sleep(5);
-                        try { File.AppendAllText(LogFilePath, line); return; }
+                        try { File.AppendAllText(LogFilePath, line); Probe(sw.ElapsedMilliseconds); return; }
                         catch { }
                     }
                 }
                 var baseName = Path.GetFileNameWithoutExtension(LogFilePath);
                 for (int i = 1; i <= 9; i++)
                 {
-                    try { File.AppendAllText(Path.Combine(LogDir, $"{baseName}_{i}.log"), line); return; }
+                    try { File.AppendAllText(Path.Combine(LogDir, $"{baseName}_{i}.log"), line); Probe(sw.ElapsedMilliseconds); return; }
                     catch { }
                 }
             }
             catch { }
         }
+    }
+
+    // 3号埋伏（补证 1.1~1.25s 整进程停顿，2026-12-23）：每行写盘耗时入埋点段，尖峰即时行。
+    // 停顿窗内连日志都不产出=本段是"进程被冻住"的下限证据；尖峰而 GC 计数不动 → 磁盘/Defender 嫌疑坐实。
+    // 线程静态护栏：ProfileProbe 尖峰即时行也走 AppLog.Write——不拦会无限递归。
+    [ThreadStatic] private static bool _tlInProbe;
+    private static void Probe(long ms)
+    {
+        if (_tlInProbe) return;
+        _tlInProbe = true;
+        try { Uia.ProfileProbe.Add("日志.写盘", ms); }
+        finally { _tlInProbe = false; }
     }
 
     private static string ResolveLogDir()

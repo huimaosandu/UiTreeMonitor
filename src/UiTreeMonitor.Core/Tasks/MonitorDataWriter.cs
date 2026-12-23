@@ -133,7 +133,9 @@ public sealed class MonitorDataWriter : IDisposable
             foreach (var s in batch)
                 sb.Append(MonitorDataExport.CsvLine(s, _valueColumns));
             // Encoding.UTF8（静态实例带 BOM）：仅目标文件为空/新建首写时落 BOM，Excel 照常识别
+            var flush = System.Diagnostics.Stopwatch.StartNew();
             File.AppendAllText(_path, sb.ToString(), Encoding.UTF8);
+            Uia.ProfileProbe.Add("落盘.CSV刷盘", flush.ElapsedMilliseconds); // 3号埋伏：停顿窗与定时刷盘时刻逐次吻合——此段尖峰即直证
             _headerWritten = true;
             return true;
         }

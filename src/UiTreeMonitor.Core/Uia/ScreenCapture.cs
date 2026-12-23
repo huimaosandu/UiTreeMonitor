@@ -213,11 +213,13 @@ public static class ScreenCapture
         {
             try
             {
+                var persist = System.Diagnostics.Stopwatch.StartNew();
                 var (mean, darkRatio) = SampleBrightness(frame.Shot);
                 if (mean < BlackMeanThreshold && darkRatio >= BlackRatioThreshold)
                     return (false, $"窗口内容渲染为全黑（亮度均值 {mean:F1}、黑占比 {darkRatio:P0}），GPU 渲染窗口离屏捕获不可用");
 
                 frame.Shot.Save(frame.File, ImageFormat.Png);
+                ProfileProbe.Add("截图.Persist编码写盘", persist.ElapsedMilliseconds); // 3号埋伏：磁盘停顿嫌疑直证段
                 return (true, frame.File);
             }
             catch (Exception ex)

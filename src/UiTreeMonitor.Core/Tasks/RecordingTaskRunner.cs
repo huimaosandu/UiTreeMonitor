@@ -606,6 +606,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 {
                     _cts.Token.ThrowIfCancellationRequested();
                     var roundStart = DateTime.Now;
+                    var gc0 = GC.CollectionCount(0); var gc1 = GC.CollectionCount(1); var gc2 = GC.CollectionCount(2); // 3号埋伏：轮内 GC 差分基线
                     i++;
                     Set(RecTaskRunState.Running, $"{node.DisplayText} 第 {i} 轮", index: index, round: i, nodeId: node.Id);
                     try
@@ -623,11 +624,23 @@ public sealed class RecordingTaskRunner : IDisposable
                         AppLog.Write("TASK", $"Loop round {i}: 子步骤 break → 提前退出循环");
                     }
                     if (broken) break;
+                    // 3号埋伏（补证 1.1~1.25s 整进程停顿）：慢轮墙钟 + 轮内 GC 差分——
+                    // 段位全干净但轮墙钟塌 → 停顿在段外；GCΔ 跳变=GC 嫌疑坐实，GCΔ=0=磁盘/调度嫌疑。
+                    var roundMs = (DateTime.Now - roundStart).TotalMilliseconds;
+                    if (roundMs > 100)
+                        AppLog.Write("PROF", $"轮墙钟 {i}: {roundMs:F0}ms GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2} 线程{Environment.CurrentManagedThreadId}");
                     if (node.LoopIntervalMs > 0 && node.LoopHasMoreRounds(i, start))
                     {
                         var remain = LoopRemainMs(node.LoopIntervalMs, (DateTime.Now - roundStart).TotalMilliseconds);
                         if (remain > 0)
+                        {
+                            var sleepStart = DateTime.Now;
                             Sleep(remain);
+                            // 补睡拉长检测：Sleep 被拖过 100ms 以上=停顿发生在"两轮之间"（无任何段位覆盖的空窗）
+                            var slept = (DateTime.Now - sleepStart).TotalMilliseconds;
+                            if (slept > remain + 100)
+                                AppLog.Write("PROF", $"补睡拉长 {i}: 应睡 {remain}ms 实睡 {slept:F0}ms（停顿在两轮之间空窗）GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2}");
+                        }
                         else if (!slowWarned)
                         {
                             slowWarned = true;
