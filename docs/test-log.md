@@ -2,6 +2,14 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-23 值冻结回归修复（新鲜度契约：定位可缓存、数据必须 live）
+
+- **完成标准**：定位缓存续命期间，监控/读值/触发器的值与截图矩形每拍活读 raw（LiveRead/LiveRect），不再读 Axe 包装快照；活读失败 fail-closed（value=null，与"属性不可读"同语义）；活读支持集外的固有描述属性（ControlType/ClassName 等）维持 Axe 路径。
+- **命令**：`dotnet build UiTreeMonitor.sln -c Debug` + `dotnet test tests/UiTreeMonitor.Tests/UiTreeMonitor.Tests.csproj -c Debug`
+- **回执关键行**：`已通过! - 失败: 0，通过: 267`（255 基线 + 12 新：IsLiveSupported 路由表 12 例）
+- **失败项与处理**：首轮 6 错 CS1748——raw 以可选参数进公共 ctor 签名，UIAutomationClient 互操作类型泄漏进测试工程（EmbedInteropTypes 不匹配）；改回两参公共 ctor + `AttachRaw` internal 注入后过。
+- **未覆盖（如实声明）**：LiveRead 对真 COM 元素的活读行为无单测（IUIAutomationElement 互操作接口无法轻量造假桩）——靠实机验证：监控值应随目标变化（对照修复前 145 样本唯一值 614.274 的冻结实锤）；截图矩形应跟随窗口移动。路由表与 fail-closed 分支已由纯函数测试覆盖。
+
 ## 2026-12-23 定位缓存 B 方案（rid 快校验 + 梯度周期全校验）
 
 - **完成标准**：读路径首拍全量定位，后续拍 ~1ms 快校验复用；徽章死当拍重定位；无徽章回退 150ms TTL；周期全校验独立线程按梯度间隔（<5min 无 / ≥5min clamp(时长/50, 15s, min(30min, 时长/20)) / 未知=1h 档）且不占采集节奏。

@@ -63,6 +63,24 @@ public class LocateCacheBadgeTests
 
     private sealed class COMException : Exception { }
 
+    // ==== ②b 活读路由：变化类数据属性走 live 直读；固有描述（快照不会冻结出假值）留 Axe ====
+
+    [Theory]
+    [InlineData("Value", true)]
+    [InlineData("ValuePattern.Value", true)]
+    [InlineData("RangeValue", true)]
+    [InlineData("ToggleState", true)]
+    [InlineData("Name", true)]
+    [InlineData("IsEnabled", true)]
+    [InlineData("ItemStatus", true)]
+    [InlineData("HelpText", true)]
+    [InlineData("ControlType", false)] // 元素固有描述
+    [InlineData("ClassName", false)]
+    [InlineData("AutomationId", false)]
+    [InlineData("IsSelected", false)]
+    public void IsLiveSupported_DataPropertiesLive_DescriptivePropertiesAxe(string property, bool expected)
+        => Assert.Equal(expected, LocatedElement.IsLiveSupported(property));
+
     // ==== ③ Runner 读路径缓存行为 ====
 
     /// <summary>同步等待回放到终态（Runner 跑在后台 STA 线程）。</summary>

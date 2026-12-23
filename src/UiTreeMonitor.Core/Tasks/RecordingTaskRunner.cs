@@ -77,8 +77,9 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>周期全校验线程（独立于采集线程——全校验的跨进程遍历不占采集节奏；梯度间隔见 LocateRefresh）。</summary>
     private Thread? _locateVerifier;
 
-    /// <summary>读类步骤的元素解析（定位缓存：rid 快校验优先，无徽章退回 150ms TTL）。线程安全——并行组子线程并发读。</summary>
-    private A11yElement? ResolveForRead(string spec)
+    /// <summary>读类步骤的元素解析（定位缓存：rid 快校验优先，无徽章退回 150ms TTL）。线程安全——并行组子线程并发读。
+    /// 返回 LocatedElement（含 raw 活读通道）；值/矩形一律经它 LiveRead/LiveRect 每拍活读（新鲜度契约）。</summary>
+    private Uia.LocatedElement? ResolveForReadLocated(string spec)
     {
         var now = DateTime.Now;
         lock (_readResolveCache)
@@ -88,20 +89,24 @@ public sealed class RecordingTaskRunner : IDisposable
                 if (hit.Located is { HasBadge: true } badge)
                 {
                     if (Uia.ProfileProbe.Measure("定位.rid快校验", badge.BadgeAlive))
-                        return hit.Elem;
+                        return hit.Located;
                     _readResolveCache.Remove(spec); // 徽章已死：废条目出缓存，全量重定位说话
                 }
                 else if (now - hit.Tick < ReadResolveTtl)
                 {
-                    return hit.Elem;
+                    return hit.Located;
                 }
             }
         }
         var located = _locatedResolver(spec);
         if (located is not null)
             lock (_readResolveCache) { _readResolveCache[spec] = (located.Elem, located, now); }
-        return located?.Elem;
+        return located;
     }
+
+    /// <summary>旧签名兼容：只要包装元素（无活读需求的调用点：存在性检查等）。</summary>
+    private A11yElement? ResolveForRead(string spec)
+        => ResolveForReadLocated(spec)?.Elem;
 
     /// <summary>按梯度间隔启动周期全校验线程（仅当任务含读类步骤且预期时长 ≥5min；短任务只靠快校验）。</summary>
     private void StartLocateVerifierIfWarranted(List<StepNode> flat)
@@ -811,7 +816,7 @@ public sealed class RecordingTaskRunner : IDisposable
         if (t is null || string.IsNullOrEmpty(t.ElementSpec))
             throw new InvalidOperationException("读值步骤未配置目标元素");
 
-        if (!TryReadProperty(ResolveForRead, t.ElementSpec, t.Property, out var value))
+        if (!TryReadProperty(ResolveForReadLocated, t.ElementSpec, t.Property, out var value))
         {
             var note = Uia.PlaybackResolve.Detail;
             throw new InvalidOperationException($"读值目标元素未找到: {t.ElementName}" + (note.Length > 0 ? $"（{note}）" : ""));
@@ -1169,8 +1174,14 @@ public sealed class RecordingTaskRunner : IDisposable
         var dir = SubstituteText(node.ScreenshotDir);
         var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : SubstituteText(node.ScreenshotFile).Trim();
 
-        var el = Uia.ProfileProbe.Measure("截图.定位", () => ResolveForRead(node.ScreenshotSpec));
-        if (el is null || el.BoundingRectangle.IsEmpty)
+        var located = Uia.ProfileProbe.Measure("截图.定位", () => ResolveForReadLocated(node.ScreenshotSpec));
+        var el = located?.Elem;
+        // ★ 矩形活读（新鲜度契约）：缓存续命后 Axe 快照矩形是冻结的（窗口移动后裁旧位置），
+        //   带 raw 一律 CurrentBoundingRectangle 直读此刻；raw 死/读不到才退快照（该拍徽章也会死，下拍即重定位）。
+        var rect = located?.LiveRect() is { } lr
+            ? System.Drawing.Rectangle.FromLTRB(lr.Left, lr.Top, lr.Right, lr.Bottom)
+            : el?.BoundingRectangle ?? System.Drawing.Rectangle.Empty;
+        if (el is null || rect.IsEmpty)
         {
             var note = Uia.PlaybackResolve.Detail;
             throw new InvalidOperationException(
@@ -1184,7 +1195,7 @@ public sealed class RecordingTaskRunner : IDisposable
         //   （实测拍到回放端自己的界面），污染比失败更糟（fail-closed，与回放定位零兜底同一纪律）。
         var hwnd = TryNativeWindow(el);
         if (hwnd == IntPtr.Zero)
-            hwnd = TryHostWindowByPid(el.BoundingRectangle, PidOfSpec(node.ScreenshotSpec));
+            hwnd = TryHostWindowByPid(rect, PidOfSpec(node.ScreenshotSpec));
         if (hwnd == IntPtr.Zero && PidOfSpec(node.ScreenshotSpec) != 0)
             throw new InvalidOperationException(
                 $"截图宿主窗口未确定: {node.ScreenshotName}（子控件无独立 HWND，且 spec pid 进程下无包含元素矩形的顶层窗）——拒绝屏幕拷贝，避免拍到遮挡窗口的像素");
@@ -1204,18 +1215,18 @@ public sealed class RecordingTaskRunner : IDisposable
             // 关框被跳过 = 高亮框永久留屏（2026-12-23 用户实踩）。
             try
             {
-                _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, true);
-                AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {el.BoundingRectangle}，停留 {ScreenFlash.FlashMs}ms");
+                _ui?.ScreenHighlight?.Invoke(rect, true);
+                AppLog.Write("TASK", $"Screenshot flash: 高亮区域 {rect}，停留 {ScreenFlash.FlashMs}ms");
                 Sleep(ScreenFlash.FlashMs);
             }
             finally
             {
-                _ui?.ScreenHighlight?.Invoke(el.BoundingRectangle, false);
+                _ui?.ScreenHighlight?.Invoke(rect, false);
             }
         }
         else if (hwnd != IntPtr.Zero)
         {
-            var (frame, reason) = ScreenCapture.CaptureWindowFrame(hwnd, el.BoundingRectangle, dir, fileName: file);
+            var (frame, reason) = ScreenCapture.CaptureWindowFrame(hwnd, rect, dir, fileName: file);
             if (frame is null)
                 throw new InvalidOperationException($"截图失败: {reason}");
             Uia.ShotPersister.Enqueue(frame);
@@ -1229,8 +1240,8 @@ public sealed class RecordingTaskRunner : IDisposable
         // 全黑帧判失败不退回屏幕拷贝）；拿不到句柄才用屏幕区域拷贝（拍到的是屏幕真像素）。
         // 注意"非前台可拍"只对遮挡成立——窗口最小化时无内容可拍（MinimizedReason 已在高亮前拦下）。
         var (shotOk, shotFile) = hwnd != IntPtr.Zero
-            ? ScreenCapture.CaptureWindow(hwnd, el.BoundingRectangle, dir, fileName: file)
-            : ScreenCapture.CaptureRegion(el.BoundingRectangle, dir, fileName: file);
+            ? ScreenCapture.CaptureWindow(hwnd, rect, dir, fileName: file)
+            : ScreenCapture.CaptureRegion(rect, dir, fileName: file);
         if (!shotOk)
             throw new InvalidOperationException($"截图失败: {shotFile}");
         SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last
@@ -1252,7 +1263,7 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
 
         var readSw = System.Diagnostics.Stopwatch.StartNew();
-        var readOk = TryReadProperty(ResolveForRead, m.ElementSpec, m.Property, out var raw);
+        var readOk = TryReadProperty(ResolveForReadLocated, m.ElementSpec, m.Property, out var raw);
         Uia.ProfileProbe.Add("监控.定位+读值", readSw.ElapsedMilliseconds);
         if (!readOk)
         {
@@ -1453,7 +1464,7 @@ public sealed class RecordingTaskRunner : IDisposable
 
     /// <summary>读取触发器目标元素的监控属性（找不到/读取失败/属性不可读 → IsAvailable=false，继续轮询）。</summary>
     private (bool IsAvailable, string? Value) ReadElementProperty(ElementTriggerSpec t)
-        => TryReadProperty(ResolveForRead, t.ElementSpec, t.Property, out var v) && v is not null
+        => TryReadProperty(ResolveForReadLocated, t.ElementSpec, t.Property, out var v) && v is not null
             ? (true, v) : (false, null);
 
     /// <summary>按 spec 解析元素并读取监控属性（触发器编辑弹窗"读取当前值"复用）。
@@ -1468,17 +1479,44 @@ public sealed class RecordingTaskRunner : IDisposable
         {
             var el = resolver?.Invoke(spec);
             if (el is null) return false;
-            value = property switch
-            {
-                "Name" => el.Name,
-                "IsEnabled" => el.IsEnabled ? "True" : "False",
-                _ => Uia.EffectProbe.ReadPatternValue(el, property)
-                     ?? Uia.SpecResolver.ReadPatternWithRawFallback(el, spec, property),
-            };
+            value = ReadFromAxe(el, spec, property);
             return true;
         }
         catch { return false; }
     }
+
+    /// <summary>Located 版（定位缓存读路径唯一入口）：带 raw 一律 live 每拍直读——
+    /// ★ 新鲜度契约（2026-12-23 值冻结回归）：Axe 包装属性是包装瞬间的快照，缓存续命后读快照
+    /// = 值冻结（实锤 145 样本唯一值）；读失败/属性不可读 → value=null（fail-closed，同旧语义）。
+    /// 活读支持集外的属性（ControlType/ClassName 等固有描述）维持 Axe 路径——快照不会冻结出假值。</summary>
+    public static bool TryReadProperty(Func<string, Uia.LocatedElement?>? resolver, string spec, string property, out string? value)
+    {
+        value = null;
+        try
+        {
+            var located = resolver?.Invoke(spec);
+            if (located is null) return false;
+            if (located.HasRaw && Uia.LocatedElement.IsLiveSupported(property)
+                && located.LiveRead(property) is { } live)
+            {
+                value = live.Value; // 读失败 Value=null（fail-closed），live.Error 带原因
+                return true;
+            }
+            value = ReadFromAxe(located.Elem, spec, property);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Axe 快照读（两版 TryReadProperty 共用的兜底通道）。</summary>
+    private static string? ReadFromAxe(A11yElement el, string spec, string property)
+        => property switch
+        {
+            "Name" => el.Name,
+            "IsEnabled" => el.IsEnabled ? "True" : "False",
+            _ => Uia.EffectProbe.ReadPatternValue(el, property)
+                 ?? Uia.SpecResolver.ReadPatternWithRawFallback(el, spec, property),
+        };
 
     // ==== 通用触发器（项4，批2）：多源条件 AND/OR/NOT + 边沿 + 防抖 + 冷却 ====
 
@@ -1606,7 +1644,7 @@ public sealed class RecordingTaskRunner : IDisposable
                         return !ElementPresent(c.ElementSpec);
                     default: // PropertyChange
                     {
-                        var value = TryReadProperty(ResolveForRead, c.ElementSpec, c.Property, out var v) ? v : null;
+                        var value = TryReadProperty(ResolveForReadLocated, c.ElementSpec, c.Property, out var v) ? v : null;
                         if (!string.IsNullOrEmpty(c.ExpectedValue))
                             return value is not null && value == c.ExpectedValue; // 变为期望值（与旧触发器 Equals 同口径，不做变量替换）
                         if (!state.HasBaseline)
