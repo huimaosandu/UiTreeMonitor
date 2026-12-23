@@ -58,6 +58,29 @@ public static class WindowEnumerator
         return result;
     }
 
+    /// <summary>枚举某进程的可见顶层窗（只要句柄与几何，不取标题/进程名）。
+    /// ★ 全程零跨进程消息：IsWindowVisible/GetWindowThreadProcessId/GetWindowRect 读的是
+    ///   窗口缓存数据，不向目标窗口投递消息；而 EnumerateWindows 用的 GetWindowText 对
+    ///   其他进程窗口是同步 SendMessage(WM_GETTEXT)，目标 UI 线程 busy 时调用方被冻住
+    ///   （2026-12-23 慢轮根因：截图每拍宿主窗解析全桌面问一遍标题，实测 avg16.7ms max159ms）。
+    ///   高频路径（截图宿主窗解析）必须走本方法，EnumerateWindows 只留给交互路径。</summary>
+    public static IReadOnlyList<(IntPtr Handle, int Left, int Top, int Width, int Height)> EnumerateWindowRects(uint pid)
+    {
+        if (pid == 0) return Array.Empty<(IntPtr, int, int, int, int)>();
+        var result = new List<(IntPtr Handle, int Left, int Top, int Width, int Height)>();
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            GetWindowThreadProcessId(hwnd, out uint wpid);
+            if (wpid != pid) return true;
+            GetWindowRect(hwnd, out var r);
+            if (r.Right - r.Left <= 0 || r.Bottom - r.Top <= 0) return true;
+            result.Add((hwnd, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
+            return true;
+        }, IntPtr.Zero);
+        return result;
+    }
+
     /// <summary>按句柄构造窗口信息（不经过枚举过滤）。EnumerateWindows 的"无标题不纳入"过滤
     /// 会把 Shell_TrayWnd（任务栏无标题）等窗口排除——观察捕获"点在谁身上抓谁"按点命中这类
     /// 窗口后，从这里兜底构造（2026-12-22：任务栏悬停抓树抓成 Progman 桌面的根因）。</summary>

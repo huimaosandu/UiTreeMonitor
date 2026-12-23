@@ -1157,13 +1157,16 @@ public sealed class RecordingTaskRunner : IDisposable
     {
         if (pid == 0) return IntPtr.Zero;
         // 该进程顶层窗里找包含元素矩形的：多个命中取面积最小（容器最精确）；
-        // 面积升序粗排后逐个精确 Contains，第一个命中即返回
-        var hit = Targeting.WindowEnumerator.EnumerateWindows()
-            .Where(x => x.ProcessId == pid)
+        // 面积升序粗排后逐个精确 Contains，第一个命中即返回。
+        // ★ 走零消息窄枚举（EnumerateWindowRects）：本方法在截图快路径上每拍一次（Qt alien
+        //   widget 无独立 HWND），旧的全量 EnumerateWindows 对每窗 GetWindowText=跨进程
+        //   WM_GETTEXT 同步投递，桌面任一窗口 UI 线程 busy 就把这一拍冻住
+        //   （实测 avg16.7ms p95 70ms max159ms，慢轮根因；矩形/句柄过滤只需要 pid+几何）。
+        var hit = Targeting.WindowEnumerator.EnumerateWindowRects(pid)
             .OrderBy(x => (long)x.Width * x.Height)
             .FirstOrDefault(x => x.Left <= elRect.Left && x.Top <= elRect.Top
                 && elRect.Right <= x.Left + x.Width && elRect.Bottom <= x.Top + x.Height);
-        return hit?.Handle ?? IntPtr.Zero;
+        return hit.Handle;
     }
 
     /// <summary>从定位串取目标进程 id（效果探测的顶层窗枚举线索；非 spec/解析失败按 0=不枚举窗口）。</summary>
