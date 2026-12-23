@@ -60,6 +60,25 @@ public static class ScreenCapture
         }
     }
 
+    // ── 整窗画布池（20261223 项1）：PrintWindow 离屏画布不每帧重建 ──
+    // 每帧 new Bitmap(整窗尺寸)+Graphics.FromImage 的分配+清零随整窗大小涨（实测约 2-5ms）；
+    // 单槽静态画布复用（PrintWindow 每帧整窗重画，无旧帧残留问题），尺寸变了才重建。
+    // 并行组多截图线程由 _canvasGate 整段串行——PrintWindow 本体（跨进程整窗渲染 8-15ms）
+    // 才是耗时大头，池化不改变它的下限；画布常驻进程存活（几 MB，换取热路径零分配）。
+    private static readonly object _canvasGate = new();
+    private static Bitmap? _canvasBmp;
+    private static Graphics? _canvasGfx;
+
+    /// <summary>借出整窗画布（必须在 _canvasGate 锁内调用）：尺寸不匹配才重建。</summary>
+    private static void EnsureCanvas(int width, int height)
+    {
+        if (_canvasBmp is { Width: var w, Height: var h } && w == width && h == height) return;
+        _canvasGfx?.Dispose();
+        _canvasBmp?.Dispose();
+        _canvasBmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        _canvasGfx = Graphics.FromImage(_canvasBmp);
+    }
+
     /// <summary>
     /// 窗口内容捕获：向 hwnd 所在窗口离屏要内容（PrintWindow+PW_RENDERFULLCONTENT，Win8.1+ 覆盖 GPU 渲染窗口），
     /// 按元素矩形（屏幕物理像素）换算客户区坐标裁剪保存。遮挡/非前台均可拍到目标本身。
@@ -88,10 +107,10 @@ public static class ScreenCapture
             var name = BuildFileName(prefix, fileName);
             Directory.CreateDirectory(dir);
 
-            using var full = new Bitmap(winRect.Width, winRect.Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(full))
+            lock (_canvasGate)
             {
-                var hdc = g.GetHdc();
+                EnsureCanvas(winRect.Width, winRect.Height);
+                var hdc = _canvasGfx!.GetHdc();
                 try
                 {
                     if (!PrintWindow(hwnd, hdc, PwRenderFullContent))
@@ -99,18 +118,18 @@ public static class ScreenCapture
                 }
                 finally
                 {
-                    g.ReleaseHdc(hdc);
+                    _canvasGfx.ReleaseHdc(hdc);
                 }
+
+                using var shot = _canvasBmp!.Clone(crop, PixelFormat.Format32bppArgb);
+                var (mean, darkRatio) = SampleBrightness(shot);
+                if (mean < BlackMeanThreshold && darkRatio >= BlackRatioThreshold)
+                    return (false, $"窗口内容渲染为全黑（亮度均值 {mean:F1}、黑占比 {darkRatio:P0}），GPU 渲染窗口离屏捕获不可用");
+
+                var file = Path.Combine(dir, name);
+                shot.Save(file, ImageFormat.Png);
+                return (true, file);
             }
-
-            using var shot = full.Clone(crop, PixelFormat.Format32bppArgb);
-            var (mean, darkRatio) = SampleBrightness(shot);
-            if (mean < BlackMeanThreshold && darkRatio >= BlackRatioThreshold)
-                return (false, $"窗口内容渲染为全黑（亮度均值 {mean:F1}、黑占比 {darkRatio:P0}），GPU 渲染窗口离屏捕获不可用");
-
-            var file = Path.Combine(dir, name);
-            shot.Save(file, ImageFormat.Png);
-            return (true, file);
         }
         catch (Exception ex)
         {
@@ -157,10 +176,10 @@ public static class ScreenCapture
             var name = BuildFileName(prefix, fileName);
             Directory.CreateDirectory(dir);
 
-            using var full = new Bitmap(winRect.Width, winRect.Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(full))
+            lock (_canvasGate)
             {
-                var hdc = g.GetHdc();
+                EnsureCanvas(winRect.Width, winRect.Height);
+                var hdc = _canvasGfx!.GetHdc();
                 try
                 {
                     if (!PrintWindow(hwnd, hdc, PwRenderFullContent))
@@ -168,12 +187,12 @@ public static class ScreenCapture
                 }
                 finally
                 {
-                    g.ReleaseHdc(hdc);
+                    _canvasGfx.ReleaseHdc(hdc);
                 }
-            }
 
-            var shot = full.Clone(crop, PixelFormat.Format32bppArgb);
-            return (new CaptureFrame(shot, Path.Combine(dir, name), DateTime.Now), "");
+                var shot = _canvasBmp!.Clone(crop, PixelFormat.Format32bppArgb);
+                return (new CaptureFrame(shot, Path.Combine(dir, name), DateTime.Now), "");
+            }
         }
         catch (Exception ex)
         {

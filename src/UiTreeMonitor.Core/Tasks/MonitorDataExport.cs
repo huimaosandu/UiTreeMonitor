@@ -138,6 +138,35 @@ public static class MonitorDataExport
         return v;
     }
 
+    // ==== 采样周期统计（20261223 项2） ====
+
+    /// <summary>采样周期统计：同一序列相邻时间戳差分（毫秒）的最小/最大/平均。</summary>
+    public sealed record PeriodStats(int Gaps, double MinMs, double MaxMs, double AvgMs);
+
+    /// <summary>计算周期统计（先按时间排序，乱序输入稳健）；不足 2 拍无周期可算返回 null。</summary>
+    public static PeriodStats? PeriodStatsOf(IReadOnlyList<MonitorStepSample> list)
+    {
+        if (list.Count < 2) return null;
+        var ts = list.Select(s => s.Timestamp).OrderBy(t => t).ToList();
+        double min = double.MaxValue, max = double.MinValue, sum = 0;
+        for (var i = 1; i < ts.Count; i++)
+        {
+            var g = (ts[i] - ts[i - 1]).TotalMilliseconds;
+            if (g < min) min = g;
+            if (g > max) max = g;
+            sum += g;
+        }
+        var gaps = ts.Count - 1;
+        return new PeriodStats(gaps, min, max, sum / gaps);
+    }
+
+    /// <summary>周期统计文案；不足 2 拍返回空串（卡片行不显示该项）。</summary>
+    public static string PeriodStatsText(IReadOnlyList<MonitorStepSample> list)
+    {
+        var st = PeriodStatsOf(list);
+        return st is null ? "" : $"周期 最小 {st.MinMs:0.#} / 平均 {st.AvgMs:0.#} / 最大 {st.MaxMs:0.#} ms";
+    }
+
     // ==== HTML ====
 
     private static string BuildHtml(string taskName, IReadOnlyList<MonitorStepSample> samples)
@@ -179,7 +208,10 @@ svg{display:block}
             var list = groups[name];
             sb.Append("<div class='card'><h2>").Append(HtmlEscape(name)).Append("</h2>\n");
             var numeric = list.Count > 0 && list.All(s => s.Values.Count > 0 && double.TryParse(s.Values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out _));
-            sb.Append($"<div class='sub'>{list.Count} 个采样 ｜ ").Append(numeric ? "数值（已绘图）" : "文本（仅列表）").Append("</div>\n");
+            var periodText = PeriodStatsText(list);
+            sb.Append($"<div class='sub'>{list.Count} 个采样 ｜ ");
+            if (periodText.Length > 0) sb.Append(periodText).Append(" ｜ ");
+            sb.Append(numeric ? "数值（已绘图）" : "文本（仅列表）").Append("</div>\n");
             if (numeric)
                 sb.Append(BuildChartSvg(list));
             sb.Append(BuildTable(list));
