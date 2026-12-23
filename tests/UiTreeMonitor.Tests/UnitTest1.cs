@@ -650,6 +650,7 @@ public class AppLogTests : IDisposable
     // AppLog 目录/文件在进程内只解析一次（Lazy）——本类所有测试共用同一份日志文件，Dispose 统一清理
     public void Dispose()
     {
+        AppLog.FlushSync(); // 后台写线程可能还有尾行在队列——先收尾再删文件
         try
         {
             File.Delete(AppLog.LogFilePath);
@@ -672,13 +673,16 @@ public class AppLogTests : IDisposable
     public void Write_DeletedLogFile_RecreatesAndKeepsSaving()
     {
         // 测试过程中日志被删除 → 后续写入自动重建文件，日志继续保存
+        // （AppLog 已后台化：断言文件前 FlushSync 收尾，等写线程清队列）
         AppLog.Write("TEST", "before delete");
+        AppLog.FlushSync();
         Assert.True(File.Exists(AppLog.LogFilePath));
 
         File.Delete(AppLog.LogFilePath);
         Assert.False(File.Exists(AppLog.LogFilePath));
 
         AppLog.Write("TEST", "after delete");
+        AppLog.FlushSync();
         Assert.True(File.Exists(AppLog.LogFilePath));
         Assert.Contains("after delete", File.ReadAllText(AppLog.LogFilePath));
     }
@@ -688,9 +692,11 @@ public class AppLogTests : IDisposable
     {
         // 日志被外部进程独占（或删除后句柄未释放 delete-pending）：降级备用文件继续保存
         AppLog.Write("TEST", "warmup");
+        AppLog.FlushSync();
         using (new FileStream(AppLog.LogFilePath, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             AppLog.Write("TEST", "while locked");
+            AppLog.FlushSync(); // 写线程在锁内做 短重试→降级，本同步等待其写完备用文件
         }
 
         var baseName = Path.GetFileNameWithoutExtension(AppLog.LogFilePath);
