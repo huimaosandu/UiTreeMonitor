@@ -17,6 +17,20 @@ namespace UiTreeMonitor.Core.Uia;
 /// </summary>
 public static class ScreenCapture
 {
+    // ── 建目录单槽缓存（2026-12-24 尖峰解剖定案后的修复）：
+    // 每拍 Directory.CreateDirectory 在 E: SMR 盘上实测元数据停顿 20-119ms 直接吃节拍
+    // （尖峰行段级账实锤：周期 121.7=建目录 119.3）；目录存在性是任务级不变式，
+    // 热路径只在换目录的第一拍真建，其余拍零 syscall。单槽 string（引用赋值原子）+
+    // 采集线程串行模型即够；任务交替多目录时退化为每拍建（语义不变）。失败不缓存（可重试）。
+    private static string? _ensuredDir;
+
+    /// <summary>确保截图目录存在（热路径版）：同目录复用上次结果，异常照抛（fail-closed 不变）。</summary>
+    private static void EnsureShotDir(string dir)
+    {
+        if (_ensuredDir == dir) return;
+        Directory.CreateDirectory(dir);
+        _ensuredDir = dir;
+    }
     // ── 验黑阈值（与 uamcp screenshot 同值：黑图判定生产实测口径）──
     /// <summary>采样平均亮度低于此值（0-255）视为可疑黑图。</summary>
     public const double BlackMeanThreshold = 12;
@@ -43,7 +57,7 @@ public static class ScreenCapture
                 return (false, $"截图区域在屏幕外（{rect.Left},{rect.Top} {rect.Width}x{rect.Height}）");
 
             var name = BuildFileName(prefix, fileName);
-            Directory.CreateDirectory(dir);
+            EnsureShotDir(dir);
             using var bmp = new Bitmap(clip.Width, clip.Height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
@@ -105,7 +119,7 @@ public static class ScreenCapture
                 return (false, $"元素矩形超出目标窗口范围（元素 {elementRect.Left},{elementRect.Top} {elementRect.Width}x{elementRect.Height} / 窗口 {winRect.Left},{winRect.Top} {winRect.Width}x{winRect.Height}），句柄可能与元素不匹配");
 
             var name = BuildFileName(prefix, fileName);
-            Directory.CreateDirectory(dir);
+            EnsureShotDir(dir);
 
             lock (_canvasGate)
             {
@@ -164,9 +178,15 @@ public static class ScreenCapture
                 return (null, "保存目录未配置");
             if (elementRect.Width <= 0 || elementRect.Height <= 0)
                 return (null, $"截图区域无效（{elementRect.Width}x{elementRect.Height}）");
+            // 前置段逐 syscall 计时（2026-12-24 尖峰解剖）：取帧墙钟 max 44-54ms 但 WGC 段 max 1ms——
+            // 慢量藏在本段三个 syscall（窗口对象锁/最小化检查/建目录元数据），拆开才能归因到点。
+            var swRect = System.Diagnostics.Stopwatch.StartNew();
             if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var win))
                 return (null, "目标窗口句柄无效（GetWindowRect 失败）");
+            ProfileProbe.AddMs("截图.取窗矩形", swRect.Elapsed.TotalMilliseconds);
+            var swIconic = System.Diagnostics.Stopwatch.StartNew();
             var iconicMsg = MinimizedReason(hwnd);
+            ProfileProbe.AddMs("截图.最小化检查", swIconic.Elapsed.TotalMilliseconds);
             if (iconicMsg != null)
                 return (null, iconicMsg);
 
@@ -175,7 +195,9 @@ public static class ScreenCapture
                 return (null, $"元素矩形超出目标窗口范围（元素 {elementRect.Left},{elementRect.Top} {elementRect.Width}x{elementRect.Height} / 窗口 {winRect.Left},{winRect.Top} {winRect.Width}x{winRect.Height}），句柄可能与元素不匹配");
 
             var name = BuildFileName(prefix, fileName);
-            Directory.CreateDirectory(dir);
+            var swDir = System.Diagnostics.Stopwatch.StartNew();
+            EnsureShotDir(dir);
+            ProfileProbe.AddMs("截图.建目录", swDir.Elapsed.TotalMilliseconds); // 每拍唯一盘 syscall：SMR 忙时元数据停顿直接吃节拍
             var file = Path.Combine(dir, name);
 
             // WGC 快路：帧(0,0)=ExtendedFrameBounds 原点，元素矩形直接减原点裁剪（无 GetWindowRect 阴影带）

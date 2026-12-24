@@ -3,6 +3,7 @@
 //   · Add(long) 旧调用点兼容（同一聚合通道）
 //   · 尖峰(≥SpikeMs)计数进 Summary（即时行写盘不在此测）
 //   · Reset 清零隔离
+//   · 按拍捕获（2026-12-24 尖峰解剖）：武装后 AddMs 留明细、收拍出文案、取走即清空
 using System;
 using UiTreeMonitor.Core.Uia;
 using Xunit;
@@ -50,5 +51,47 @@ public class ProfileProbeTests : IDisposable
         ProfileProbe.AddMs("任一段", 1.5);
         ProfileProbe.Reset();
         Assert.Equal(string.Empty, ProfileProbe.Summary());
+    }
+
+    [Fact]
+    public void Capture_UnarmedAdd_DumpsNull()
+    {
+        ProfileProbe.Reset();
+        ProfileProbe.AddMs("无捕获段", 1.0);
+        Assert.Null(ProfileProbe.CaptureStopAndDump()); // 未武装：不捕获、不出明细
+    }
+
+    [Fact]
+    public void Capture_ArmedAdd_DumpHasSegmentAndValue_ThenClears()
+    {
+        ProfileProbe.Reset();
+        ProfileProbe.CaptureStart();
+        ProfileProbe.AddMs("截图.建目录", 0.5);
+        ProfileProbe.AddMs("截图.取窗矩形", 44.0);
+        var dump = ProfileProbe.CaptureStopAndDump();
+        Assert.NotNull(dump);
+        Assert.Contains("截图.建目录=0.5", dump);
+        Assert.Contains("截图.取窗矩形=44.0", dump);
+        Assert.Null(ProfileProbe.CaptureStopAndDump()); // 取走即清空（防串拍）
+    }
+
+    [Fact]
+    public void Capture_BoundedList_DoesNotGrowUnbounded()
+    {
+        ProfileProbe.Reset();
+        ProfileProbe.CaptureStart();
+        for (var k = 0; k < 200; k++) ProfileProbe.AddMs("挤爆段", 0.1); // 远超 CaptureCap=48
+        var dump = ProfileProbe.CaptureStopAndDump();
+        Assert.NotNull(dump);
+        Assert.True(dump!.Length < 2000, $"明细被截断在容量内（len={dump.Length}）");
+    }
+
+    [Fact]
+    public void SpikeRuler_PositiveDuration_AfterWarmup()
+    {
+        UiTreeMonitor.Core.Tasks.RecordingTaskRunner.MeasureSpikeRulerMs(); // 预热 JIT，防首跑抖动
+        var ms = UiTreeMonitor.Core.Tasks.RecordingTaskRunner.MeasureSpikeRulerMs();
+        Assert.True(ms > 0, "标尺必有正耗时");
+        Assert.True(ms < 100, $"标尺基线量级正常（实测 {ms:F1}ms，>100ms 说明测试机卡死）");
     }
 }

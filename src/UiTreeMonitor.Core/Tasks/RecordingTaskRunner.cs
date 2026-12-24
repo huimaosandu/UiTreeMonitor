@@ -655,6 +655,8 @@ public sealed class RecordingTaskRunner : IDisposable
                 var loopSw = System.Diagnostics.Stopwatch.StartNew();
                 double prevRoundStartMs = -1, prevChildMs = -1, prevSleptMs = 0;
                 var prevGc0 = 0; var prevGc1 = 0; var prevGc2 = 0;
+                var rulerBaselineMs = MeasureSpikeRulerMs(); // 尖峰标尺基线：热身后本机单核计算量（ warm 后 ~0.5-1ms）
+                Uia.ProfileProbe.CaptureStart(); // 按拍捕获武装：每轮段级账留档，尖峰行取上一拍的
                 while (node.LoopHasMoreRounds(i, start))
                 {
                     _cts.Token.ThrowIfCancellationRequested();
@@ -662,17 +664,24 @@ public sealed class RecordingTaskRunner : IDisposable
                     var gc0 = GC.CollectionCount(0); var gc1 = GC.CollectionCount(1); var gc2 = GC.CollectionCount(2); // 3号埋伏：轮内 GC 差分基线
                     i++;
                     var roundStartMs = loopSw.Elapsed.TotalMilliseconds;
+                    var prevBeatSegs = Uia.ProfileProbe.CaptureStopAndDump(); // 上一拍的段级明细（尖峰行解剖用）
                     if (prevRoundStartMs >= 0)
                     {
                         var period = roundStartMs - prevRoundStartMs;
                         Uia.ProfileProbe.AddMs("循环.周期", period);
                         var spike = LoopPeriodSpikeText(period, node.LoopIntervalMs, prevChildMs, prevSleptMs);
                         if (spike is not null)
-                            AppLog.Write("PROF", $"轮周期尖峰 {i}: {spike} GCΔ[0/1/2]={GC.CollectionCount(0) - prevGc0}/{GC.CollectionCount(1) - prevGc1}/{GC.CollectionCount(2) - prevGc2}（GCΔ>0=残差有 GC 载体）");
+                        {
+                            // 尖峰标尺（2026-12-24）：当场再跑一次固定计算量对照基线——
+                            // 标尺≈基线 → 慢在跨进程调用/合成器（目标侧排队）；标尺远超基线 → 本进程/机器 CPU 被抢。
+                            var rulerMs = MeasureSpikeRulerMs();
+                            AppLog.Write("PROF", $"轮周期尖峰 {i}: {spike} GCΔ[0/1/2]={GC.CollectionCount(0) - prevGc0}/{GC.CollectionCount(1) - prevGc1}/{GC.CollectionCount(2) - prevGc2}（GCΔ>0=残差有 GC 载体） | 段[{prevBeatSegs ?? "无"}] | 标尺 {rulerMs:F1}ms/基线 {rulerBaselineMs:F1}ms");
+                        }
                     }
                     prevRoundStartMs = roundStartMs;
                     prevGc0 = gc0; prevGc1 = gc1; prevGc2 = gc2;
                     prevChildMs = -1; prevSleptMs = 0; // 子步骤/补睡测量后覆写；continue/break/不睡路径留默认值
+                    Uia.ProfileProbe.CaptureStart();
                     Set(RecTaskRunState.Running, $"{node.DisplayText} 第 {i} 轮", index: index, round: i, nodeId: node.Id);
                     try
                     {
@@ -1886,6 +1895,18 @@ public sealed class RecordingTaskRunner : IDisposable
         var child = childMs >= 0 ? $"{childMs:F1}" : "n/a";
         var childPart = childMs >= 0 ? childMs : 0;
         return $"周期 {periodMs:F1}ms = 子步骤 {child} + 补睡 {sleptMs:F1} + 残差 {periodMs - childPart - sleptMs:F1}ms";
+    }
+
+    /// <summary>尖峰标尺迭代数：固定计算量对照（acc 求和防 JIT 死码消除）。本机热身后实测 ~0.5-1ms。</summary>
+    public const int SpikeRulerIters = 300_000;
+
+    /// <summary>尖峰标尺：固定 sqrt 求和的墙钟毫秒——尖峰行现场测它与基线比，判"本进程 CPU 被抢 vs 跨进程排队"。</summary>
+    public static double MeasureSpikeRulerMs()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var acc = 0d;
+        for (var k = 0; k < SpikeRulerIters; k++) acc += Math.Sqrt(k);
+        return sw.Elapsed.TotalMilliseconds + (acc > double.MaxValue ? 1 : 0); // 恒假比较，防死码消除
     }
 
     /// <summary>节拍补睡自旋尾窗（ms，运行时可调）：粗睡吃大头、尾窗内 Thread.Yield 自旋等齐 →

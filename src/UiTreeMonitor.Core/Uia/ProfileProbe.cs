@@ -20,6 +20,22 @@ public static class ProfileProbe
     private sealed class Seg { public readonly object Gate = new(); public readonly List<double> Samples = new(); }
     private static readonly ConcurrentDictionary<string, Seg> Segs = new();
 
+    // ── 按拍捕获（2026-12-24 尖峰解剖）：AddMs 在武装线程上的每次记账顺带留一行明细，
+    //    周期尖峰行据此附上"慢拍的段级账"——此前只有全程汇总，12-35ms 阵发尖峰全在 SpikeMs 盲区。
+    [ThreadStatic] private static List<string>? _tlCapture;
+    private const int CaptureCap = 48; // 单拍段数上限（防异常路径刷爆内存）
+
+    /// <summary>武装当前线程的按拍捕获（循环轮首调用；只影响本线程）。</summary>
+    public static void CaptureStart() => _tlCapture = new List<string>(16);
+
+    /// <summary>收拍并出明细文案（"段=值"逗号串；未武装/无样本返回 null）。取走即清空。</summary>
+    public static string? CaptureStopAndDump()
+    {
+        var l = _tlCapture;
+        _tlCapture = null;
+        return l is null || l.Count == 0 ? null : string.Join(", ", l);
+    }
+
     /// <summary>包一层计时：action 执行毫秒数计入 name 段（原样返回结果，异常也记账）。</summary>
     public static T Measure<T>(string name, Func<T> action)
     {
@@ -36,6 +52,8 @@ public static class ProfileProbe
     {
         var seg = Segs.GetOrAdd(name, _ => new Seg());
         lock (seg.Gate) seg.Samples.Add(ms);
+        var cap = _tlCapture;
+        if (cap is not null && cap.Count < CaptureCap) cap.Add($"{name}={ms:F1}");
         if (ms >= SpikeMs)
             AppLog.Write("TASK", $"埋点尖峰: {name} = {ms:F0}ms（线程 {Environment.CurrentManagedThreadId}）");
     }
