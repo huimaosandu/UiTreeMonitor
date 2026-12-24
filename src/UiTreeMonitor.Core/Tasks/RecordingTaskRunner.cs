@@ -130,8 +130,10 @@ public sealed class RecordingTaskRunner : IDisposable
 
         // WGC 会话预热（2026-12-24 快路立项）：循环内截图步的宿主窗先建捕获会话（建会话+首帧读回
         // ~50-100ms 不吃首轮节拍）；best-effort 失败静默（真拍按降级路径走，fail-closed 不变）。
+        // 20261224 改判：扫扁平化子步骤——此前只扫直接子步骤，并行组内嵌的截图步扫不到，
+        // 冷进程并行任务永远走 miss→重建路径（会话缓存漏写修复后的补充：预热把首建移出时钟）。
         Uia.WgcFrameSource.WarmupDevice();
-        foreach (var spec in node.Children
+        foreach (var spec in FlattenEnabled(node.Children)
             .Where(c => c.Kind == StepKinds.Screenshot && !string.IsNullOrEmpty(c.ScreenshotSpec))
             .Select(c => c.ScreenshotSpec!)
             .Distinct())

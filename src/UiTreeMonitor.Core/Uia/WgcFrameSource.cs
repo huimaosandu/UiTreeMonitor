@@ -122,6 +122,8 @@ public static class WgcFrameSource
                     Sessions.Remove(hwnd);
                     if (!WgcSession.TryCreate(hwnd, _device!, _winrtDevice!, out s, out reason))
                         return LogFallback(hwnd, reason);
+                    Sessions[hwnd] = s!; // 20261224 修复：miss 路径新建的会话必须写回缓存——此前只建不存，
+                    TrimSessionsLocked(); // 每拍 miss→重建 ~24ms，5ms 档崩到 184/5000（串行靠 WarmupSession 预写缓存掩盖）
                 }
                 return s!.TryGetElementBitmap(elementRect, out shot, out reason) || LogFallback(hwnd, reason);
             }
@@ -230,7 +232,12 @@ public static class WgcFrameSource
             item.Closed += OnItemClosed;
         }
 
-        private void OnItemClosed(GraphicsCaptureItem sender, object args) => Closed = true;
+        private void OnItemClosed(GraphicsCaptureItem sender, object args)
+        {
+            Closed = true;
+            // 20261224 并行丢帧归因埋点：Closed 触发时刻/线程/会话年龄（池化后槽位线程建的会话仍逐轮判死，机制未定位）
+            AppLog.Write("SHOT", $"[归因] item.Closed 触发: hwnd={_hwnd} 会话年龄={Environment.TickCount64 - CreatedTick}ms 线程={Environment.CurrentManagedThreadId}");
+        }
 
         /// <summary>建会话+等首帧（首帧读回后才算成功——绝不返回"还没画过一帧"的会话）。</summary>
         public static bool TryCreate(IntPtr hwnd, ID3D11Device device, IDirect3DDevice winrtDevice, out WgcSession? session, out string reason)
@@ -285,7 +292,7 @@ public static class WgcFrameSource
                     session.ReadbackIntoCache(first);
                 }
                 ProfileProbe.Add("截图.WGC建会话", sw.ElapsedMilliseconds);
-                AppLog.Write("SHOT", $"WGC 会话建立: hwnd={hwnd} 帧 {bounds.Width}x{bounds.Height}（{sw.ElapsedMilliseconds:F0}ms 含首帧读回）");
+                AppLog.Write("SHOT", $"WGC 会话建立: hwnd={hwnd} 帧 {bounds.Width}x{bounds.Height}（{sw.ElapsedMilliseconds:F0}ms 含首帧读回）[归因] 建于线程={Environment.CurrentManagedThreadId}");
                 return true;
             }
             catch (Exception ex)
