@@ -1941,6 +1941,11 @@ public sealed class RecordingTaskRunner : IDisposable
         _ => node.LoopCount.ToString(),
     };
 
+    /// <summary>单片补睡参数折算：契约=恒在 [0,200]。20261224 冻结事故：DateTime 粗粒度跳变
+    /// 让 (end-now) 在"while 已验未过期"与"取参"两读之间变负，Math.Min 原样放行——
+    /// -1 恰是 Thread.Sleep 的无限睡眠语义（Timeout.Infinite），回放线程冻死且令牌检查点永不可达。</summary>
+    public static int SleepChunkMs(double remainMs) => Math.Clamp((int)remainMs, 0, 200);
+
     private void Sleep(int ms)
     {
         // 分片可取消等待
@@ -1948,7 +1953,7 @@ public sealed class RecordingTaskRunner : IDisposable
         while (DateTime.UtcNow < end)
         {
             _cts.Token.ThrowIfCancellationRequested();
-            Thread.Sleep(Math.Min(200, (int)(end - DateTime.UtcNow).TotalMilliseconds));
+            Thread.Sleep(SleepChunkMs((end - DateTime.UtcNow).TotalMilliseconds));
         }
     }
 

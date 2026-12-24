@@ -281,3 +281,17 @@
 - **验证回执（修复后 E: 盘，同任务 2s@10ms 三轮）**：`Loop finished: 200/2000` ×3（600/600 零丢拍），**PROF 尖峰行 0 条**（修复前同任务 185/2000）；`截图.建目录: n=200 avg=0.00ms max=0.1ms`；周期 p95=10.0 max=10.2ms。命令：uamcp run_script 播放（run-20261224-164853-344 / -164917-022 / -164930-999），日志 20261224_164831.log。
 - **失败项与处理**：①三连点脚本 sleep 步未生效（2s 内三击，仅首轮真跑）→ 改单击+外部等待节奏；②`_release.ps1` 误跑未遂——它是 GitHub 公开发布脚本非本地构建，已查证 v1.0.7 为 2026-10-30 旧 Release、无误建（教训：发布一律只走 publish.ps1，来路不明脚本先读后跑）。
 - **未覆盖（如实）**：修复后未在 C: 对照盘重跑（本轮目标=E: 盘不换部署即零丢拍，已达成）；盘停顿的最深机理（SMR 读改写重排具体时序）未探，建目录停顿的观测窗口已闭合、机理层与 SMR 悬案合并挂账；更长的 soak（>3 轮）未跑。
+
+## 2026-12-24 并行组回放"停止中"永久冻结定案：Thread.Sleep(-1) 时钟竞态（SleepChunkMs 修复）
+
+- **完成标准**：定位"并行任务第二轮跑卡死、点停止永久'停止中'"的根因到行级；修复+复现测试防回归。
+- **证据链（E2 产物考古 + E3 静态推理 + E5 受控实验）**：
+  - 用户现场（logs\20261224_164831.log）：run A（并行）992/5000 正常完成；run B 16:53:52 启动、日志止于 16:53:57.100"Parallel step OK"（恰 5s duration 边界、第 ~993 轮后补睡段），无 Loop finished。
+  - 冻结进程 dump（hang_5736.dmp，dotnet-stack 活栈 + dotnet-dump 复核）：回放线程 0xA6A4 冻在 `SleepInternal ← RecordingTaskRunner.Sleep ← LoopPacedWait`，CTS `_state=2`（已取消）；自写 minidump 解析器（_probe\minidump_suspend.py）读 ThreadListStream：**suspend_count=0、全进程零挂起**——"未挂起却永不醒的 ≤200ms 睡眠"物理矛盾 → 指向参数异常。
+  - 行级锁定（RecordingTaskRunner.cs:1951）：`Thread.Sleep(Math.Min(200, (int)(end - DateTime.UtcNow).TotalMilliseconds))`——`while` 判定未过期与取参两次读 UtcNow 之间，粗粒度时钟跳变跨过 deadline → `(end-now)∈(-2,-1]` → `(int)` 截断为 **-1** → `Math.Min(200,-1)=-1` → **Thread.Sleep(-1)=无限睡眠（Timeout.Infinite）**；令牌检查点在 sleep 之后 → `Stop()`=cts.Cancel 永不可达 → "停止中"永久，Join 无超时放大为不可恢复。
+- **修复（红→绿）**：提取 `RecordingTaskRunner.SleepChunkMs(double)`，契约=恒在 [0,200]，`Math.Clamp((int)remainMs,0,200)`。复现测试 `PacingSleepChunkTests`（10 用例：负值 5 档+正常 5 档）：旧逻辑跑红（`-1.7 → Actual: -1`，正中事故值），改 Clamp 后 10/10 绿。
+- **同族排查**：`Thread.Sleep(Math.Min(...))` 全仓扫描——MonitorTask.cs 6 处参数均为配置正数（非时钟推导），无同款风险；`LoopSplitSleep` 已有 Max(0,…) 护栏。
+- **失败项与处理**：全量套件 327/328，唯一失败 `ProfileProbeTests.Reset_ClearsAllSegments` 为既有静态探针跨测试并行污染（单跑 8/8 绿；本次改动不写任何探针，与本次无关，如实挂账）。
+- **Q2 附带定案（高置信度）**：面板"全部回放"二态再点（BtnPlayAll_Click）与"停止任务"（BtnStopTask_Click）均调同一 `_playRunner.Stop()`，语义无差别；主窗菜单"停止任务"停的是录制任务列表热键任务，另有 StopTask 步骤类型（任务内正常终止）。
+- **并行组丢帧副产物（复现环境特有，非用户现场）**：复现轮实测——进程 WGC 冷启动后的首个并行任务：截图会话每轮重建（n=170，~24ms/轮）→ 周期 30ms 丢帧 4830；后续并行任务自愈（960/943 轮零重建零丢帧）；串行对照 998 轮零重建。用户现场 run A 仅丢 8 帧（子步骤 avg 0.79→1.78ms=每轮 2 线程创建+COM 初始化开销，轻微）。**WGC 首轮重建的深层机制未定位（诚实挂账）**：已排除缓存清理/Trim/窗口关闭（DisposeSession 零调用方；item.Closed 事件触发实锤）与"目标窗口替换"（test_ui 无窗口重建代码）；与用户日志（全程仅 1 次建会话）不相干，不在用户事故链上。
+- **未覆盖（如实）**：冻结未在本机复现（4 连跑并行均正常完成，偶发与理论窗口一致）；`ExecuteParallel` 的 `t.Join()` 无超时是另一独立残留风险（子线程若卡死，令牌同样救不了）——本次不扩大战线，挂账待议；WGC 首轮重建机制未定位（见上）。
