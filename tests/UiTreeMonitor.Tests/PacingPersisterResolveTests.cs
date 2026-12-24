@@ -38,11 +38,11 @@ public class PacingPersisterResolveTests
 
     [Theory]
     [InlineData(10, 10)]      // 贴间隔：不触发
-    [InlineData(12, 10)]      // 恰在阈值（间隔+2）：不触发（时间戳量化 ±1ms 不该报警）
-    [InlineData(12.1, 10)]    // 刚过阈值：触发
+    [InlineData(11, 10)]      // 恰在阈值（间隔+1）：不触发
+    [InlineData(11.1, 10)]    // 刚过阈值：触发（Stopwatch 无量化，+1ms 级真超时也拆账）
     [InlineData(51, 50)]      // 50ms 档同规则
-    public void LoopPeriodSpikeText_ThresholdAtIntervalPlus2(double periodMs, int intervalMs)
-        => Assert.Equal(periodMs > intervalMs + 2, RecordingTaskRunner.LoopPeriodSpikeText(periodMs, intervalMs, 0.7, 9.3) is not null);
+    public void LoopPeriodSpikeText_ThresholdAtIntervalPlus1(double periodMs, int intervalMs)
+        => Assert.Equal(periodMs > intervalMs + 1, RecordingTaskRunner.LoopPeriodSpikeText(periodMs, intervalMs, 0.7, 9.3) is not null);
 
     [Fact]
     public void LoopPeriodSpikeText_ContinueRound_ShowsNAAndExcludesChildFromResidual()
@@ -54,7 +54,10 @@ public class PacingPersisterResolveTests
 
     [Fact]
     public void LoopPeriodSpikeText_NoInterval_UsesZeroFloor()
-        => Assert.Null(RecordingTaskRunner.LoopPeriodSpikeText(2, 0, 0.5, 0)); // interval≤0：地板 0+2
+    {
+        Assert.Null(RecordingTaskRunner.LoopPeriodSpikeText(0.5, 0, 0.5, 0)); // interval≤0：地板 0+1，未超不触发
+        Assert.NotNull(RecordingTaskRunner.LoopPeriodSpikeText(1.1, 0, 0.5, 0)); // 超 0+1 触发
+    }
 
     // ==== 混合自旋尾窗（2026-12-24，方案A）：粗睡+尾段自旋贴周期 ====
 

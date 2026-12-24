@@ -1835,12 +1835,14 @@ public sealed class RecordingTaskRunner : IDisposable
     public static double LoopRemainMs(int intervalMs, double elapsedMs)
         => intervalMs <= 0 ? 0 : Math.Max(0, intervalMs - elapsedMs);
 
-    /// <summary>循环.周期 尖峰行拆账文案（纯函数，便于单测）：周期超 间隔+2ms 时返回
+    /// <summary>循环.周期 尖峰行拆账文案（纯函数，便于单测）：周期超 间隔+1ms 时返回
     /// "周期 x = 子步骤 y + 补睡 z + 残差 wms"，残差=两段埋点都盖不到的环间隙（抢占/GC 载体所在）；
-    /// 未超=null。childMs&lt;0（continue/break 轮无正常子步骤值）显示 n/a 且不计入残差减项。</summary>
+    /// 未超=null。阈值 间隔+1（2026-12-24 从 +2 降档）：周期用 Stopwatch 计量无量化噪声，
+    /// +1~2ms 级单发调度超时（CSV/HTML 拍距 12-13ms 的真身）也要拆账；
+    /// childMs&lt;0（continue/break 轮无正常子步骤值）显示 n/a 且不计入残差减项。</summary>
     public static string? LoopPeriodSpikeText(double periodMs, int intervalMs, double childMs, double sleptMs)
     {
-        if (periodMs <= Math.Max(intervalMs, 0) + 2) return null;
+        if (periodMs <= Math.Max(intervalMs, 0) + 1) return null;
         var child = childMs >= 0 ? $"{childMs:F1}" : "n/a";
         var childPart = childMs >= 0 ? childMs : 0;
         return $"周期 {periodMs:F1}ms = 子步骤 {child} + 补睡 {sleptMs:F1} + 残差 {periodMs - childPart - sleptMs:F1}ms";
