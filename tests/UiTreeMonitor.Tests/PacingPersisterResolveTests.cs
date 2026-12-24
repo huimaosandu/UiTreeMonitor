@@ -14,13 +14,13 @@ public class PacingPersisterResolveTests
 
     [Theory]
     [InlineData(100, 30, 70)]      // 工作未超周期：补睡 周期−已耗时
-    [InlineData(100, 30.4, 70)]    // 向上取整毫秒（ceil(69.6)=70）
+    [InlineData(100, 30.4, 69.6)]  // 亚毫秒精确（2026-12-24 从 ceil 改版：混合自旋 deadline 判定本就亚毫秒，ceil 白送 ~+0.5ms 量化误差）
     [InlineData(100, 100.2, 0)]    // 恰好/略超周期：不睡
     [InlineData(100, 250, 0)]      // 工作远超周期：不睡（实际周期=工作时长）
     [InlineData(0, 5, 0)]          // interval=0：无节拍语义
     [InlineData(-1, 5, 0)]         // 负值防御
-    public void LoopRemainMs_ComputesPacingSleep(int intervalMs, double elapsedMs, int expected)
-        => Assert.Equal(expected, RecordingTaskRunner.LoopRemainMs(intervalMs, elapsedMs));
+    public void LoopRemainMs_ComputesPacingSleep(int intervalMs, double elapsedMs, double expected)
+        => Assert.Equal(expected, RecordingTaskRunner.LoopRemainMs(intervalMs, elapsedMs), precision: 9);
 
     // ==== 混合自旋尾窗（2026-12-24，方案A）：粗睡+尾段自旋贴周期 ====
 

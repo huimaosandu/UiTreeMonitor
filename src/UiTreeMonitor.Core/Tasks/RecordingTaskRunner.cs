@@ -645,7 +645,7 @@ public sealed class RecordingTaskRunner : IDisposable
                             var slept = roundSw.Elapsed.TotalMilliseconds - sleepStartMs;
                             Uia.ProfileProbe.AddMs("循环.补睡", slept); // E5 埋点：真实补睡时长（周期=工作+补睡）
                             if (slept > remain + 40)
-                                AppLog.Write("PROF", $"补睡拉长 {i}: 应睡 {remain}ms 实睡 {slept:F0}ms（停顿在两轮之间空窗）GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2}");
+                                AppLog.Write("PROF", $"补睡拉长 {i}: 应睡 {remain:F1}ms 实睡 {slept:F0}ms（停顿在两轮之间空窗）GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2}");
                         }
                         else if (!slowWarned)
                         {
@@ -1809,9 +1809,11 @@ public sealed class RecordingTaskRunner : IDisposable
         }
     }
 
-    /// <summary>节拍制补睡量（纯函数，便于单测）：周期−本轮已耗时（向上取整毫秒）；已超时=0（不补睡）。</summary>
-    public static int LoopRemainMs(int intervalMs, double elapsedMs)
-        => intervalMs <= 0 ? 0 : Math.Max(0, (int)Math.Ceiling(intervalMs - elapsedMs));
+    /// <summary>节拍制补睡量（纯函数，便于单测）：周期−本轮已耗时，精确亚毫秒；已超时=0（不补睡）。
+    /// 2026-12-24 从整毫秒 ceil 改版：混合自旋的 deadline 判定本就亚毫秒，ceil 白送 ~+0.5ms 周期量化误差
+    /// （10ms 档实跑 avg ≈10.5 的来源）——remain 亚毫秒后 周期=工作+remain 恒等于间隔。</summary>
+    public static double LoopRemainMs(int intervalMs, double elapsedMs)
+        => intervalMs <= 0 ? 0 : Math.Max(0, intervalMs - elapsedMs);
 
     /// <summary>节拍补睡自旋尾窗（ms，运行时可调）：粗睡吃大头、尾窗内 Thread.Yield 自旋等齐 →
     /// 吸收 Sleep 粒度过冲（2026-12-24 实测 Sleep(9) 实睡 ~10.07ms，+1.3ms），采样周期贴间隔。
