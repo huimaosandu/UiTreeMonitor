@@ -253,10 +253,13 @@ public static class ScreenCapture
             if (!winRect.Contains(crop))
                 return (false, null, $"采样区域超出窗口范围（区域 {crop.X},{crop.Y} {crop.Width}x{crop.Height} / 窗口 {winRect.Width}x{winRect.Height}）");
 
-            using var full = new Bitmap(winRect.Width, winRect.Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(full))
+            // 画布池复用（2026-12-24 项D）：与 CaptureWindowFrame 共用 _canvasGate 单槽整窗画布——
+            // pixels 触发器每拍整窗 new Bitmap 分配+清零虽小（Q6b 实测 ~0.1-0.5ms）但属热路径无谓开销；
+            // 字节拷贝在锁内完成，与截图内联段天然互斥。
+            lock (_canvasGate)
             {
-                var hdc = g.GetHdc();
+                EnsureCanvas(winRect.Width, winRect.Height);
+                var hdc = _canvasGfx!.GetHdc();
                 try
                 {
                     if (!PrintWindow(hwnd, hdc, PwRenderFullContent))
@@ -264,26 +267,26 @@ public static class ScreenCapture
                 }
                 finally
                 {
-                    g.ReleaseHdc(hdc);
+                    _canvasGfx.ReleaseHdc(hdc);
                 }
-            }
 
-            using var shot = full.Clone(crop, PixelFormat.Format32bppArgb);
-            var (mean, darkRatio) = SampleBrightness(shot);
-            if (mean < BlackMeanThreshold && darkRatio >= BlackRatioThreshold)
-                return (false, null, $"窗口内容渲染为全黑（亮度均值 {mean:F1}、黑占比 {darkRatio:P0}）");
+                using var shot = _canvasBmp!.Clone(crop, PixelFormat.Format32bppArgb);
+                var (mean, darkRatio) = SampleBrightness(shot);
+                if (mean < BlackMeanThreshold && darkRatio >= BlackRatioThreshold)
+                    return (false, null, $"窗口内容渲染为全黑（亮度均值 {mean:F1}、黑占比 {darkRatio:P0}）");
 
-            var bounds = new Rectangle(0, 0, shot.Width, shot.Height);
-            var data = shot.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            try
-            {
-                var bytes = new byte[data.Stride * shot.Height];
-                System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
-                return (true, bytes, "");
-            }
-            finally
-            {
-                shot.UnlockBits(data);
+                var bounds = new Rectangle(0, 0, shot.Width, shot.Height);
+                var data = shot.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    var bytes = new byte[data.Stride * shot.Height];
+                    System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+                    return (true, bytes, "");
+                }
+                finally
+                {
+                    shot.UnlockBits(data);
+                }
             }
         }
         catch (Exception ex)

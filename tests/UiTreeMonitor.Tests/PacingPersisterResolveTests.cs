@@ -108,8 +108,21 @@ public class PacingPersisterResolveTests
         Assert.InRange(slept, 28, 35);
     }
 
-    // ==== 循环定位预热（2026-12-24）：冷进程首拍定位 ~130ms 移出 duration 墙钟预算 ====
+    // ==== 方案A2（2026-12-24）：循环内截图每 N 拍一张（采样与截图频率解耦） ====
 
+    [Theory]
+    [InlineData(1, 5, true)]    // N=1：每拍（默认，行为不变）
+    [InlineData(3, 1, true)]    // 第 1 拍恒拍
+    [InlineData(3, 3, false)]   // N=3：第 2、3 拍跳过
+    [InlineData(4, 3, true)]    // 第 N+1 拍命中
+    [InlineData(7, 3, true)]    // 第 2N+1 拍命中
+    [InlineData(0, 5, true)]    // round<1 = 循环外顶层级：恒拍
+    [InlineData(-1, 5, true)]   // 防御：异常 round 恒拍
+    [InlineData(4, 0, true)]    // 防御：N≤0 按每拍
+    public void ScreenshotDueThisBeat_EveryN(int round, int everyN, bool expected)
+        => Assert.Equal(expected, RecordingTaskRunner.ScreenshotDueThisBeat(round, everyN));
+
+    // ==== 循环定位预热（2026-12-24）：冷进程首拍定位 ~130ms 移出 duration 墙钟预算 ====
     [Fact]
     public void Runner_LoopWarmup_ResolvesDistinctSpecsOnce_BeforeClock()
     {

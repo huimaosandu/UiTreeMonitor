@@ -360,6 +360,7 @@ public sealed class StepNode
     public string ScreenshotDir { get; set; } = "";      // Kind=screenshot 保存目录（可 {变量}，运行期替换后创建）
     public string ScreenshotFile { get; set; } = "";     // Kind=screenshot 文件名模板（可 {变量}，无扩展名自动补 .png；空=img-时间戳.png）
     public bool ScreenshotFastMode { get; set; } = false; // Kind=screenshot 并行/快速模式：跳过高亮与延时，定位后立即拍（项3：与并行组监控同拍）
+    public int ScreenshotBeatEveryN { get; set; } = 1;    // Kind=screenshot 循环内每 N 拍拍一张（1=每拍；≥2=截图频率与采样频率解耦，2026-12-24 方案A2：取帧 ~7ms 地板=144Hz 一帧合成周期，不拖长采样节拍）
     public string NotifyTitle { get; set; } = "";        // Kind=notify 通知标题（空=任务名）
     public string NotifyText { get; set; } = "";         // Kind=notify 通知正文（空=默认：任务名 + 执行进度）
     public int NotifyDurationSec { get; set; } = 3;      // Kind=notify 自动关闭秒数（0=常驻，点一下才关；默认 3 秒）
@@ -390,6 +391,7 @@ public sealed class StepNode
         Trigger = Trigger?.Clone(), GeneralTrigger = GeneralTrigger?.Clone(),
         ScreenshotSpec = ScreenshotSpec, ScreenshotName = ScreenshotName,
         ScreenshotDir = ScreenshotDir, ScreenshotFile = ScreenshotFile, ScreenshotFastMode = ScreenshotFastMode,
+        ScreenshotBeatEveryN = ScreenshotBeatEveryN,
         NotifyTitle = NotifyTitle, NotifyText = NotifyText, NotifyDurationSec = NotifyDurationSec,
         PromptMode = PromptMode, PromptTitle = PromptTitle, PromptText = PromptText, PromptDefault = PromptDefault,
         ReadValueTarget = ReadValueTarget?.Clone(),
@@ -429,7 +431,7 @@ public sealed class StepNode
                 : $"⚗ 触发器（元素·旧版）：{Brief(Trigger.ElementName)} 的 {Trigger.Property} {CondText(Trigger.Condition)} {(Trigger.Condition == "Changed" ? "" : Trigger.ExpectedValue ?? "")}",
         StepKinds.Screenshot => string.IsNullOrEmpty(ScreenshotSpec)
             ? "📷 截图（未配置）"
-            : $"📷 截图 {ScreenshotName}{(ScreenshotFastMode ? "（快速）" : "")}",
+            : $"📷 截图 {ScreenshotName}{(ScreenshotFastMode ? "（快速）" : "")}{(ScreenshotBeatEveryN >= 2 ? $"（每 {ScreenshotBeatEveryN} 拍一张）" : "")}",
         StepKinds.Notification => string.IsNullOrEmpty(NotifyText)
             ? "🔔 通知（默认：执行进度）"
             : $"🔔 通知 {Brief(NotifyText)}",

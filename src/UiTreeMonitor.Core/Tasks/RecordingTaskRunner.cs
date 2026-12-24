@@ -727,6 +727,13 @@ public sealed class RecordingTaskRunner : IDisposable
 
             case StepKinds.Screenshot:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
+                if (!ScreenshotDueThisBeat(round, node.ScreenshotBeatEveryN))
+                {
+                    // 方案A2（2026-12-24）：截图频率与采样频率解耦——非截图拍只记账不取帧
+                    //（取帧地板 ~7ms=144Hz 一帧合成周期，每拍都拍会把 5-10ms 采样节拍整体拉长）。
+                    result = $"第 {round} 拍跳过（每 {node.ScreenshotBeatEveryN} 拍一张）";
+                    break;
+                }
                 result = ExecuteScreenshot(node);
                 break;
 
@@ -1859,6 +1866,11 @@ public sealed class RecordingTaskRunner : IDisposable
     /// （10ms 档实跑 avg ≈10.5 的来源）——remain 亚毫秒后 周期=工作+remain 恒等于间隔。</summary>
     public static double LoopRemainMs(int intervalMs, double elapsedMs)
         => intervalMs <= 0 ? 0 : Math.Max(0, intervalMs - elapsedMs);
+
+    /// <summary>截图本拍是否该拍（纯函数，便于单测；方案A2 2026-12-24）：循环内（round≥1）每 N 拍一张——
+    /// round 1、N+1、2N+1…命中；N≤1=每拍（默认，行为不变）；round&lt;1=循环外顶层级，恒拍。</summary>
+    public static bool ScreenshotDueThisBeat(int round, int everyN)
+        => everyN <= 1 || round < 1 || (round - 1) % everyN == 0;
 
     /// <summary>循环.周期 尖峰行拆账文案（纯函数，便于单测）：周期超 间隔+1ms 时返回
     /// "周期 x = 子步骤 y + 补睡 z + 残差 wms"，残差=两段埋点都盖不到的环间隙（抢占/GC 载体所在）；

@@ -193,6 +193,7 @@ public partial class StepEditDialog : Window
                 TxtShotDir.Text = node.ScreenshotDir;
                 TxtShotFile.Text = node.ScreenshotFile;
                 ChkShotFastMode.IsChecked = node.ScreenshotFastMode; // 项3：快速捕获勾选态回显
+                TxtShotBeatEveryN.Text = Math.Max(1, node.ScreenshotBeatEveryN).ToString(); // 方案A2：每 N 拍一张回显
                 break;
 
             case StepKinds.Notification:
@@ -838,6 +839,9 @@ public partial class StepEditDialog : Window
                 _node.ScreenshotDir = dir;
                 _node.ScreenshotFile = TxtShotFile.Text.Trim();
                 _node.ScreenshotFastMode = ChkShotFastMode.IsChecked == true; // 项3：快速捕获随确认写回
+                if (!int.TryParse(TxtShotBeatEveryN.Text.Trim(), out var beatN) || beatN < 1)
+                { TxtError.Text = "每 N 拍一张须为 ≥1 的整数（1=每拍）"; return; }
+                _node.ScreenshotBeatEveryN = beatN; // 方案A2：截图频率解耦随确认写回
                 break;
 
             case StepKinds.Notification:

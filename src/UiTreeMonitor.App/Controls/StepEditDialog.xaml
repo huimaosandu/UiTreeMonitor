@@ -132,6 +132,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <TextBlock Grid.Row="0" Grid.Column="0" Text="目标元素：" Style="{StaticResource FieldLabel}" Margin="0,0,6,8"/>
@@ -166,6 +167,15 @@
             <CheckBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" x:Name="ChkShotFastMode"
                       Content="快速捕获（跳过高亮与延时，定位后立即拍）" Margin="0,2,0,4" VerticalAlignment="Center"
                       ToolTip="勾选后不做高亮提示、不等延时，定位成功立即截图——供并行组内与监控采样同拍（数据时间对齐到 0.1s 内）；移入并行组时自动勾上。未勾选=常规交互（高亮圈出区域、停留后再拍）。"/>
+
+            <!-- 方案A2（2026-12-24）：循环内截图频率解耦——取帧 ~7ms 地板（144Hz 一帧合成周期）不拖长采样节拍 -->
+            <StackPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,2,0,2">
+                <TextBlock Text="每" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBox x:Name="TxtShotBeatEveryN" Width="46" Style="{StaticResource Input}" Text="1"
+                         ToolTip="仅循环内生效：每 N 拍拍一张（第 1、N+1、2N+1…拍截图，其余拍只采样不截图）。1=每拍都拍（旧行为）。用途：采样间隔设 5-10ms 时，截图设为每 10-50 拍一张，采样节拍不被截图的 ~7ms 取帧地板拉长。"/>
+                <TextBlock Text="拍截图一张" VerticalAlignment="Center" Margin="4,0,8,0"/>
+                <TextBlock Text="（1=每拍；循环外恒拍）" VerticalAlignment="Center" Style="{StaticResource Hint}"/>
+            </StackPanel>
         </Grid>
 
         <Grid Grid.Row="1" x:Name="PnlTrigger" Visibility="Collapsed">

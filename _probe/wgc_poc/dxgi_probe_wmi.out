@@ -1,0 +1,5 @@
+﻿[39532] 
+Factory hr=0x80004002 ptr=0x0
+Factory1 hr=0x80004002 ptr=0x0
+IUnknown hr=0x00000000 ptr=0x1CFDA23FF70
+Dev hr=0x00000000 fl=45056 QI_IDXGIDevice hr=0x80004002

@@ -1,0 +1,15 @@
+目标 hwnd=5968260 client=720x380
+Q1 PrintWindow(整窗): n=30 avg=7.58ms min=5.08 p95=9.72 max=11.09
+Q2 CreateForWindow OK: 722x412
+CreateDXGIFactory1 hr=0x80004002 factory=0
+D3D11CreateDevice(type=1) hr=0x00000000 dev=1750238086240 fl=45056
+  QI IDXGIDevice hr=0x80004002 ptr=0
+D3D11CreateDevice(type=5) hr=0x00000000 dev=1750329758880 fl=45056
+  QI IDXGIDevice hr=0x80004002 ptr=0
+Q2-Q5 WGC 路线不可用: InvalidOperationException: 无可用 D3D 设备（硬件与 WARP 均失败，见上方诊断）
+Q6 CopyFromScreen 元素170x30(含分配): n=30 avg=7.18ms min=4.78 p95=8.34 max=8.53
+Q6 CopyFromScreen 整窗736x419(含分配): n=30 avg=8.60ms min=5.34 p95=13.93 max=14.22
+Q6b 纯分配 Bitmap+Graphics(170x30): n=30 avg=0.11ms min=0.04 p95=0.27 max=0.27
+Q6b CopyFromScreen 池化(170x30): n=30 avg=7.49ms min=6.32 p95=8.68 max=8.94
+Q6b CopyFromScreen 池化(整窗736x419): n=30 avg=7.90ms min=5.94 p95=10.73 max=14.34
+POC 完成
