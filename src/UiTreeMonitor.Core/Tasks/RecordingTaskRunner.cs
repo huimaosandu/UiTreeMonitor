@@ -602,12 +602,30 @@ public sealed class RecordingTaskRunner : IDisposable
                 var slowWarned = false;
                 var broken = false;
                 SetTaskVar("loopTarget", target);
+                // 缝探针（2026-12-24）：10ms 档 CSV 拍距偶发 +2~3ms（max 13）但补睡/子步骤段 max 全干净——
+                // 主人落在盲区（子步骤内小尖峰被 round1 大值掩盖 / 补睡测量后→下一轮 roundSw 重启前的环间隙）。
+                // 循环.周期=轮首到轮首（roundSw 每轮重启量不出轮距），尖峰行当场拆账：周期=子步骤+补睡+残差。
+                var loopSw = System.Diagnostics.Stopwatch.StartNew();
+                double prevRoundStartMs = -1, prevChildMs = -1, prevSleptMs = 0;
+                var prevGc0 = 0; var prevGc1 = 0; var prevGc2 = 0;
                 while (node.LoopHasMoreRounds(i, start))
                 {
                     _cts.Token.ThrowIfCancellationRequested();
                     var roundSw = System.Diagnostics.Stopwatch.StartNew(); // 节拍基准：Stopwatch（DateTime.Now ±1ms 抖动出局）
                     var gc0 = GC.CollectionCount(0); var gc1 = GC.CollectionCount(1); var gc2 = GC.CollectionCount(2); // 3号埋伏：轮内 GC 差分基线
                     i++;
+                    var roundStartMs = loopSw.Elapsed.TotalMilliseconds;
+                    if (prevRoundStartMs >= 0)
+                    {
+                        var period = roundStartMs - prevRoundStartMs;
+                        Uia.ProfileProbe.AddMs("循环.周期", period);
+                        var spike = LoopPeriodSpikeText(period, node.LoopIntervalMs, prevChildMs, prevSleptMs);
+                        if (spike is not null)
+                            AppLog.Write("PROF", $"轮周期尖峰 {i}: {spike} GCΔ[0/1/2]={GC.CollectionCount(0) - prevGc0}/{GC.CollectionCount(1) - prevGc1}/{GC.CollectionCount(2) - prevGc2}（GCΔ>0=残差有 GC 载体）");
+                    }
+                    prevRoundStartMs = roundStartMs;
+                    prevGc0 = gc0; prevGc1 = gc1; prevGc2 = gc2;
+                    prevChildMs = -1; prevSleptMs = 0; // 子步骤/补睡测量后覆写；continue/break/不睡路径留默认值
                     Set(RecTaskRunState.Running, $"{node.DisplayText} 第 {i} 轮", index: index, round: i, nodeId: node.Id);
                     try
                     {
@@ -615,6 +633,7 @@ public sealed class RecordingTaskRunner : IDisposable
                         foreach (var child in node.Children)
                             ExecuteNode(child, flat, ref index, round: i);
                         Uia.ProfileProbe.AddMs("循环.子步骤", childSw.Elapsed.TotalMilliseconds);
+                        prevChildMs = childSw.Elapsed.TotalMilliseconds; // 供下一轮的 循环.周期 尖峰拆账
                     }
                     catch (StepSignalException sig) when (sig.SignalKind == StepKinds.Continue)
                     {
@@ -644,6 +663,7 @@ public sealed class RecordingTaskRunner : IDisposable
                             // （自旋尾窗后补睡贴 remain，此检测只剩"段外停顿"一个含义，阈值不变）
                             var slept = roundSw.Elapsed.TotalMilliseconds - sleepStartMs;
                             Uia.ProfileProbe.AddMs("循环.补睡", slept); // E5 埋点：真实补睡时长（周期=工作+补睡）
+                            prevSleptMs = slept; // 供下一轮的 循环.周期 尖峰拆账
                             if (slept > remain + 40)
                                 AppLog.Write("PROF", $"补睡拉长 {i}: 应睡 {remain:F1}ms 实睡 {slept:F0}ms（停顿在两轮之间空窗）GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2}");
                         }
@@ -1814,6 +1834,17 @@ public sealed class RecordingTaskRunner : IDisposable
     /// （10ms 档实跑 avg ≈10.5 的来源）——remain 亚毫秒后 周期=工作+remain 恒等于间隔。</summary>
     public static double LoopRemainMs(int intervalMs, double elapsedMs)
         => intervalMs <= 0 ? 0 : Math.Max(0, intervalMs - elapsedMs);
+
+    /// <summary>循环.周期 尖峰行拆账文案（纯函数，便于单测）：周期超 间隔+2ms 时返回
+    /// "周期 x = 子步骤 y + 补睡 z + 残差 wms"，残差=两段埋点都盖不到的环间隙（抢占/GC 载体所在）；
+    /// 未超=null。childMs&lt;0（continue/break 轮无正常子步骤值）显示 n/a 且不计入残差减项。</summary>
+    public static string? LoopPeriodSpikeText(double periodMs, int intervalMs, double childMs, double sleptMs)
+    {
+        if (periodMs <= Math.Max(intervalMs, 0) + 2) return null;
+        var child = childMs >= 0 ? $"{childMs:F1}" : "n/a";
+        var childPart = childMs >= 0 ? childMs : 0;
+        return $"周期 {periodMs:F1}ms = 子步骤 {child} + 补睡 {sleptMs:F1} + 残差 {periodMs - childPart - sleptMs:F1}ms";
+    }
 
     /// <summary>节拍补睡自旋尾窗（ms，运行时可调）：粗睡吃大头、尾窗内 Thread.Yield 自旋等齐 →
     /// 吸收 Sleep 粒度过冲（2026-12-24 实测 Sleep(9) 实睡 ~10.07ms，+1.3ms），采样周期贴间隔。

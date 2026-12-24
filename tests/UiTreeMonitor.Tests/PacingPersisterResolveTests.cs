@@ -22,6 +22,40 @@ public class PacingPersisterResolveTests
     public void LoopRemainMs_ComputesPacingSleep(int intervalMs, double elapsedMs, double expected)
         => Assert.Equal(expected, RecordingTaskRunner.LoopRemainMs(intervalMs, elapsedMs), precision: 9);
 
+    // ==== 循环.周期 尖峰拆账（缝探针，2026-12-24）：10ms 档 CSV 拍距偶发 max 13 但分段埋点全干净 ====
+
+    [Fact]
+    public void LoopPeriodSpikeText_SplitsPeriodIntoChildSleepResidual()
+    {
+        // 13ms = 子步骤 0.7 + 补睡 9.3 + 残差 3.0（残差=环间隙，抢占/GC 载体所在）
+        var text = RecordingTaskRunner.LoopPeriodSpikeText(13, 10, 0.7, 9.3);
+        Assert.NotNull(text);
+        Assert.Contains("周期 13.0ms", text);
+        Assert.Contains("子步骤 0.7", text);
+        Assert.Contains("补睡 9.3", text);
+        Assert.Contains("残差 3.0ms", text);
+    }
+
+    [Theory]
+    [InlineData(10, 10)]      // 贴间隔：不触发
+    [InlineData(12, 10)]      // 恰在阈值（间隔+2）：不触发（时间戳量化 ±1ms 不该报警）
+    [InlineData(12.1, 10)]    // 刚过阈值：触发
+    [InlineData(51, 50)]      // 50ms 档同规则
+    public void LoopPeriodSpikeText_ThresholdAtIntervalPlus2(double periodMs, int intervalMs)
+        => Assert.Equal(periodMs > intervalMs + 2, RecordingTaskRunner.LoopPeriodSpikeText(periodMs, intervalMs, 0.7, 9.3) is not null);
+
+    [Fact]
+    public void LoopPeriodSpikeText_ContinueRound_ShowsNAAndExcludesChildFromResidual()
+    {
+        var text = RecordingTaskRunner.LoopPeriodSpikeText(13, 10, -1, 9.3);
+        Assert.Contains("子步骤 n/a", text);
+        Assert.Contains("残差 3.7ms", text); // childMs=-1 按 0 计入减项，不产出负残差
+    }
+
+    [Fact]
+    public void LoopPeriodSpikeText_NoInterval_UsesZeroFloor()
+        => Assert.Null(RecordingTaskRunner.LoopPeriodSpikeText(2, 0, 0.5, 0)); // interval≤0：地板 0+2
+
     // ==== 混合自旋尾窗（2026-12-24，方案A）：粗睡+尾段自旋贴周期 ====
 
     [Theory]
