@@ -60,6 +60,7 @@ public sealed class RecordingTaskRunner : IDisposable
     /// null 或通道为 null = 对应交互不可用（通知静默跳过；弹窗步骤按失败处理）。</summary>
     private readonly PlaybackUi? _ui;
     private readonly CancellationTokenSource _cts = new();
+    private ParallelBranchPool? _parallelPool; // 并行分支槽位线程池（一次 Run 一套，随任务终止回收）
     private Thread? _thread;
     private volatile TaskRunSnapshot _snapshot = new() { State = RecTaskRunState.Pending };
     private readonly ActionReplayer _replayer = new();
@@ -357,6 +358,8 @@ public sealed class RecordingTaskRunner : IDisposable
         //   访问 token，立刻 Dispose 会让它抛 ObjectDisposedException，被外层当成 Failed 记日志
         //   （表现为"点了停止却报失败"）。CancellationTokenSource 很轻，一次回放一个，随 GC 回收。
         try { _cts.Cancel(); } catch { /* 已释放 */ }
+        _parallelPool?.Dispose(); // 兜底：任务线程已死时的保险丝（Join 2s 超时，不阻断关闭）
+        _parallelPool = null;
         _replayer.Dispose();
     }
 
@@ -415,6 +418,8 @@ public sealed class RecordingTaskRunner : IDisposable
             Set(RecTaskRunState.Failed, "失败", error: ex.Message);
         }
         StopLocateVerifier(); // 全校验线程随任务终止（自然完成也停——过期条目不跨任务解析）
+        _parallelPool?.Dispose(); // 槽位工作线程随任务终止（跨 run 不复用：新 run 新池，WGC 会话每 run 重建一次=与串行同代价）
+        _parallelPool = null;
         // 项C：快速截图后台编码队列冲刷——完成/失败/停止三条出口都等余量落盘（帧已取到的不丢）
         if (!Uia.ShotPersister.FlushAll(TimeSpan.FromSeconds(10)))
             AppLog.Write("TASK", "截图后台落盘 10s 未清空队列，剩余帧由后台线程继续处理（不丢，详见 SHOT 日志）");
@@ -1437,50 +1442,48 @@ public sealed class RecordingTaskRunner : IDisposable
         var cancelled = false;
         var stopRequested = false; // 项5：分支内「停止任务」——先记账，全部分支结束后重抛（其余分支自然跑完）
         var parallelIndex = index; // ★ ref 参数不能在 lambda 里引用——并行期间 index 不会变（子步骤用各自 localIndex），取副本供失败明示用
-        var threads = new Thread[children.Count];
+
+        // L2 改版（20261224）：槽位线程池——同槽恒同一条长寿 STA 线程跨轮复用。旧实现每轮 new Thread
+        // 使子步骤 avg 0.61→3.07ms（5ms 档吃掉补睡余量丢 ~70 帧），且短命子 STA 线程建的 WGC 会话
+        // ≤30ms 即被 item.Closed 判死、每轮重建 24ms（复现环境崩到 184/5000）。
+        _parallelPool ??= new ParallelBranchPool(_cts.Token, Task.Name);
+        var outcomes = _parallelPool.RunAll(
+            children.Select(child => (Action)(() =>
+            {
+                var localIndex = 0; // 并行子线程各自记扁平序号，不共享 index（ref 参数不能跨线程共享）
+                ExecuteNode(child, flat, ref localIndex, round);
+            })).ToList());
+
         for (var i = 0; i < children.Count; i++)
         {
-            var child = children[i];
-            var slot = i; // for 循环变量是共享的——lambda 必须捕获槽位副本
-            threads[i] = new Thread(() =>
+            var outcome = outcomes[i];
+            switch (outcome.Status)
             {
-                try
-                {
-                    var localIndex = 0; // 并行子线程各自记扁平序号，不共享 index（ref 参数不能跨线程共享）
-                    ExecuteNode(child, flat, ref localIndex, round);
-                }
-                catch (OperationCanceledException) { cancelled = true; }
-                catch (StepSignalException sig)
-                {
-                    // 项5：并行分支是信号隔离边界——stop 只终止本分支（记 flag，Join 后重抛给任务级）；
+                case ParallelBranchPool.BranchStatus.Cancelled:
+                    cancelled = true;
+                    break;
+                case ParallelBranchPool.BranchStatus.Failed when outcome.Exception is StepSignalException sig:
+                    // 项5：并行分支是信号隔离边界——stop 只终止本分支（记 flag，全部分支结束后重抛给任务级）；
                     // break/continue 到这里=分支内无 循环/触发器 容器，按分支结束处理（文档负例：并行组内 break 只影响所在分支）。
                     if (sig.SignalKind == StepKinds.StopTask)
                     {
                         stopRequested = true;
-                        AppLog.Write("TASK", $"Parallel branch: 分支发出「停止任务」→ 本分支结束，等待其余分支结束后终止任务");
+                        AppLog.Write("TASK", "Parallel branch: 分支发出「停止任务」→ 本分支结束，等待其余分支结束后终止任务");
                     }
                     else
                         AppLog.Write("TASK", $"Parallel branch: 分支发出 {sig.SignalKind} → 分支内无循环容器，按分支结束处理");
-                }
-                catch (Exception ex)
-                {
-                    failures[slot] = ex.Message;
+                    break;
+                case ParallelBranchPool.BranchStatus.Failed:
+                    failures[i] = outcome.Error;
                     // ★ 状态明示（语义不变：其余分支照常跑完）：任一分支失败立即反映到状态栏，
                     //   否则失败分支已记"失败"、状态栏还显示"▶ 回放中"，无法区分"还在干活"和"失败后残留"。
                     var failedCount = failures.Count(f => f is not null);
                     Set(RecTaskRunState.Running,
                         $"⚠ {node.DisplayText}：{failedCount}/{children.Count} 个分支已失败，等待其余分支结束…",
                         index: parallelIndex, round: round, nodeId: node.Id);
-                }
-            })
-            {
-                IsBackground = true,
-                Name = $"{Task.Name}:parallel[{i + 1}/{children.Count}]",
-            };
-            threads[i].SetApartmentState(ApartmentState.STA); // UIA COM + PatternActionRunner 要求 STA
+                    break;
+            }
         }
-        foreach (var t in threads) t.Start();
-        foreach (var t in threads) t.Join(); // 子线程经取消令牌协作退出，Join 不会久等
 
         if (stopRequested)
             throw new StepSignalException(StepKinds.StopTask); // 项5：分支内 stop 在全部结束后重抛（先于取消检查——stop 是主动语义，按正常完成记账）
