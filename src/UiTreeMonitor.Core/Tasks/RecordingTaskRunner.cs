@@ -1449,12 +1449,15 @@ public sealed class RecordingTaskRunner : IDisposable
         // 使子步骤 avg 0.61→3.07ms（5ms 档吃掉补睡余量丢 ~70 帧），且短命子 STA 线程建的 WGC 会话
         // ≤30ms 即被 item.Closed 判死、每轮重建 24ms（复现环境崩到 184/5000）。
         _parallelPool ??= new ParallelBranchPool(_cts.Token, Task.Name);
-        var outcomes = _parallelPool.RunAll(
-            children.Select(child => (Action)(() =>
-            {
-                var localIndex = 0; // 并行子线程各自记扁平序号，不共享 index（ref 参数不能跨线程共享）
-                ExecuteNode(child, flat, ref localIndex, round);
-            })).ToList());
+        // 卡点③埋点（20261224）：RunAll 总耗跑在武装主线程（进按拍捕获），分支体跑在槽位线程（只进全局汇总）——
+        // 池往返 ≈ RunAll.avg − max(分支体.avg)（近似下界：max(avg) ≤ avg(max)，差值只会被低估不会高估）
+        var outcomes = Uia.ProfileProbe.Measure("并行.RunAll", () =>
+            _parallelPool.RunAll(
+                children.Select(child => (Action)(() =>
+                {
+                    var localIndex = 0; // 并行子线程各自记扁平序号，不共享 index（ref 参数不能跨线程共享）
+                    Uia.ProfileProbe.Measure("并行.分支体", () => ExecuteNode(child, flat, ref localIndex, round));
+                })).ToList()));
 
         for (var i = 0; i < children.Count; i++)
         {

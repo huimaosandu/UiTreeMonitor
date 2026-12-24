@@ -44,6 +44,14 @@ public static class ProfileProbe
         finally { AddMs(name, sw.Elapsed.TotalMilliseconds); }
     }
 
+    /// <summary>无返回值版：void 方法体也走段计时（卡点③埋点 2026-12-24 新增——此前 void 调用点只能手工 Stopwatch）。</summary>
+    public static void Measure(string name, Action action)
+    {
+        var sw = Stopwatch.StartNew();
+        try { action(); }
+        finally { AddMs(name, sw.Elapsed.TotalMilliseconds); }
+    }
+
     /// <summary>手工记账（call site 已有 Stopwatch 或需要包多语句时用）。整毫秒入参，兼容旧调用点。</summary>
     public static void Add(string name, long ms) => AddMs(name, ms);
 

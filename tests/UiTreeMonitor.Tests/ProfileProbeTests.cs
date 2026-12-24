@@ -36,6 +36,17 @@ public class ProfileProbeTests : IDisposable
     }
 
     [Fact]
+    public void Measure_VoidOverload_RecordsSample_AndPropagatesException()
+    {
+        ProfileProbe.Reset();
+        ProfileProbe.Measure("并行.分支体", () => Thread.Sleep(2)); // 正常路径：记进段
+        Assert.Throws<InvalidOperationException>(() =>
+            ProfileProbe.Measure("并行.分支体", () => throw new InvalidOperationException())); // 异常也记账（finally）
+        var summary = ProfileProbe.Summary();
+        Assert.Contains("并行.分支体: n=2", summary); // 异常样本不丢
+    }
+
+    [Fact]
     public void Spike_AtOrAboveThreshold_CountedInSummary()
     {
         ProfileProbe.Reset();
