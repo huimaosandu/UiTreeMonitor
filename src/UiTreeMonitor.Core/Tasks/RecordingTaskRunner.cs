@@ -605,7 +605,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 while (node.LoopHasMoreRounds(i, start))
                 {
                     _cts.Token.ThrowIfCancellationRequested();
-                    var roundStart = DateTime.Now;
+                    var roundSw = System.Diagnostics.Stopwatch.StartNew(); // 节拍基准：Stopwatch（DateTime.Now ±1ms 抖动出局）
                     var gc0 = GC.CollectionCount(0); var gc1 = GC.CollectionCount(1); var gc2 = GC.CollectionCount(2); // 3号埋伏：轮内 GC 差分基线
                     i++;
                     Set(RecTaskRunState.Running, $"{node.DisplayText} 第 {i} 轮", index: index, round: i, nodeId: node.Id);
@@ -628,29 +628,29 @@ public sealed class RecordingTaskRunner : IDisposable
                     if (broken) break;
                     // 3号埋伏（补证 1.1~1.25s 整进程停顿）：慢轮墙钟 + 轮内 GC 差分——
                     // 段位全干净但轮墙钟塌 → 停顿在段外；GCΔ 跳变=GC 嫌疑坐实，GCΔ=0=磁盘/调度嫌疑。
-                    var roundMs = (DateTime.Now - roundStart).TotalMilliseconds;
+                    var roundMs = roundSw.Elapsed.TotalMilliseconds;
                     // 阈值 60（2026-12-23 从 100 降档）：18:29 纯采样轮出现 94ms 拍洞但三套埋点全隐身
                     // （轮墙钟>100/埋点尖峰>50/补睡拉长+100 正好都不触发）——50-100ms 轮曾是观测盲区。
                     if (roundMs > 60)
                         AppLog.Write("PROF", $"轮墙钟 {i}: {roundMs:F0}ms GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2} 线程{Environment.CurrentManagedThreadId}");
                     if (node.LoopIntervalMs > 0 && node.LoopHasMoreRounds(i, start))
                     {
-                        var remain = LoopRemainMs(node.LoopIntervalMs, (DateTime.Now - roundStart).TotalMilliseconds);
+                        var remain = LoopRemainMs(node.LoopIntervalMs, roundSw.Elapsed.TotalMilliseconds);
                         if (remain > 0)
                         {
-                            var sleepStart = DateTime.Now;
-                            Sleep(remain);
-                            // 补睡拉长检测：Sleep 被拖过 40ms 以上=停顿发生在"两轮之间"（无任何段位覆盖的空窗）
-                            // （阈值 remain+40，2026-12-23 从 +100 降档——94ms 拍洞若含过睡须现形）
-                            var slept = (DateTime.Now - sleepStart).TotalMilliseconds;
-                            Uia.ProfileProbe.AddMs("循环.补睡", slept); // E5 埋点：真实睡眠时长（周期=工作+补睡，10ms 档大头嫌疑）
+                            var sleepStartMs = roundSw.Elapsed.TotalMilliseconds;
+                            LoopPacedWait(remain, ms => Sleep(ms), () => roundSw.Elapsed.TotalMilliseconds, LoopSpinTailMs);
+                            // 补睡拉长检测：实睡超应睡 40ms 以上=停顿发生在"两轮之间"（无任何段位覆盖的空窗）
+                            // （自旋尾窗后补睡贴 remain，此检测只剩"段外停顿"一个含义，阈值不变）
+                            var slept = roundSw.Elapsed.TotalMilliseconds - sleepStartMs;
+                            Uia.ProfileProbe.AddMs("循环.补睡", slept); // E5 埋点：真实补睡时长（周期=工作+补睡）
                             if (slept > remain + 40)
                                 AppLog.Write("PROF", $"补睡拉长 {i}: 应睡 {remain}ms 实睡 {slept:F0}ms（停顿在两轮之间空窗）GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2}");
                         }
                         else if (!slowWarned)
                         {
                             slowWarned = true;
-                            AppLog.Write("TASK", $"Loop pacing: 单轮工作 {(DateTime.Now - roundStart).TotalMilliseconds:F0}ms 已超间隔 {node.LoopIntervalMs}ms → 不补睡，实际周期=工作时长");
+                            AppLog.Write("TASK", $"Loop pacing: 单轮工作 {roundSw.Elapsed.TotalMilliseconds:F0}ms 已超间隔 {node.LoopIntervalMs}ms → 不补睡，实际周期=工作时长");
                         }
                     }
                 }
@@ -1812,6 +1812,30 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>节拍制补睡量（纯函数，便于单测）：周期−本轮已耗时（向上取整毫秒）；已超时=0（不补睡）。</summary>
     public static int LoopRemainMs(int intervalMs, double elapsedMs)
         => intervalMs <= 0 ? 0 : Math.Max(0, (int)Math.Ceiling(intervalMs - elapsedMs));
+
+    /// <summary>节拍补睡自旋尾窗（ms，运行时可调）：粗睡吃大头、尾窗内 Thread.Yield 自旋等齐 →
+    /// 吸收 Sleep 粒度过冲（2026-12-24 实测 Sleep(9) 实睡 ~10.07ms，+1.3ms），采样周期贴间隔。
+    /// 0=退回纯 Sleep 旧行为；50ms+ 档过冲无感可设 0 省自旋；remain≤尾窗时自适应为纯自旋。</summary>
+    public static double LoopSpinTailMs { get; set; } = 2.0;
+
+    /// <summary>补睡拆分（纯函数，便于单测）：尾窗=min(spinTail, remain) 自适应（小周期档全自旋，
+    /// Sleep(≤2ms) 粒度过冲反比正睡还大）；粗睡量=remain−尾窗（截断毫秒，余量由自旋环兜底）。</summary>
+    public static (int CoarseSleepMs, double SpinTailMs) LoopSplitSleep(double remainMs, double spinTailMs)
+    {
+        var tail = Math.Min(spinTailMs, remainMs);
+        return (Math.Max(0, (int)(remainMs - tail)), tail);
+    }
+
+    /// <summary>节拍补睡（混合自旋，方案A）：先粗睡，再 Yield 自旋到 deadline=补睡起点+remain（轮首对齐）。
+    /// 粗睡的粒度过冲由 deadline 判定吸收——自旋环见钟过线即退，实睡时长贴 remain（±调度残差微秒级）。</summary>
+    public static void LoopPacedWait(double remainMs, Action<int> coarseSleep, Func<double> elapsedMs,
+        double spinTailMs)
+    {
+        var deadline = elapsedMs() + remainMs;
+        var (coarse, _) = LoopSplitSleep(remainMs, spinTailMs);
+        if (coarse > 0) coarseSleep(coarse);
+        while (elapsedMs() < deadline) System.Threading.Thread.Yield();
+    }
 
     /// <summary>循环目标文案（项11 {loopTarget}）：count=轮数 / duration=毫秒 / deadline=截至时刻。</summary>
     private static string LoopTargetText(StepNode node) => node.LoopEndMode switch

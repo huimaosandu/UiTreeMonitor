@@ -22,6 +22,55 @@ public class PacingPersisterResolveTests
     public void LoopRemainMs_ComputesPacingSleep(int intervalMs, double elapsedMs, int expected)
         => Assert.Equal(expected, RecordingTaskRunner.LoopRemainMs(intervalMs, elapsedMs));
 
+    // ==== 混合自旋尾窗（2026-12-24，方案A）：粗睡+尾段自旋贴周期 ====
+
+    [Theory]
+    [InlineData(20, 2, 18, 2)]     // 常规：粗睡 remain−尾窗，尾窗自旋
+    [InlineData(1, 2, 0, 1)]       // remain≤尾窗：全自旋（不粗睡——Sleep(≤2) 粒度过冲反而更大）
+    [InlineData(0.5, 2, 0, 0.5)]   // 自适应 min(尾窗, remain)
+    [InlineData(8.7, 0, 8, 0)]     // 尾窗=0：退回纯 Sleep 旧行为（尾窗截断由自旋环兜底）
+    [InlineData(2, 2, 0, 2)]       // remain=尾窗：纯自旋边界
+    public void LoopSplitSleep_AdaptiveTail(double remainMs, double spinTailMs, int coarse, double tail)
+    {
+        var (coarseMs, tailMs) = RecordingTaskRunner.LoopSplitSleep(remainMs, spinTailMs);
+        Assert.Equal(coarse, coarseMs);
+        Assert.Equal(tail, tailMs);
+    }
+
+    [Fact]
+    public void LoopPacedWait_CoarseThenSpinUntilDeadline()
+    {
+        // 假钟（队列供给读数，无时序抖动）：deadline=0+10=10；粗睡 8 后钟到 8 → 自旋两拍到 10 退出
+        var reads = new Queue<double>(new[] { 0.0, 8.0, 8.5, 9.5, 10.0 });
+        var sleepArg = -1;
+        RecordingTaskRunner.LoopPacedWait(remainMs: 10, coarseSleep: ms => sleepArg = ms,
+            elapsedMs: () => reads.Dequeue(), spinTailMs: 2);
+        Assert.Equal(8, sleepArg); // 粗睡量 = remain − 尾窗
+        Assert.Empty(reads);       // 自旋环恰在 deadline 退出（不多读）
+    }
+
+    [Fact]
+    public void LoopPacedWait_PureSpinWhenRemainWithinTail()
+    {
+        var reads = new Queue<double>(new[] { 0.0, 0.5, 1.0 });
+        var sleepArg = -1;
+        RecordingTaskRunner.LoopPacedWait(remainMs: 1, coarseSleep: ms => sleepArg = ms,
+            elapsedMs: () => reads.Dequeue(), spinTailMs: 2);
+        Assert.Equal(-1, sleepArg); // 未粗睡
+        Assert.Empty(reads);
+    }
+
+    [Fact]
+    public void LoopPacedWait_RealClock_LandsOnDeadline()
+    {
+        // 真钟冒烟：remain 30 / 尾窗 2 → 总补睡落 [28, 35]（自旋贴 deadline，不再有 Sleep 粒度正偏差）
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        RecordingTaskRunner.LoopPacedWait(remainMs: 30, coarseSleep: ms => Thread.Sleep(ms),
+            elapsedMs: () => sw.Elapsed.TotalMilliseconds, spinTailMs: 2);
+        var slept = sw.Elapsed.TotalMilliseconds;
+        Assert.InRange(slept, 28, 35);
+    }
+
     // ==== 项B：读路径定位 TTL 缓存 ====
 
     /// <summary>同步等待回放到终态（Runner 跑在后台 STA 线程）。</summary>
