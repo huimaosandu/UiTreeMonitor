@@ -165,6 +165,39 @@
 - **决定性实验**：spec **故意钉死 pid=30480**（实际面板 pid=34724）重放——470 样本 avg 10.63 / med 10.0 / p95 13 / max 39ms；**截图 94 张 ≈ 470/5** 全部成功；日志零宿主窗失败行。pid 已确证退出截图链路。
 - **未覆盖（如实）**：区域拷贝路线（CaptureRegion）在回放元素截图里已不可达（宿主未确定即 fail-closed），独立 CaptureRegion 入口（如有）未审；多显示器/窗口跨屏场景未测。
 
+## 2026-12-24 WGC 快路产品化（完成）——截图步热路径换 WGC，PrintWindow fail-closed 降级
+
+- **改动范围（立项对照物=docs/截图路线方案-20261224.md 附录 + 用户确认的实施契约）**：
+  - 新模块 `src/UiTreeMonitor.Core/Uia/WgcFrameSource.cs`：per-hwnd 会话缓存 / staging 读回 / 池空复用上一帧 / item.Closed 熔断 / 尺寸变化 Recreate / DWM ExtendedFrameBounds 帧原点
+  - `ScreenCapture.CaptureWindowFrame`：WGC 优先，失败降级 PrintWindow（契约不变，降级可观测）
+  - TFM：Core/App/Hosting/Scheduler/Persistence 升 net8.0-windows10.0.22621.0（WGC 投影所需）
+  - Vortice.Direct3D11 依赖（typed D3D staging copy——裸 vtable 有 AV 前科，禁用）
+- **留痕骨架**：`## 测试记录` / `## 过程留痕` 待实跑后补回执。
+- **测试记录（2026-12-24 实机闭环）**：
+  - **单测**：`dotnet test` 314/314 全绿（WarmupEnabled 默认关=零硬件副作用；全量跑偶发 1-2 个时序敏感测试失败为环境级 flaky，失败名每轮不同、隔离 3×全绿，非本改动——HEAD 基线对照因陈旧 obj 污染两次假错（CS0103 StepTreeOps）无法完成，如实放弃基线）。
+  - **完成标准**：①日志含"WGC 会话建立"行 + 埋点 截图.WGC建会话/读回/取帧；②截图 PNG 内容正确（非黑非错位）；③任务全程零降级；④10ms 档周期改善。
+  - **命令/回执**（A2解耦验证.json，duration 5000ms / interval 10ms / beat 1，logs/20261224_153024.log）：
+    - `15:31:19 [SHOT] WGC 会话建立: hwnd=7872284 帧 722x412（82ms 含首帧读回）`——建会话 82ms 一次性预热成本，由 WarmupLoopLocates 预热承担，热路径零摊派。
+    - `截图.WGC段: n=451 avg=0.06ms p95=1.0 max=2.0`——整段（对比 PrintWindow 时代取帧 avg 8.55ms/p95 17）；`截图.WGC取帧 n=451 avg=0.02ms`（drain 取最新帧）；`截图.WGC读回 n=47 avg=0.19ms`（仅内容变化的 47/451 拍做 GPU→CPU 读回，其余复用 _lastFull）；`截图.取帧墙钟 avg=0.22ms`。
+    - **零降级**：`grep "截图.PrintWindow|降级"` 命中 0 次，451/451 拍全走 WGC。
+    - **PNG 内容**：img-*.png 170x32 mean RGB (236,236,236)=浅灰面板内容（非黑非错位，ExtendedFrameBounds 原点裁剪契约实机成立）。
+    - **周期**：`Loop finished: 451/5000 rounds (平均周期 11ms)`，补睡 avg 8.27ms=周期大头在补睡（取帧+读值合计 ~2.8ms），PrintWindow 时代取帧一项就 8.55ms 数学不可达的 10ms 档现已贴极限。
+    - 尖峰 3 发：定位.元素包装 105ms（首拍包装）/ WGC建会话 82ms（预热）/ 监控.定位+读值 53ms——均为首拍/偶发，非取帧链。
+  - **publish**：publish.ps1 exit 0，dist\UiTreeMonitor.exe 76.8MB（旧 73MB，+Vortice/WinRT 投影增量）。
+- **失败项与处理**：首次 publish 失败 `StepEditDialog.xaml(433,76) MC3089 GroupBox 双子级`——**归因改判（E0+E3）**：该 XAML 无未提交改动（预存前端改动已在 f347dbe 提交），文件 XML 良构、三处 GroupBox 均单子级结构完好；原样重跑 publish 成功 → 陈旧 obj/_wpftmp 污染假错（与基线对照 CS0103 假错同源），非代码缺陷。置信度高（重跑即过的对照证据）。
+- **过程留痕（分级结论）**：对照 docs/截图路线方案 附录产品化清单（L2 对照物，本仓库无 charter/architecture.md——既有留痕体系 docs/*方案*+test-log 承载，跳过说明同前案）；不新增横切规则；charter 不存在（L1 不适用）。结论：本层（L3）直接做。POC 证据：_probe/wgc_poc（Q1-Q7 全通过，遮挡免疫 Q7 实测、帧原点=ExtendedFrameBounds 实测）。
+- **自检三列**：
+  | # | 检查项 | 结论与证据 |
+  |---|---|---|
+  | 1 | 服务主线/走契约 | WGC 快路=截图路线方案附录钦定路线；CaptureWindowFrame 契约七字段不变（降级分支逐字段保留）ScreenCapture.cs:159 |
+  | 2 | 测试先于实现/见过红 | POC Q1-Q7 先行（_probe/wgc_poc）；单测 314 全绿含"WGC 关→降级"分支（WarmupEnabled 默认关） |
+  | 3 | 边界清单 | 最小化 fail-closed（MinimizedReason 预检+池空复用禁旧帧）；尺寸变化 Recreate；item.Closed 熔断；MaxSessions=4 淘汰；WGC 不可用机器走降级 |
+  | 4 | bug 复现测试 | 无新 bug 修复；MC3089 假错=构建产物污染非代码，重跑对照即证 |
+  | 5 | 新需求五道判断 | 非新需求——用户拍板的立项内实施；分级结论见上 |
+  | 6 | 主线回写/测试落盘 | 本条目即落盘；docs/截图路线方案 附录同步产品化状态 |
+  | 7 | 立项效果验收/失败项声明 | 完成标准①-④全过（回执见上）；未覆盖：多显示器/窗口跨屏、长跑会话泄漏、非面板目标窗（Electron 等）未专项验证；高风险复核（发布物改动）待另会话 |
+- **未覆盖（如实）**：WGC 失败→降级路径实机未触发（本机 WGC 全程可用）；多开>4 窗口淘汰策略未实测；降级节流日志（同 hwnd 同原因 5s 一行）未实机观测。
+
 ## 2026-12-24 步骤编辑器改进（分支 feature/trigger-ui-step-reorder，不并入 main 待用户验收）
 
 - **需求四条（用户 2026-12-24）**：①触发器编辑弹窗可读性/结构化差→重设计；②选中步骤支持 ↑↓ 键上下移动；③右键菜单加"移出上层循环/…"；④已有触发器后删"插入定时器"入口（用户明确指示），条件判断是否可删=评估后答复。

@@ -126,6 +126,28 @@ public sealed class RecordingTaskRunner : IDisposable
                 AppLog.Write("TASK", $"定位预热跳过（best-effort）: {ex.Message}");
             }
         }
+
+        // WGC 会话预热（2026-12-24 快路立项）：循环内截图步的宿主窗先建捕获会话（建会话+首帧读回
+        // ~50-100ms 不吃首轮节拍）；best-effort 失败静默（真拍按降级路径走，fail-closed 不变）。
+        Uia.WgcFrameSource.WarmupDevice();
+        foreach (var spec in node.Children
+            .Where(c => c.Kind == StepKinds.Screenshot && !string.IsNullOrEmpty(c.ScreenshotSpec))
+            .Select(c => c.ScreenshotSpec!)
+            .Distinct())
+        {
+            try
+            {
+                var located = ResolveForReadLocated(spec);
+                var el = located?.Elem;
+                var hwnd = el is null ? IntPtr.Zero : TryNativeWindow(el);
+                if (hwnd == IntPtr.Zero) hwnd = located?.HostHwnd ?? IntPtr.Zero;
+                if (hwnd != IntPtr.Zero) Uia.WgcFrameSource.WarmupSession(hwnd);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("TASK", $"WGC 会话预热跳过（best-effort）: {ex.Message}");
+            }
+        }
     }
 
     /// <summary>旧签名兼容：只要包装元素（无活读需求的调用点：存在性检查等）。</summary>

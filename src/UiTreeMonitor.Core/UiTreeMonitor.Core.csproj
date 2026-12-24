@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- net8.0-windows10.0.22621.0（2026-12-24 WGC 快路立项）：Windows.Graphics.Capture 投影所需；
+         SupportedOSPlatformVersion 缺省=TFM，即运行时要求 Win11 22621+（WGC 不可用的机器走 PrintWindow 降级路径） -->
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <!-- 截图步骤（ScreenCapture: Graphics.CopyFromScreen/SystemInformation）需要 System.Drawing 完整栈 -->
@@ -11,6 +13,8 @@
 
   <ItemGroup>
     <PackageReference Include="Axe.Windows" Version="2.4.2" />
+    <!-- WGC GPU→CPU staging 读回（WgcFrameSource）：typed COM 调用——裸 vtable 槽位调用有 AV 前科，禁用 -->
+    <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
   </ItemGroup>
 
   <!-- UIAutomation COM interop（与官方 accessibility-insights-windows 同款程序集，本地副本保证可移植） -->

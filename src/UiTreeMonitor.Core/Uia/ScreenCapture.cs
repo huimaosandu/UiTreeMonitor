@@ -150,10 +150,12 @@ public static class ScreenCapture
         public void Dispose() => Shot.Dispose();
     }
 
-    /// <summary>内联取帧段：预检（句柄/最小化/矩形越界）+建文件名+PrintWindow 整窗离屏+按元素矩形裁剪。
+    /// <summary>内联取帧段：预检（句柄/最小化/矩形越界）+建文件名+取帧+按元素矩形裁剪。
     /// 零相位差契约段——同步截图槽必须在监控线程内、值读出后立即调用，像素才是"该拍时刻"的；
     /// 验黑判定与 PNG 编码/写盘不在此段（无时序契约），交 PersistFrame 在后台执行。
-    /// 失败返回 (null, 原因)，语义与 CaptureWindow 的失败分支一致。</summary>
+    /// 失败返回 (null, 原因)，语义与 CaptureWindow 的失败分支一致。
+    /// 取帧路线（2026-12-24 WGC 快路立项）：WGC 优先（读回实测 2-3.5ms，遮挡免疫/最新帧语义见
+    /// WgcFrameSource 头注），任何失败降级 PrintWindow（契约不变，降级原因 WgcFrameSource 节流记日志）。</summary>
     public static (CaptureFrame? Frame, string Reason) CaptureWindowFrame(IntPtr hwnd, Rectangle elementRect, string dir, string prefix = "img", string fileName = "")
     {
         try
@@ -169,13 +171,22 @@ public static class ScreenCapture
                 return (null, iconicMsg);
 
             var winRect = Rectangle.FromLTRB(win.Left, win.Top, win.Right, win.Bottom);
-            var crop = new Rectangle(elementRect.X - winRect.X, elementRect.Y - winRect.Y, elementRect.Width, elementRect.Height);
             if (!winRect.Contains(elementRect))
                 return (null, $"元素矩形超出目标窗口范围（元素 {elementRect.Left},{elementRect.Top} {elementRect.Width}x{elementRect.Height} / 窗口 {winRect.Left},{winRect.Top} {winRect.Width}x{winRect.Height}），句柄可能与元素不匹配");
 
             var name = BuildFileName(prefix, fileName);
             Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, name);
 
+            // WGC 快路：帧(0,0)=ExtendedFrameBounds 原点，元素矩形直接减原点裁剪（无 GetWindowRect 阴影带）
+            var wgcSw = System.Diagnostics.Stopwatch.StartNew();
+            if (WgcFrameSource.TryGetElementBitmap(hwnd, elementRect, out var wgcShot, out var wgcReason))
+            {
+                ProfileProbe.Add("截图.WGC段", wgcSw.ElapsedMilliseconds);
+                return (new CaptureFrame(wgcShot, file, DateTime.Now), "");
+            }
+
+            // 降级：PrintWindow 现有路线（逐字段不变）
             lock (_canvasGate)
             {
                 EnsureCanvas(winRect.Width, winRect.Height);
@@ -193,9 +204,10 @@ public static class ScreenCapture
                 }
 
                 var cl = System.Diagnostics.Stopwatch.StartNew();
+                var crop = new Rectangle(elementRect.X - winRect.X, elementRect.Y - winRect.Y, elementRect.Width, elementRect.Height);
                 var shot = _canvasBmp!.Clone(crop, PixelFormat.Format32bppArgb);
                 ProfileProbe.Add("截图.Clone", cl.ElapsedMilliseconds);
-                return (new CaptureFrame(shot, Path.Combine(dir, name), DateTime.Now), "");
+                return (new CaptureFrame(shot, file, DateTime.Now), "");
             }
         }
         catch (Exception ex)
