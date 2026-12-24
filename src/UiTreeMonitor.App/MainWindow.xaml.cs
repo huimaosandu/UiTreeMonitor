@@ -529,7 +529,11 @@ public partial class MainWindow : Window
         entry.Runner?.Dispose();
         // 元素解析复用录制面板注入的 resolver（spec → A11yElement，回放线程 STA 调用）
         var resolver = RecordingPanel.ResolveElement ?? (_ => (Axe.Windows.Core.Bases.A11yElement?)null);
-        var runner = new Core.Tasks.RecordingTaskRunner(entry.Task, resolver, BuildPlaybackUi(taskName: entry.Name));
+        // ★ locatedResolver 必须与面板播放同源注入（20261224 实踩：右键/热键启动漏传 → 定位缓存 B 方案
+        //   退化为无徽章无宿主窗包装 → 截图步 HostHwnd 恒零（Qt alien 控件 NativeWindowHandle=0）→
+        //   宿主未确定 fail-closed 必炸；同任务经面板播放正常——两入口不等价=修复没沿共享契约落地）。
+        var runner = new Core.Tasks.RecordingTaskRunner(entry.Task, resolver, BuildPlaybackUi(taskName: entry.Name),
+            locatedResolver: RecordingPanel.ResolveElementLocated);
         runner.StateChanged += snap => Dispatcher.BeginInvoke(() =>
         {
             RefreshRecTaskStates();
