@@ -37,7 +37,8 @@ public partial class StepEditDialog : Window
 
         WireVarCombos();
 
-        // ★ 标题必须标识"编辑的是哪一步"：种类 + 序号 + 显示名（含 emoji），窗口标题与头部一致
+        // ★ 标题必须标识"编辑的是哪一步"：头部=种类 + 序号 + 显示名全文；
+        // 窗口标题栏只留短标题（动词+种类+序号）——与头部一字不差会把头部文字整行重复一遍
         var kindText = node.Kind switch
         {
             StepKinds.Loop => "循环体",
@@ -59,7 +60,7 @@ public partial class StepEditDialog : Window
         var verb = isNew ? "新增" : "编辑";
         var at = position.Length > 0 ? $"（第 {position} 步）" : "";
         TxtTitle.Text = $"{verb}{kindText}{at} · {node.DisplayText}";
-        Title = TxtTitle.Text;
+        Title = $"{verb}{kindText}{at}";
         // 副标题=该类步骤的执行语义（第一眼就知道这步是干什么的）
         TxtSubtitle.Text = node.Kind switch
         {

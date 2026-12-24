@@ -2566,10 +2566,18 @@ public partial class RecordingPanel : UserControl
             }
     }
 
-    /// <summary>Tab：把多选（或单选）步骤批量移入上方最近的循环/触发器容器；
+    /// <summary>↑↓：上下移动选中步骤（用户指定直按方向键=移动；Shift 多选/删除不受影响）。
+    /// Tab：把多选（或单选）步骤批量移入上方最近的循环/触发器容器；
     /// Del：删除多选（或单选）步骤——直接删无确认弹窗（项4 用户拍板；右键菜单删除保留确认）。</summary>
     private void TvSteps_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (e.Key is System.Windows.Input.Key.Up or System.Windows.Input.Key.Down)
+        {
+            if (_selectedVm is null) return;
+            e.Handled = true;
+            MoveSelected(e.Key == System.Windows.Input.Key.Up ? -1 : 1);
+            return;
+        }
         if (e.Key == System.Windows.Input.Key.Tab)
         {
             var targets = MultiOrSingleNodes();
@@ -2659,6 +2667,7 @@ public partial class RecordingPanel : UserControl
         MenuMoveUp.Visibility = vis;
         MenuMoveDown.Visibility = vis;
         MenuMoveInto.Visibility = vis;
+        MenuMoveOut.Visibility = vis;
         SepStepC.Visibility = vis;
         MenuToggleEnabled.Visibility = vis;
         MenuDeleteStep.Visibility = vis;
@@ -2730,8 +2739,6 @@ public partial class RecordingPanel : UserControl
     {
         var (list, index) = ResolveInsertPosition();
         var node = new StepNode { Kind = kind };
-        if (kind == StepKinds.Timer)
-            node.TriggerAt = DateTime.Now.AddHours(1); // 默认 1 小时后
         list.Insert(index, node);
 
         // 新控制节点立即弹编辑（循环/延时/定时可改默认值；取消=放弃插入）
@@ -2866,7 +2873,6 @@ public partial class RecordingPanel : UserControl
 
     private void MenuInsertLoop_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Loop);
     private void MenuInsertDelay_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Delay);
-    private void MenuInsertTimer_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Timer);
     private void MenuInsertNotification_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Notification);
     private void MenuInsertPrompt_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Prompt);
     private void MenuInsertCalc_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Calc);
@@ -3098,12 +3104,27 @@ public partial class RecordingPanel : UserControl
     private void MoveSelected(int delta)
     {
         if (_selectedVm is null) return;
-        var list = FindParentList(_selectedVm.Node, _steps, out var idx);
-        if (list is null) return;
-        var target = idx + delta;
-        if (target < 0 || target >= list.Count) return;
-        (list[idx], list[target]) = (list[target], list[idx]);
+        var node = _selectedVm.Node;
+        if (!StepTreeOps.Move(_steps, node, delta)) return;
         RefreshTree();
+        RestoreSelection(node); // ↑↓ 连续移动不丢选中
+    }
+
+    /// <summary>RefreshTree 重建后恢复某节点的选中并滚到可视区。</summary>
+    private void RestoreSelection(StepNode node)
+    {
+        if (!_vmById.TryGetValue(node.Id, out var vm)) return;
+        _selectedVm = vm;
+        try
+        {
+            TvSteps.UpdateLayout();
+            if (FindItemContainer(TvSteps, vm) is { } tvi)
+            {
+                tvi.IsSelected = true;
+                tvi.BringIntoView();
+            }
+        }
+        catch { /* 容器未生成（虚拟化）时忽略 */ }
     }
 
     /// <summary>把选中（或多选）步骤移入各自上方最近的循环/触发器容器（右键与 Tab 键共用；保持原有顺序）。</summary>
@@ -3127,24 +3148,13 @@ public partial class RecordingPanel : UserControl
         int moved = 0, blocked = 0, fastSwitched = 0;
         foreach (var node in nodes)
         {
-            var list = FindParentList(node, _steps, out var idx);
-            if (list is null) { blocked++; continue; }
-            for (int i = idx - 1; i >= 0; i--)
+            var wasFast = node.ScreenshotFastMode;
+            if (StepTreeOps.MoveIntoNearestContainer(_steps, node))
             {
-                if (list[i].Kind is StepKinds.Loop or StepKinds.Trigger or StepKinds.Parallel or StepKinds.Condition && !IsDescendantOrSelf(list[i], node))
-                {
-                    list.RemoveAt(idx);
-                    // 项3：截图步移入并行组默认切快速捕获（跳过高亮+延时，与监控同拍）；可右键编辑取消
-                    if (list[i].Kind == StepKinds.Parallel && node.Kind == StepKinds.Screenshot && !node.ScreenshotFastMode)
-                    {
-                        node.ScreenshotFastMode = true;
-                        fastSwitched++;
-                    }
-                    list[i].Children.Add(node);
-                    moved++;
-                    break;
-                }
+                moved++;
+                if (node.ScreenshotFastMode && !wasFast) fastSwitched++;
             }
+            else blocked++;
         }
         RefreshTree();
         TxtStatus.Text = moved > 0
@@ -3152,13 +3162,22 @@ public partial class RecordingPanel : UserControl
             : "上方没有循环/条件判断/并行组/触发器容器";
     }
 
-    /// <summary>candidate 是否为 node 自身或其子孙（防把容器移进自己的子树）。</summary>
-    private static bool IsDescendantOrSelf(StepNode candidate, StepNode node)
+    /// <summary>把选中（或多选）步骤移出各自父容器，插到容器之后（"移入上方容器"的反向操作）。</summary>
+    private void MenuMoveOutContainer_Click(object sender, RoutedEventArgs e) => MoveNodesOutOfContainer(MultiOrSingleNodes());
+
+    private void MoveNodesOutOfContainer(List<StepNode> nodes)
     {
-        if (ReferenceEquals(candidate, node)) return true;
-        foreach (var c in node.Children)
-            if (IsDescendantOrSelf(candidate, c)) return true;
-        return false;
+        if (nodes.Count == 0) return;
+        int moved = 0, blocked = 0;
+        foreach (var node in nodes)
+        {
+            if (StepTreeOps.MoveOutOfContainer(_steps, node)) moved++;
+            else blocked++;
+        }
+        RefreshTree();
+        TxtStatus.Text = moved > 0
+            ? $"已把 {moved} 个步骤移出上层容器（插到容器之后）{(blocked > 0 ? $"（{blocked} 个已在根级，无需移出）" : "")}"
+            : "选中步骤不在容器内（根级无需移出）";
     }
 
     private void MenuToggleEnabled_Click(object sender, RoutedEventArgs e)

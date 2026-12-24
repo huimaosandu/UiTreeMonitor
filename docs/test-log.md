@@ -164,3 +164,9 @@
 - **修复**（commit eb3f69d，300 测试全绿）：`LocatedElement.HostHwnd`（FindLocatedByPathSig 命中即挂 hwnd，随定位缓存走，换窗随 rid 徽章死亡一起失效重定位=新鲜度不变）；ExecuteScreenshot 宿主链 NativeWindowHandle → HostHwnd，未确定一律 fail-closed（不退屏幕拷贝）；`TryHostWindowByPid` 删除。窗口大小检验本就在 CaptureWindowFrame（元素矩形⊂窗口矩形）承担。
 - **决定性实验**：spec **故意钉死 pid=30480**（实际面板 pid=34724）重放——470 样本 avg 10.63 / med 10.0 / p95 13 / max 39ms；**截图 94 张 ≈ 470/5** 全部成功；日志零宿主窗失败行。pid 已确证退出截图链路。
 - **未覆盖（如实）**：区域拷贝路线（CaptureRegion）在回放元素截图里已不可达（宿主未确定即 fail-closed），独立 CaptureRegion 入口（如有）未审；多显示器/窗口跨屏场景未测。
+
+## 2026-12-24 步骤编辑器改进（分支 feature/trigger-ui-step-reorder，不并入 main 待用户验收）
+
+- **需求四条（用户 2026-12-24）**：①触发器编辑弹窗可读性/结构化差→重设计；②选中步骤支持 ↑↓ 键上下移动；③右键菜单加"移出上层循环/…"；④已有触发器后删"插入定时器"入口（用户明确指示），条件判断是否可删=评估后答复。
+- **过程留痕（分级结论）**：本仓库无 charter/architecture.md（既有留痕体系承载，跳过说明同前案）；改动=编辑器 UI 交互 + Core 纯函数（步骤树移动操作抽 StepTreeOps），不动运行引擎契约、不加横切规则 → 本层（L3）做。删除范围只限"插入入口"，StepKinds.Timer 运行引擎支持保留（旧任务兼容，与旧版元素触发器同先例）。
+- **留痕骨架**：`## 测试记录` 待实跑后补回执。

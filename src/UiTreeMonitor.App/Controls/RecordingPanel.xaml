@@ -183,8 +183,6 @@
                     <MenuItem Header="🔁 插入循环体（嵌套）" Click="MenuInsertLoop_Click"
                               ToolTip="插入到选中步骤下方（未选中=根级末尾）；Shift 多选行后按 Tab 可把步骤移入"/>
                     <MenuItem Header="⏱ 插入延时" Click="MenuInsertDelay_Click"/>
-                    <MenuItem Header="⏰ 插入定时器" Click="MenuInsertTimer_Click"
-                              ToolTip="运行到此步时等待到指定年月日时分秒再继续"/>
                     <MenuItem Header="🔔 插入通知（Windows 弹窗通知）" Click="MenuInsertNotification_Click"
                               ToolTip="运行到此步时右下角弹通知（默认 3 秒自动关闭，0=常驻；文案可自定义，支持 {变量} 传参），任务继续不等待"/>
                     <MenuItem Header="💬 插入弹窗（用户确认/输入）" Click="MenuInsertPrompt_Click"
@@ -207,6 +205,8 @@
                     <MenuItem Header="⬇ 下移" x:Name="MenuMoveDown" Click="MenuMoveDown_Click"/>
                     <MenuItem Header="📂 移入上方循环/条件/并行组/触发器" x:Name="MenuMoveInto" Click="MenuMoveIntoContainer_Click"
                               ToolTip="把选中步骤移动到其上方最近的 循环/条件判断/并行组/触发器 容器内"/>
+                    <MenuItem Header="📤 移出上层循环/条件/并行组/触发器" x:Name="MenuMoveOut" Click="MenuMoveOutContainer_Click"
+                              ToolTip="把选中步骤移出其父容器，插到容器之后（与移入反向；根级步骤无需移出）"/>
                     <Separator x:Name="SepStepC"/>
                     <MenuItem Header="🚦 启用/禁用" x:Name="MenuToggleEnabled" Click="MenuToggleEnabled_Click"/>
                     <MenuItem Header="🗑 删除" x:Name="MenuDeleteStep" Click="MenuDeleteStep_Click"
