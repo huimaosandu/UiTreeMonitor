@@ -16,7 +16,8 @@ public static class ProfileProbe
 {
     /// <summary>尖峰阈值：超过即即时记一行（塌方段是 300-1500ms，50ms 阈值足够分辨且 20fps 健康轮不触发）。</summary>
     public const int SpikeMs = 50;
-    private sealed class Seg { public readonly object Gate = new(); public readonly List<long> Samples = new(); }
+    // 亚毫秒段位（2026-12-24 10ms 档拆解）：样本存 double ms——旧 long 整毫秒会把 0.x ms 段全吞成 0
+    private sealed class Seg { public readonly object Gate = new(); public readonly List<double> Samples = new(); }
     private static readonly ConcurrentDictionary<string, Seg> Segs = new();
 
     /// <summary>包一层计时：action 执行毫秒数计入 name 段（原样返回结果，异常也记账）。</summary>
@@ -24,32 +25,35 @@ public static class ProfileProbe
     {
         var sw = Stopwatch.StartNew();
         try { return action(); }
-        finally { Add(name, sw.ElapsedMilliseconds); }
+        finally { AddMs(name, sw.Elapsed.TotalMilliseconds); }
     }
 
-    /// <summary>手工记账（call site 已有 Stopwatch 或需要包多语句时用）。</summary>
-    public static void Add(string name, long ms)
+    /// <summary>手工记账（call site 已有 Stopwatch 或需要包多语句时用）。整毫秒入参，兼容旧调用点。</summary>
+    public static void Add(string name, long ms) => AddMs(name, ms);
+
+    /// <summary>手工记账（亚毫秒精度：Stopwatch.Elapsed.TotalMilliseconds 直入）。</summary>
+    public static void AddMs(string name, double ms)
     {
         var seg = Segs.GetOrAdd(name, _ => new Seg());
         lock (seg.Gate) seg.Samples.Add(ms);
         if (ms >= SpikeMs)
-            AppLog.Write("TASK", $"埋点尖峰: {name} = {ms}ms（线程 {Environment.CurrentManagedThreadId}）");
+            AppLog.Write("TASK", $"埋点尖峰: {name} = {ms:F0}ms（线程 {Environment.CurrentManagedThreadId}）");
     }
 
-    /// <summary>任务终态汇总：各段 count/avg/p95/max/尖峰数。无样本返回空串。</summary>
+    /// <summary>任务终态汇总：各段 count/avg/p95/max/尖峰数（avg 两位小数分辨亚毫秒段）。无样本返回空串。</summary>
     public static string Summary()
     {
         var lines = new List<string>();
         foreach (var kv in Segs.OrderBy(k => k.Key))
         {
-            List<long> s;
-            lock (kv.Value.Gate) s = new List<long>(kv.Value.Samples);
+            List<double> s;
+            lock (kv.Value.Gate) s = new List<double>(kv.Value.Samples);
             if (s.Count == 0) continue;
             s.Sort();
             var n = s.Count;
             var p95 = s[Math.Min(n - 1, (int)(0.95 * n))];
             var spikes = s.Count(v => v >= SpikeMs);
-            lines.Add($"{kv.Key}: n={n} avg={s.Average():F1}ms p95={p95}ms max={s[n - 1]}ms 尖峰{spikes}");
+            lines.Add($"{kv.Key}: n={n} avg={s.Average():F2}ms p95={p95:F1}ms max={s[n - 1]:F1}ms 尖峰{spikes}");
         }
         return string.Join(" | ", lines);
     }

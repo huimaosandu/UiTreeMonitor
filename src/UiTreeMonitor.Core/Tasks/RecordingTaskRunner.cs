@@ -611,8 +611,10 @@ public sealed class RecordingTaskRunner : IDisposable
                     Set(RecTaskRunState.Running, $"{node.DisplayText} 第 {i} 轮", index: index, round: i, nodeId: node.Id);
                     try
                     {
+                        var childSw = System.Diagnostics.Stopwatch.StartNew(); // E5 埋点：子步骤全程（读值/记账在段内自报）
                         foreach (var child in node.Children)
                             ExecuteNode(child, flat, ref index, round: i);
+                        Uia.ProfileProbe.AddMs("循环.子步骤", childSw.Elapsed.TotalMilliseconds);
                     }
                     catch (StepSignalException sig) when (sig.SignalKind == StepKinds.Continue)
                     {
@@ -641,6 +643,7 @@ public sealed class RecordingTaskRunner : IDisposable
                             // 补睡拉长检测：Sleep 被拖过 40ms 以上=停顿发生在"两轮之间"（无任何段位覆盖的空窗）
                             // （阈值 remain+40，2026-12-23 从 +100 降档——94ms 拍洞若含过睡须现形）
                             var slept = (DateTime.Now - sleepStart).TotalMilliseconds;
+                            Uia.ProfileProbe.AddMs("循环.补睡", slept); // E5 埋点：真实睡眠时长（周期=工作+补睡，10ms 档大头嫌疑）
                             if (slept > remain + 40)
                                 AppLog.Write("PROF", $"补睡拉长 {i}: 应睡 {remain}ms 实睡 {slept:F0}ms（停顿在两轮之间空窗）GCΔ[0/1/2]={GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2}");
                         }
@@ -1296,6 +1299,7 @@ public sealed class RecordingTaskRunner : IDisposable
         var readSw = System.Diagnostics.Stopwatch.StartNew();
         var readOk = TryReadProperty(ResolveForReadLocated, m.ElementSpec, m.Property, out var raw);
         Uia.ProfileProbe.Add("监控.定位+读值", readSw.ElapsedMilliseconds);
+        var bookSw = System.Diagnostics.Stopwatch.StartNew(); // E5 埋点：读值之后的一切（提取/存变量/入队/日志行）
         if (!readOk)
         {
             var note = Uia.PlaybackResolve.Detail;
@@ -1345,6 +1349,7 @@ public sealed class RecordingTaskRunner : IDisposable
             if (m.AutoReport) _monitorWantsReport = true;
         }
         var extra = values.Count > 1 ? $"（值1..值{values.Count}：{string.Join(" | ", values)}）" : "";
+        Uia.ProfileProbe.AddMs("监控.记账", bookSw.Elapsed.TotalMilliseconds); // 记账止于日志行前（AppLog 入队单独自报：日志.写盘）
         AppLog.Write("TASK", $"Monitor step OK: '{m.ElementName}'.{m.Property} → {{{node.VarName}}} = {value}{extra}{warn}");
         return $"{{{node.VarName}}} = {value}{extra}{warn}";
     }
@@ -1840,6 +1845,7 @@ public sealed class RecordingTaskRunner : IDisposable
     private void Set(RecTaskRunState state, string step, int? index = null, int? round = null, string? error = null,
         Guid? nodeId = null)
     {
+        var sw = System.Diagnostics.Stopwatch.StartNew(); // E5 埋点：快照构造+BeginInvoke 派发的调用方成本（10ms 档每轮 ×2）
         _snapshot = new TaskRunSnapshot
         {
             State = state,
@@ -1855,5 +1861,6 @@ public sealed class RecordingTaskRunner : IDisposable
                 : _snapshot.EndedAt,
         };
         StateChanged?.Invoke(_snapshot);
+        Uia.ProfileProbe.AddMs("状态.快照与派发", sw.Elapsed.TotalMilliseconds);
     }
 }
