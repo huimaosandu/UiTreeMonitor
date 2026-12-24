@@ -207,6 +207,24 @@
   - **回执**：BtnAbout 点击 effect=changed（window_appeared "关于" #32770）；弹窗文本实测=`版本：2026.12.24.0 / 运行时：.NET 8.0.34 / 系统：Microsoft Windows 10.0.26300`。
   - **测试**：全量 314 两跑——首跑 313/314（GeneralTrigger_TimeInterval 时序敏感失败=已知环境级 flaky），隔离重跑绿，复跑 **314/314 全绿**；Debug build 0 错误；publish exit 0（15:52 重启 exe 后实测弹窗）。
 
+## 2026-12-24 栈溢出崩溃定案（EnsureDirCreated diff 3/3 必崩）——小加固撤销，机制层未定位（诚实留痕）
+
+- **现象（用户 16:07 报告"软件奔溃了"）**：16:06 发布的 dir 热路径加固构建，任务回放第一拍（监控 OK 后、首张截图前）进程消失，无任何 FAILED/异常日志。日志冻结点：`16:07:10.777 Monitor step OK`（其后零行）。WER ReportArchive 三份 AppCrash，异常代码全部 **c00000fd（栈溢出）**，出错模块 unknown（栈无法遍历，溢出特征）。
+- **证据通道**：E0（git diff 逐项核对：工作树 delta 仅 ScreenCapture.cs +22/-3 EnsureDirCreated；上一构建 15:52=HEAD 跑过任务正常）+ E3（WgcFrameSource 全静态调用图线性无递归；EnsureDirCreated=HashSet+lock 十行，无递归无不变量破坏——**静态推理无法解释机制**）+ E5（受控差分实验矩阵，单变量，见下表）。
+- **实验矩阵（决定性）**：
+  | 构建 | ScreenCapture | WGC | 结果 |
+  |---|---|---|---|
+  | 15:52 | HEAD | 开 | OK×2（16:00 用户跑） |
+  | 16:06 | HEAD+diff | 开 | **崩×2** |
+  | 实验A 16:12 | HEAD+diff | 关 | **崩** |
+  | 实验B 16:14 | HEAD | 关 | OK×2 |
+  | 实验C 16:16 | HEAD | 开 | OK（455 轮全绿） |
+  → **diff 在场⇔必崩 3/3；缺席⇔不崩 3/3**（置信度：高——单变量受控、复现率 100%）。WGC 开关无关（A 关了照崩、C 开了不崩）。
+- **机制层未定位（如实）**：该 diff 静态逻辑不可能栈溢出 → 高置信度指向"代码布局漂移暴露的既有潜在栈破坏（native interop 层，如 P/Invoke 签名/调用约定在特定 JIT 布局下的栈损伤）"，但**无崩溃转储无法给栈级证据**（WER LocalDumps 配置需管理员权限，本会话 HKLM 拒绝）。跳过通道：E4 转储分析（无权限），待补证路径=管理员执行一次 LocalDumps 注册或 procdump 抓栈。
+- **处置（已执行）**：**撤销该小加固**（git stash 存档 `EnsureDirCreated hot-path change (crash investigation)`，不弃不失）；dist 回到实验C 构建（=HEAD+WGC 开，455 轮验证过）。收益微小的优化不值得携一个机制未明的 100% 崩溃触发器上线。
+- **防复发**：未来任意代码改动若再现同签名崩溃（首拍截图即崩/无 FAILED 日志/WER c00000fd），按本档走：①怀疑最近 diff（哪怕逻辑上不可能）②抓 WER 签名 ③单变量差分矩阵劈变量。逻辑上"不可能出错"的 diff 也可能是崩溃触发器——实证优先于推理。
+- **未覆盖（如实）**：机制层（哪条指令栈溢出）未定位，缺 dump；EnsureDirCreated 若未来要重做，必须先补崩溃转储根因。
+
 ## 2026-12-24 步骤编辑器改进（分支 feature/trigger-ui-step-reorder，不并入 main 待用户验收）
 
 - **需求四条（用户 2026-12-24）**：①触发器编辑弹窗可读性/结构化差→重设计；②选中步骤支持 ↑↓ 键上下移动；③右键菜单加"移出上层循环/…"；④已有触发器后删"插入定时器"入口（用户明确指示），条件判断是否可删=评估后答复。
