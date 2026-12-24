@@ -104,6 +104,30 @@ public sealed class RecordingTaskRunner : IDisposable
         return located;
     }
 
+    /// <summary>循环节拍前预热定位（best-effort，2026-12-24）：对本循环直接子步骤的监控 spec 各做一次解析，
+    /// 把冷进程首拍的全量定位成本（取窗根+树遍历+包装，实测 ~130ms）移出 duration 墙钟预算——
+    /// 否则首跑样本数比热跑少 ~12 个（488 vs ~500），随进程冷热波动。只填定位缓存（rid 徽章），
+    /// 值仍每拍 live 活读（新鲜度契约不变）；失败静默降级（目标未出现 → 轮 1 照旧全量定位并按原语义
+    /// 报错，fail-closed 不变），绝不产生样本。只覆盖直接子步骤；嵌套循环的内层首轮不预热（最小改动面）。</summary>
+    private void WarmupLoopLocates(StepNode node)
+    {
+        foreach (var spec in node.Children
+            .Where(c => c.Kind == StepKinds.Monitor && !string.IsNullOrEmpty(c.Monitor?.ElementSpec))
+            .Select(c => c.Monitor!.ElementSpec)
+            .Distinct())
+        {
+            try
+            {
+                if (ResolveForReadLocated(spec) is null)
+                    AppLog.Write("TASK", $"定位预热未命中（目标未出现，轮 1 照常定位）: {spec}");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("TASK", $"定位预热跳过（best-effort）: {ex.Message}");
+            }
+        }
+    }
+
     /// <summary>旧签名兼容：只要包装元素（无活读需求的调用点：存在性检查等）。</summary>
     private A11yElement? ResolveForRead(string spec)
         => ResolveForReadLocated(spec)?.Elem;
@@ -597,6 +621,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 //   （break 提前退出=提前值；嵌套/先后多个循环=后写者胜，嵌套时外层最后收尾——要内层值先存自定义变量）。
                 // ★ 项5（批2）：子步骤 break=退出本循环（只退一层）；continue=跳过本轮剩余直接到下一轮判定（节拍照常）。
                 var target = LoopTargetText(node);
+                WarmupLoopLocates(node); // 计时时钟前预热定位（2026-12-24）：冷进程首拍定位 ~130ms 不再吃 duration 墙钟预算
                 var start = DateTime.Now;
                 int i = 0;
                 var slowWarned = false;

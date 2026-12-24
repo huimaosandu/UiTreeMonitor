@@ -108,6 +108,68 @@ public class PacingPersisterResolveTests
         Assert.InRange(slept, 28, 35);
     }
 
+    // ==== 循环定位预热（2026-12-24）：冷进程首拍定位 ~130ms 移出 duration 墙钟预算 ====
+
+    [Fact]
+    public void Runner_LoopWarmup_ResolvesDistinctSpecsOnce_BeforeClock()
+    {
+        // 预热对去重后的 spec 各调一次 resolver；轮 1 命中预热缓存不再调 → 总调用数 = distinct spec 数
+        var calls = new System.Collections.Generic.List<string>();
+        var spec = "spec:v3|route=structure|proc=testapp|rid=42|name=深度|type=Edit";
+        var runner = new RecordingTaskRunner(
+            new RecordingTask
+            {
+                Name = "定位预热",
+                Steps = new System.Collections.Generic.List<StepNode>
+                {
+                    new()
+                    {
+                        Kind = StepKinds.Loop,
+                        LoopEndMode = LoopEndModes.Count,
+                        LoopCount = 2,
+                        LoopIntervalMs = 0,
+                        Children = new System.Collections.Generic.List<StepNode> { MakeMonitor(spec, "v1") },
+                    },
+                },
+            },
+            s => { calls.Add(s); return new A11yElement(); });
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("False", runner.Variables["v1"]);
+        Assert.Single(calls); // 预热 1 次，轮 1/2 全部缓存命中——首拍定位成本已移出时钟
+    }
+
+    [Fact]
+    public void Runner_LoopWarmup_ResolverThrows_DoesNotFailTask()
+    {
+        // 预热 best-effort：resolver 抛错被静默降级，轮 1 照常真实定位（fail-closed 不变）
+        var calls = 0;
+        var spec = "spec:v3|route=structure|proc=testapp|rid=42|name=深度|type=Edit";
+        var runner = new RecordingTaskRunner(
+            new RecordingTask
+            {
+                Name = "预热失败",
+                Steps = new System.Collections.Generic.List<StepNode>
+                {
+                    new()
+                    {
+                        Kind = StepKinds.Loop,
+                        LoopEndMode = LoopEndModes.Count,
+                        LoopCount = 1,
+                        LoopIntervalMs = 0,
+                        Children = new System.Collections.Generic.List<StepNode> { MakeMonitor(spec, "v1") },
+                    },
+                },
+            },
+            s => { calls++; if (calls == 1) throw new InvalidOperationException("预热期目标未就绪"); return new A11yElement(); });
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State); // 轮 1 重试成功，任务完成
+        Assert.Equal("False", runner.Variables["v1"]);
+        Assert.Equal(2, calls); // 预热(抛错) + 轮 1 全量重定位
+    }
+
     // ==== 项B：读路径定位 TTL 缓存 ====
 
     /// <summary>同步等待回放到终态（Runner 跑在后台 STA 线程）。</summary>

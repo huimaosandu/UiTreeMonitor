@@ -152,7 +152,7 @@ public class LocateCacheBadgeTests
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Completed, snap.State);
-        Assert.Equal(5, calls); // 5 拍 5 次全量定位
+        Assert.Equal(6, calls); // 预热 1 次（2026-12-24 循环定位预热，进缓存即判死不复用）+ 5 拍 5 次全量重定位
     }
 
     [Fact]
