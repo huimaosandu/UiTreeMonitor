@@ -30,8 +30,12 @@ internal static class Program
     private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
     [DllImport("user32.dll")]
     private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(IntPtr hwnd, ref POINT pt);
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
 
     // GraphicsCaptureItem.CreateForWindow 走 IGraphicsCaptureItemInterop COM 互操作（CsWinRT 无直接投影）
     [ComImport, Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -64,22 +68,21 @@ internal static class Program
     private static IDirect3DDevice CreateDevice()
     {
         // 诊断路径：CreateDXGIFactory1 → EnumAdapters(0) → 显式 adapter 创建（adapterless QI 异常时对照）
-        var iidFactory1 = new Guid("770aae78-f26f-4dba-a829-e25e7c26d3bf");
+        // 2026-12-24 销案修正：GUID 改为 SDK 头文件权威值（shared/dxgi.h:3117-3118）——
+        // 旧值尾部错（e25e7c26d3bf / 4426-b659...）导致全部 E_NOINTERFACE，"机器级拦截"即此探针 bug
+        var iidFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387"); // IID_IDXGIFactory1
+        var iidDxgiDevice = new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c"); // IID_IDXGIDevice
         int hr = CreateDXGIFactory1(ref iidFactory1, out var factory);
         Console.WriteLine($"CreateDXGIFactory1 hr=0x{hr:X8} factory={factory}");
         if (hr >= 0 && factory != IntPtr.Zero)
         {
-            var vtbl = Marshal.ReadIntPtr(factory);
-            var pEnum = Marshal.ReadIntPtr(vtbl, 7 * IntPtr.Size); // IDXGIFactory::EnumAdapters
-            var fn = Marshal.GetDelegateForFunctionPointer<EnumAdaptersFn>(pEnum);
-            fn(factory, 0, out var adapter);
-            Console.WriteLine($"EnumAdapters(0) hr=0x{fn(factory, 0, out var ad).ToString("X8")} adapter={ad}");
+            // 注：EnumAdapters 裸 vtable 诊断已删（AV 不可 catch 会杀整个 POC；工厂 QI 已在 dxgiprobe 销案探针证明）
             foreach (var driverType in new uint[] { 0, 1 })
             {
-                int hr2 = D3D11CreateDevice(adapter, driverType, 0, 0x20, IntPtr.Zero, 0, 7, out var d3d, out var fl, out _);
-                Console.WriteLine($"D3D11CreateDevice(adapter, type={driverType}) hr=0x{hr2:X8} dev={d3d} fl={fl}");
+                int hr2 = D3D11CreateDevice(IntPtr.Zero, driverType, 0, 0x20, IntPtr.Zero, 0, 7, out var d3d, out var fl, out _);
+                Console.WriteLine($"D3D11CreateDevice(type={driverType}) hr=0x{hr2:X8} dev={d3d} fl={fl}");
                 if (hr2 < 0 || d3d == IntPtr.Zero) continue;
-                var iidDxgi = new Guid("54ec77fa-1377-4426-b659-1f1240085a71");
+                var iidDxgi = iidDxgiDevice;
                 int qhr = Marshal.QueryInterface(d3d, ref iidDxgi, out var dxgi);
                 Console.WriteLine($"  QI IDXGIDevice hr=0x{qhr:X8} ptr={dxgi}");
                 if (qhr < 0) continue;
@@ -97,7 +100,7 @@ internal static class Program
             int hr3 = D3D11CreateDevice(IntPtr.Zero, driverType, 0, 0x20, IntPtr.Zero, 0, 7, out var d3d, out var fl, out _);
             Console.WriteLine($"D3D11CreateDevice(type={driverType}) hr=0x{hr3:X8} dev={d3d} fl={fl}");
             if (hr3 < 0 || d3d == IntPtr.Zero) continue;
-            var iidDxgi = new Guid("54ec77fa-1377-4426-b659-1f1240085a71");
+            var iidDxgi = iidDxgiDevice;
             int qhr = Marshal.QueryInterface(d3d, ref iidDxgi, out var dxgi);
             Console.WriteLine($"  QI IDXGIDevice hr=0x{qhr:X8} ptr={dxgi}");
             if (qhr < 0) { Marshal.Release(d3d); continue; }
@@ -117,6 +120,46 @@ internal static class Program
         double p95 = xs[(int)Math.Min(xs.Count - 1, Math.Round(xs.Count * 0.95))];
         Console.WriteLine($"{name}: n={xs.Count} avg={avg:F2}ms min={xs[0]:F2} p95={p95:F2} max={xs[^1]:F2}");
         return avg;
+    }
+
+    // ── Q7 辅助：SoftwareBitmap → System.Drawing.Bitmap；中心区域平均 RGB ──
+    private static async Task<Bitmap> SbToBitmapAsync(SoftwareBitmap sbIn)
+    {
+        using var sb = sbIn.BitmapPixelFormat == BitmapPixelFormat.Bgra8
+            ? sbIn : SoftwareBitmap.Convert(sbIn, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
+        // SoftwareBitmap 无直接像素缓冲投影 → 经 BitmapEncoder 落 PNG 字节再解码（POC 单发，不计成本）
+        var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
+            Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
+        encoder.SetSoftwareBitmap(sb);
+        await encoder.FlushAsync();
+        var size = (int)stream.Size;
+        var bytes = new byte[size];
+        using (var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0)))
+        {
+            await reader.LoadAsync((uint)size);
+            reader.ReadBytes(bytes);
+        }
+        return new Bitmap(new MemoryStream(bytes));
+    }
+
+    private static (int r, int g, int b) MeanColor(Bitmap bmp, Rectangle rc)
+    {
+        var bd = bmp.LockBits(rc, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        long r = 0, g = 0, b = 0;
+        var buf = new byte[bd.Stride];
+        for (int y = 0; y < rc.Height; y++)
+        {
+            Marshal.Copy(bd.Scan0 + y * bd.Stride, buf, 0, bd.Stride);
+            for (int x = 0; x < rc.Width; x++)
+            {
+                int i = x * 4;
+                b += buf[i]; g += buf[i + 1]; r += buf[i + 2];
+            }
+        }
+        bmp.UnlockBits(bd);
+        int cnt = Math.Max(1, rc.Width * rc.Height);
+        return ((int)(r / cnt), (int)(g / cnt), (int)(b / cnt));
     }
 
     private static async Task Main()
@@ -167,12 +210,8 @@ internal static class Program
             catch (Exception ex) { Console.WriteLine($"Q5 IsBorderRequired=false 失败: {ex.Message}（屏幕可能有黄框）"); }
             try { session.IsCursorCaptureEnabled = false; } catch { }
 
-            var arrivals = new List<long>(); // Environment.TickCount64 每帧到达
-            pool.FrameArrived += (s, o) =>
-            {
-                using var f = s.TryGetNextFrame();
-                if (f != null) arrivals.Add(Environment.TickCount64);
-            };
+            var arrivals = new List<long>(); // Environment.TickCount64 每帧到达（只记时间，不取帧——取帧留给 Q4）
+            pool.FrameArrived += (s, o) => arrivals.Add(Environment.TickCount64);
             var swStart = Stopwatch.StartNew();
             session.StartCapture();
             await Task.Delay(3000); // 采 3 秒帧距
@@ -207,9 +246,95 @@ internal static class Program
                 last.Dispose();
                 pickCost.Add(swR.Elapsed.TotalMilliseconds);
                 staleness.Add(Environment.TickCount64 - arrivedAt);
+                Console.WriteLine($"  pick#{i}: 读回 {swR.Elapsed.TotalMilliseconds:F2}ms 帧龄~{Environment.TickCount64 - arrivedAt}ms");
             }
             if (pickCost.Count > 0) Stats("Q4 GPU→CPU 读回(SoftwareBitmap 全帧)", pickCost);
             if (staleness.Count > 0) Stats("Q4 拍点时刻最新帧龄", staleness);
+
+            // ── Q7: 遮挡免疫对照 —— 红窗盖死面板，三方取证：
+            //    屏幕像素（应=红，证明遮挡者确实在面板之上）/ WGC 帧（应=面板内容）/ PrintWindow（应=面板内容）──
+            Console.WriteLine("=== Q7 遮挡免疫 ===");
+            if (!GetWindowRect(hwnd, out var wr7)) { Console.WriteLine("Q7 GetWindowRect FAILED"); }
+            else
+            {
+                var cpt = new POINT();
+                ClientToScreen(hwnd, ref cpt);
+                Console.WriteLine($"Q7 坐标: winRect=({wr7.L},{wr7.T})-({wr7.R},{wr7.B}) {wr7.R - wr7.L}x{wr7.B - wr7.T}  clientOrigin=({cpt.X},{cpt.Y}) client={w}x{h}  itemSize={item.Size.Width}x{item.Size.Height}");
+
+                // 红色遮挡窗盖住整窗（外扩 8px，含阴影带）
+                System.Windows.Forms.Form? cover = null;
+                var coverThread = new Thread(() =>
+                {
+                    cover = new System.Windows.Forms.Form
+                    {
+                        BackColor = Color.Red,
+                        FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
+                        TopMost = true,
+                        StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+                        ShowInTaskbar = false,
+                    };
+                    cover.SetBounds(wr7.L - 8, wr7.T - 8, wr7.R - wr7.L + 16, wr7.B - wr7.T + 16);
+                    cover.Show();
+                    System.Windows.Forms.Application.Run(cover);
+                });
+                coverThread.SetApartmentState(ApartmentState.STA);
+                coverThread.Start();
+                while (cover == null || !cover.IsHandleCreated) await Task.Delay(50);
+                await Task.Delay(600); // 等红窗完成合成
+
+                try
+                {
+                    // 取证1：屏幕中心 100x100（应≈纯红）
+                    var cs7 = new Rectangle(wr7.L + (wr7.R - wr7.L) / 2 - 50, wr7.T + (wr7.B - wr7.T) / 2 - 50, 100, 100);
+                    using var scrBmp = new Bitmap(100, 100);
+                    using (var gg = Graphics.FromImage(scrBmp))
+                        gg.CopyFromScreen(cs7.Left, cs7.Top, 0, 0, cs7.Size);
+                    var sm = MeanColor(scrBmp, new Rectangle(0, 0, 100, 100));
+                    Console.WriteLine($"Q7 [1] 屏幕中心 平均RGB=({sm.r},{sm.g},{sm.b})  ← 遮挡在位则≈(255,0,0)");
+
+                    // 取证2：WGC 最新帧（遮挡下取——帧内容应=面板，非红）
+                    while (pool!.TryGetNextFrame() is { } f) f.Dispose();
+                    await Task.Delay(800); // 遮挡状态下等新帧到达（面板 10Hz 更新）
+                    Direct3D11CaptureFrame? last7 = null;
+                    while (pool.TryGetNextFrame() is { } f7) { last7?.Dispose(); last7 = f7; }
+                    if (last7 == null)
+                    {
+                        Console.WriteLine("Q7 [2] WGC 池空：遮挡下无新帧到达（本身即证据）");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"Q7 [2] frame ContentSize={last7.ContentSize.Width}x{last7.ContentSize.Height} SystemRelativeTime={last7.SystemRelativeTime.Ticks}");
+                        using var swb7 = await SoftwareBitmap.CreateCopyFromSurfaceAsync(last7.Surface);
+                        last7.Dispose();
+                        var wgcBmp = await SbToBitmapAsync(swb7);
+                        var wc = new Rectangle(Math.Max(0, wgcBmp.Width / 2 - 50), Math.Max(0, wgcBmp.Height / 2 - 50), 100, 100);
+                        var wm = MeanColor(wgcBmp, wc);
+                        wgcBmp.Save(@"E:\个人项目\ui-tree-monitor\_probe\wgc_poc\q7_wgc.png", ImageFormat.Png);
+                        Console.WriteLine($"Q7 [2] WGC 帧中心 平均RGB=({wm.r},{wm.g},{wm.b})  ← 遮挡免疫则=面板内容(非红)；帧已存 q7_wgc.png");
+                        wgcBmp.Dispose();
+                    }
+
+                    // 取证3：PrintWindow 对照（应=面板内容）
+                    using var pwBmp = new Bitmap(w, h);
+                    using (var gg = Graphics.FromImage(pwBmp))
+                    {
+                        var hdc = gg.GetHdc();
+                        bool ok = PrintWindow(hwnd, hdc, 2);
+                        gg.ReleaseHdc(hdc);
+                        if (!ok) Console.WriteLine("Q7 [3] PrintWindow FAILED");
+                    }
+                    var pc = new Rectangle(Math.Max(0, pwBmp.Width / 2 - 50), Math.Max(0, pwBmp.Height / 2 - 50), 100, 100);
+                    var pm = MeanColor(pwBmp, pc);
+                    pwBmp.Save(@"E:\个人项目\ui-tree-monitor\_probe\wgc_poc\q7_pw.png", ImageFormat.Png);
+                    Console.WriteLine($"Q7 [3] PrintWindow 中心 平均RGB=({pm.r},{pm.g},{pm.b})  已存 q7_pw.png");
+                }
+                finally
+                {
+                    cover!.BeginInvoke((Action)(() => cover.Close()));
+                    await Task.Delay(200);
+                }
+                Console.WriteLine("=== Q7 完 ===");
+            }
         }
         catch (Exception ex)
         {

@@ -1,0 +1,56 @@
+目标 hwnd=2759822 client=720x380
+Q1 PrintWindow(整窗): n=30 avg=7.21ms min=5.45 p95=9.00 max=10.20
+Q2 CreateForWindow OK: 722x412
+CreateDXGIFactory1 hr=0x00000000 factory=1914832458224
+D3D11CreateDevice(type=0) hr=0x80070057 dev=0 fl=0
+D3D11CreateDevice(type=1) hr=0x00000000 dev=1913448251760 fl=45056
+  QI IDXGIDevice hr=0x00000000 ptr=1913448249720
+  CreateDirect3D11DeviceFromDXGIDevice hr=0x00000000
+Q5 IsBorderRequired=false: OK（无黄框）
+Q3 帧到达: 2 帧/3s（avg 0.7 fps）
+Q3 帧距: n=1 avg=47.00ms min=47.00 p95=47.00 max=47.00
+  pick#0: 读回 14.93ms 帧龄~3031ms
+  pick#1: 读回 2.64ms 帧龄~47ms
+  pick#2: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#3: 读回 3.42ms 帧龄~94ms
+  pick#4: 读回 5.52ms 帧龄~31ms
+  pick#5: 读回 3.94ms 帧龄~62ms
+  pick#6: 读回 2.87ms 帧龄~31ms
+  pick#7: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#8: 读回 3.43ms 帧龄~31ms
+  pick#9: 读回 2.63ms 帧龄~0ms
+  pick#10: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#11: 读回 3.76ms 帧龄~31ms
+  pick#12: 读回 3.21ms 帧龄~0ms
+  pick#13: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#14: 读回 3.57ms 帧龄~78ms
+  pick#15: 读回 5.25ms 帧龄~78ms
+  pick#16: 读回 2.84ms 帧龄~46ms
+  pick#17: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#18: 读回 3.74ms 帧龄~62ms
+  pick#19: 读回 3.17ms 帧龄~32ms
+  pick#20: 读回 5.15ms 帧龄~31ms
+  pick#21: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#22: 读回 4.80ms 帧龄~47ms
+  pick#23: 读回 2.23ms 帧龄~32ms
+  pick#24: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#25: 读回 2.86ms 帧龄~47ms
+  pick#26: 读回 3.42ms 帧龄~31ms
+  pick#27: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#28: 读回 4.51ms 帧龄~78ms
+  pick#29: 读回 2.68ms 帧龄~15ms
+Q4 GPU→CPU 读回(SoftwareBitmap 全帧): n=22 avg=4.12ms min=2.23 p95=14.93 max=14.93
+Q4 拍点时刻最新帧龄: n=22 avg=178.86ms min=0.00 p95=3031.00 max=3031.00
+=== Q7 遮挡免疫 ===
+Q7 坐标: winRect=(2081,198)-(2817,617) 736x419  clientOrigin=(2089,229) client=720x380  itemSize=722x412
+Q7 [1] 屏幕中心 平均RGB=(255,0,0)  ← 遮挡在位则≈(255,0,0)
+Q7 [2] frame ContentSize=722x412 SystemRelativeTime=2634041647325
+Q7 [2] WGC 帧中心 平均RGB=(242,242,242)  ← 遮挡免疫则=面板内容(非红)；帧已存 q7_wgc.png
+Q7 [3] PrintWindow 中心 平均RGB=(243,243,243)  已存 q7_pw.png
+=== Q7 完 ===
+Q6 CopyFromScreen 元素170x30(含分配): n=30 avg=7.27ms min=5.39 p95=8.56 max=8.60
+Q6 CopyFromScreen 整窗736x419(含分配): n=30 avg=8.66ms min=5.40 p95=14.09 max=14.27
+Q6b 纯分配 Bitmap+Graphics(170x30): n=30 avg=0.14ms min=0.04 p95=0.30 max=0.38
+Q6b CopyFromScreen 池化(170x30): n=30 avg=7.25ms min=5.61 p95=8.61 max=9.40
+Q6b CopyFromScreen 池化(整窗736x419): n=30 avg=7.36ms min=4.50 p95=9.82 max=9.95
+POC 完成

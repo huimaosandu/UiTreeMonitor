@@ -1,0 +1,49 @@
+目标 hwnd=2759822 client=720x380
+Q1 PrintWindow(整窗): n=30 avg=8.51ms min=4.75 p95=12.47 max=22.64
+Q2 CreateForWindow OK: 722x412
+CreateDXGIFactory1 hr=0x00000000 factory=2029410838976
+D3D11CreateDevice(type=0) hr=0x80070057 dev=0 fl=0
+D3D11CreateDevice(type=1) hr=0x00000000 dev=2029411984192 fl=45056
+  QI IDXGIDevice hr=0x00000000 ptr=2029411982152
+  CreateDirect3D11DeviceFromDXGIDevice hr=0x00000000
+Q5 IsBorderRequired=false: OK（无黄框）
+Q3 帧到达: 2 帧/3s（avg 0.7 fps）
+Q3 帧距: n=1 avg=16.00ms min=16.00 p95=16.00 max=16.00
+  pick#0: 读回 34.34ms 帧龄~3062ms
+  pick#1: 读回 5.52ms 帧龄~78ms
+  pick#2: 读回 3.17ms 帧龄~79ms
+  pick#3: 读回 4.29ms 帧龄~47ms
+  pick#4: 读回 3.53ms 帧龄~46ms
+  pick#5: 读回 3.05ms 帧龄~15ms
+  pick#6: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#7: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#8: 读回 2.22ms 帧龄~109ms
+  pick#9: 读回 2.56ms 帧龄~78ms
+  pick#10: 读回 2.35ms 帧龄~31ms
+  pick#11: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#12: 读回 3.29ms 帧龄~47ms
+  pick#13: 读回 3.50ms 帧龄~63ms
+  pick#14: 读回 5.26ms 帧龄~31ms
+  pick#15: 读回 2.88ms 帧龄~31ms
+  pick#16: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#17: 读回 2.24ms 帧龄~31ms
+  pick#18: 读回 2.87ms 帧龄~31ms
+  pick#19: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#20: 读回 2.57ms 帧龄~78ms
+  pick#21: 读回 1.99ms 帧龄~47ms
+  pick#22: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#23: 读回 2.28ms 帧龄~78ms
+  pick#24: 读回 2.21ms 帧龄~31ms
+  pick#25: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#26: 读回 3.01ms 帧龄~47ms
+  pick#27: 读回 2.26ms 帧龄~15ms
+  pick#28: 池空（自上次取帧无新帧，帧龄=未知但画面未变）
+  pick#29: 读回 2.30ms 帧龄~31ms
+Q4 GPU→CPU 读回(SoftwareBitmap 全帧): n=22 avg=4.44ms min=1.99 p95=34.34 max=34.34
+Q4 拍点时刻最新帧龄: n=22 avg=186.64ms min=15.00 p95=3062.00 max=3062.00
+Q6 CopyFromScreen 元素170x30(含分配): n=30 avg=7.37ms min=5.95 p95=8.61 max=9.14
+Q6 CopyFromScreen 整窗736x419(含分配): n=30 avg=8.18ms min=5.65 p95=13.16 max=13.67
+Q6b 纯分配 Bitmap+Graphics(170x30): n=30 avg=0.09ms min=0.03 p95=0.20 max=0.26
+Q6b CopyFromScreen 池化(170x30): n=30 avg=7.28ms min=3.00 p95=8.34 max=10.07
+Q6b CopyFromScreen 池化(整窗736x419): n=30 avg=7.70ms min=5.00 p95=11.16 max=12.54
+POC 完成
