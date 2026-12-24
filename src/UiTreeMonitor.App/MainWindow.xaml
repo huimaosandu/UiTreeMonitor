@@ -25,6 +25,8 @@
                             Click="BtnOpenDataDir_Click" ToolTip="打开数据保存文件夹（D:\uitreemonitor\当日日期）"/>
                     <Button x:Name="BtnSettings" Content="设置" Margin="8,0,0,0" Padding="10,4"
                             Click="BtnSettings_Click" ToolTip="设置截取字符等全局选项"/>
+                    <Button x:Name="BtnAbout" Content="关于" Margin="8,0,0,0" Padding="10,4"
+                            Click="BtnAbout_Click" ToolTip="软件信息与版本"/>
                 </StackPanel>
                 <TextBlock Text="目标窗口：" VerticalAlignment="Center" Margin="0,0,6,0" DockPanel.Dock="Left"/>
                 <ComboBox x:Name="WindowCombo" Width="360" VerticalAlignment="Center" DockPanel.Dock="Left"/>

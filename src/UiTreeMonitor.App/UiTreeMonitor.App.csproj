@@ -16,6 +16,8 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- 软件版本（关于弹窗展示）：CalVer 手动维护，每次发布前更新 -->
+    <Version>2026.12.24</Version>
   </PropertyGroup>
 
   <!-- WinForms 只给托盘 NotifyIcon 用（MainWindow 里以别名 WinForms: 引用）：

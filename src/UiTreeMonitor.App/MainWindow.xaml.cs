@@ -2172,4 +2172,16 @@ public partial class MainWindow : Window
         var modeText = _settings.RecordMode == "input" ? "鼠标键盘动作（坐标回放）" : "UIA 事件（语义回放）";
         TxtStatus.Text = $"设置已保存：截取字符 = {_settings.ExtractMarker}；录制模式 = {modeText}（下次开始录制生效）";
     }
+
+    private void BtnAbout_Click(object sender, RoutedEventArgs e)
+    {
+        var asm = typeof(MainWindow).Assembly;
+        var os = System.Runtime.InteropServices.RuntimeInformation.OSDescription;
+        MessageBox.Show(this,
+            "UI 结构树监控平台\n\n" +
+            $"版本：{asm.GetName().Version}\n" +
+            $"运行时：.NET {Environment.Version}\n" +
+            $"系统：{os}",
+            "关于", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
 }
