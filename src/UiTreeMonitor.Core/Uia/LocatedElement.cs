@@ -44,6 +44,19 @@ public sealed class LocatedElement
     /// <summary>捕获时是否拿到了 rid 徽章（false=无 rid 元素，快校验不可用）。</summary>
     public bool HasBadge => _liveRid is not null;
 
+    /// <summary>定位命中的宿主顶层窗（FindLocatedByPathSig 的 hwnd——path+sig 第 0 层验证过的窗口，
+    /// 2026-12-24 拍板：截图宿主窗只认它，pid 不进截图链路——被测进程重启换 pid 不影响已验证定位；
+    /// 窗口大小检验由 CaptureWindowFrame 的 元素矩形⊂窗口矩形 判定承担）。
+    /// 测试桩/不带 hwnd 的旧解析器为 Zero（调用方按宿主未确定 fail-closed）。</summary>
+    public IntPtr HostHwnd { get; private set; }
+
+    /// <summary>挂宿主窗句柄（链式，定位内核命中处一行完成）。</summary>
+    internal LocatedElement AttachHwnd(IntPtr hwnd)
+    {
+        HostHwnd = hwnd;
+        return this;
+    }
+
     /// <summary>是否带 raw 引用（决定读值/截图矩形走活读还是 Axe 快照兜底）。</summary>
     public bool HasRaw => Raw is not null;
 

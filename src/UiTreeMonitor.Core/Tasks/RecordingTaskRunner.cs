@@ -1200,31 +1200,12 @@ public sealed class RecordingTaskRunner : IDisposable
         catch { return null; }
     }
 
-    /// <summary>元素所属 native 窗口句柄（窗口内容截图用；拿不到按 0 → 屏幕区域拷贝路线）。</summary>
+    /// <summary>元素所属 native 窗口句柄（窗口内容截图用；Qt alien widget 等子控件恒 0，
+    /// 宿主窗由 located.HostHwnd 接管——path+sig 已验证的窗，2026-12-24 拍板 pid 不进截图链路）。</summary>
     private static IntPtr TryNativeWindow(A11yElement el)
     {
         try { return (IntPtr)el.NativeWindowHandle; }
         catch { return IntPtr.Zero; }
-    }
-
-    /// <summary>Qt 等自绘框架的子控件（alien widget）无独立 HWND，NativeWindowHandle=0 →
-    /// 直接走屏幕区域拷贝会把遮挡者的像素拍进来（实测：拍到回放端自己的界面而非目标数据）。
-    /// 按 spec pid 锚定宿主顶层窗：取包含元素矩形的该进程窗口（多个取面积最小=容器最精确）；
-    /// pid 无效或找不到包含它的窗口返回 Zero——由调用方决定降级或失败（fail-closed 不猜）。</summary>
-    private static IntPtr TryHostWindowByPid(System.Drawing.Rectangle elRect, uint pid)
-    {
-        if (pid == 0) return IntPtr.Zero;
-        // 该进程顶层窗里找包含元素矩形的：多个命中取面积最小（容器最精确）；
-        // 面积升序粗排后逐个精确 Contains，第一个命中即返回。
-        // ★ 走零消息窄枚举（EnumerateWindowRects）：本方法在截图快路径上每拍一次（Qt alien
-        //   widget 无独立 HWND），旧的全量 EnumerateWindows 对每窗 GetWindowText=跨进程
-        //   WM_GETTEXT 同步投递，桌面任一窗口 UI 线程 busy 就把这一拍冻住
-        //   （实测 avg16.7ms p95 70ms max159ms，慢轮根因；矩形/句柄过滤只需要 pid+几何）。
-        var hit = Targeting.WindowEnumerator.EnumerateWindowRects(pid)
-            .OrderBy(x => (long)x.Width * x.Height)
-            .FirstOrDefault(x => x.Left <= elRect.Left && x.Top <= elRect.Top
-                && elRect.Right <= x.Left + x.Width && elRect.Bottom <= x.Top + x.Height);
-        return hit.Handle;
     }
 
     /// <summary>从定位串取目标进程 id（效果探测的顶层窗枚举线索；非 spec/解析失败按 0=不枚举窗口）。</summary>
@@ -1269,19 +1250,19 @@ public sealed class RecordingTaskRunner : IDisposable
 
         // ★ 最小化预检放在高亮前：白等 1.5s 再失败毫无价值；检查必须上溯顶层窗
         //   （NativeWindowHandle 常为子窗句柄，子窗 IsIconic 恒 false，见 ScreenCapture.MinimizedReason）
-        // ★ 宿主窗回退：Qt alien widget 等子控件 NativeWindowHandle=0 → 按 spec pid 找包含元素
-        //   矩形的顶层窗。带 pid 却找不到宿主窗 → 拒绝执行：屏幕拷贝路线拍到的会是遮挡者的像素
+        // ★ 宿主窗 = path+sig 已验证命中的那扇窗（2026-12-24 拍板：定位唯一通道 path+sig，pid 不进
+        //   截图链路——旧实现按 spec pid 枚举宿主窗并拿 pid 当 fail-closed 门，被测软件重启换 pid
+        //   必炸，而定位器明明已验证出宿主窗却弃用；窗口大小检验由 CaptureWindowFrame 的
+        //   元素矩形⊂窗口矩形判定承担）。Qt alien widget 子控件 NativeWindowHandle=0 → 直接用
+        //   定位条目带的 HostHwnd。宿主窗未确定 → 拒绝执行：屏幕拷贝路线拍到的会是遮挡者的像素
         //   （实测拍到回放端自己的界面），污染比失败更糟（fail-closed，与回放定位零兜底同一纪律）。
         var hwndSw = System.Diagnostics.Stopwatch.StartNew();
         var hwnd = TryNativeWindow(el);
         if (hwnd == IntPtr.Zero)
-            hwnd = TryHostWindowByPid(rect, PidOfSpec(node.ScreenshotSpec));
-        if (hwnd == IntPtr.Zero && PidOfSpec(node.ScreenshotSpec) != 0)
-            // 拒绝消息自带逐窗诊断（冷路径）：全部最小化→说人话让用户恢复窗口；否则列出候选矩形供归因
-            // （2026-12-23 17:56 实踩：目标最小化后 UIA 读值/树遍历照常，唯独这里包容判定落空→任务 FAILED，
-            //   旧消息"spec pid 进程下无包含元素矩形的顶层窗"读起来像系统 bug）。
+            hwnd = located?.HostHwnd ?? IntPtr.Zero;
+        if (hwnd == IntPtr.Zero)
             throw new InvalidOperationException(
-                $"截图宿主窗口未确定: {node.ScreenshotName}（子控件无独立 HWND，{Targeting.WindowEnumerator.DescribeHostCandidates(PidOfSpec(node.ScreenshotSpec), rect)}）——拒绝屏幕拷贝，避免拍到遮挡/陈旧像素");
+                $"截图宿主窗口未确定: {node.ScreenshotName}（元素矩形 {rect.Left},{rect.Top} {rect.Width}x{rect.Height} 无法归属到 path+sig 已验证的窗口）——拒绝屏幕拷贝，避免拍到遮挡/陈旧像素");
         var iconic = ScreenCapture.MinimizedReason(hwnd);
         Uia.ProfileProbe.Add("截图.hwnd解析", hwndSw.ElapsedMilliseconds);
         if (iconic != null)

@@ -48,8 +48,9 @@ public static class SpecResolver
         if (raw is null) return null;
         var elem = ProfileProbe.Measure("定位.元素包装", () => Wrap(raw));
         if (elem is null) return null;
-        // raw 随条目进缓存：值/矩形每拍 LiveRead 活读（新鲜度契约——Axe 包装只是结构壳，数据必须 live）
-        return new LocatedElement(elem, LiveRidBadge(raw)).AttachRaw(raw);
+        // raw 随条目进缓存：值/矩形每拍 LiveRead 活读（新鲜度契约——Axe 包装只是结构壳，数据必须 live）；
+        // hwnd 同条目带走（截图宿主窗——path+sig 第 0 层验证过的窗，2026-12-24 拍板 pid 不进截图链路）
+        return new LocatedElement(elem, LiveRidBadge(raw)).AttachRaw(raw).AttachHwnd(hwnd);
     }
 
     /// <summary>活性徽章工厂：闭包持有 raw 元素与命中时 rid；每调用一次做一次 GetRuntimeId 活查
