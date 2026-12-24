@@ -157,3 +157,10 @@
 - **定案（高置信度）**：A2 验收达成——截图频率与采样频率解耦生效，跳拍下采样节拍贴间隔；5ms 档下截图拍将恒为 12-13ms（7ms 地板 > 5ms 预算），10ms 档截图拍 ~11.7ms——这正是解耦的意义：N 拉大后尖峰占比 1/N 稀释。
 - **影响面分级留痕**：默认 N=1 行为不变（8 例单测含 N≤1/round<1 防御）；顶层级 round=0 恒拍。
 - **未覆盖（如实）**：5ms 档未实跑（物理不可行已由 POC 定案，解耦后预期=每 N 拍一个 12ms 尖峰）；嵌套循环内层 round 语义未实机验证（单测未覆盖嵌套场景）；并行组+截图组合未实测。
+
+## 2026-12-24 截图宿主窗去 pid 实跑验证——死 pid spec 照常 94/94 张
+
+- **背景**：14:13 用户实踩 FAILED——面板重启换 pid（30480→34724）后，监控步照常 verified（path+sig），截图步却按 spec pid 找宿主窗失败（"spec pid 30480 下无可见顶层窗"）。这是读值链 2026-12-22"定位唯一通道 path+sig、不消费 pid/rid/标题"拍板的**同族漏网**（用户重申契约：path+sig 找到窗口 + 窗口大小检验 + 元素截图，pid 不许进链路）。
+- **修复**（commit eb3f69d，300 测试全绿）：`LocatedElement.HostHwnd`（FindLocatedByPathSig 命中即挂 hwnd，随定位缓存走，换窗随 rid 徽章死亡一起失效重定位=新鲜度不变）；ExecuteScreenshot 宿主链 NativeWindowHandle → HostHwnd，未确定一律 fail-closed（不退屏幕拷贝）；`TryHostWindowByPid` 删除。窗口大小检验本就在 CaptureWindowFrame（元素矩形⊂窗口矩形）承担。
+- **决定性实验**：spec **故意钉死 pid=30480**（实际面板 pid=34724）重放——470 样本 avg 10.63 / med 10.0 / p95 13 / max 39ms；**截图 94 张 ≈ 470/5** 全部成功；日志零宿主窗失败行。pid 已确证退出截图链路。
+- **未覆盖（如实）**：区域拷贝路线（CaptureRegion）在回放元素截图里已不可达（宿主未确定即 fail-closed），独立 CaptureRegion 入口（如有）未审；多显示器/窗口跨屏场景未测。
