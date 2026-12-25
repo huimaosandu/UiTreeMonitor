@@ -105,50 +105,31 @@ public sealed class RecordingTaskRunner : IDisposable
         return located;
     }
 
-    /// <summary>循环节拍前预热定位（best-effort，2026-12-24）：对本循环直接子步骤的监控 spec 各做一次解析，
-    /// 把冷进程首拍的全量定位成本（取窗根+树遍历+包装，实测 ~130ms）移出 duration 墙钟预算——
-    /// 否则首跑样本数比热跑少 ~12 个（488 vs ~500），随进程冷热波动。只填定位缓存（rid 徽章），
-    /// 值仍每拍 live 活读（新鲜度契约不变）；失败静默降级（目标未出现 → 轮 1 照旧全量定位并按原语义
-    /// 报错，fail-closed 不变），绝不产生样本。只覆盖直接子步骤；嵌套循环的内层首轮不预热（最小改动面）。</summary>
-    private void WarmupLoopLocates(StepNode node)
+    /// <summary>循环首拍 dry-run 预拍（2026-12-25，取代 2026-12-24 的定位/WGC 定向预热）：对循环扁平化
+    /// 子步骤里的读类步骤（监控/截图/读值）真实执行一遍、产物全丢弃——把首拍一次性成本（元素包装冷启动
+    /// ~95ms、WGC 建会话 ~77ms、读路径 JIT，实测 20261225_090353.log 首跑 496/500、次轮缓存热 500/500）
+    /// 整体挪到计时墙钟外。定向预热只覆盖直接子步骤的定位（嵌套/并行分支内的监控步漏掉）且要逐形态枚举；
+    /// dry-run 不枚举形态，新增读类步骤自动被覆盖。动作/触发器/弹窗绝不重放（会对目标多点一次）；
+    /// 常规（非快速）截图只热定位不捕获（高亮闪屏是用户可见副作用）。best-effort：单步失败静默跳过
+    /// （真拍按原语义 fail-closed 报错），取消立即穿透。</summary>
+    private void DryRunLoopBeat(StepNode node)
     {
-        foreach (var spec in node.Children
-            .Where(c => c.Kind == StepKinds.Monitor && !string.IsNullOrEmpty(c.Monitor?.ElementSpec))
-            .Select(c => c.Monitor!.ElementSpec)
-            .Distinct())
+        Uia.WgcFrameSource.WarmupDevice(); // 进程级设备熔断预热保留；窗口会话由 dry 截图自然建（miss 也在墙钟外）
+        foreach (var child in FlattenEnabled(node.Children))
         {
+            _cts.Token.ThrowIfCancellationRequested();
             try
             {
-                if (ResolveForReadLocated(spec) is null)
-                    AppLog.Write("TASK", $"定位预热未命中（目标未出现，轮 1 照常定位）: {spec}");
+                switch (child.Kind)
+                {
+                    case StepKinds.Monitor: ExecuteMonitorStep(child, dryRun: true); break;
+                    case StepKinds.Screenshot: ExecuteScreenshot(child, dryRun: true); break;
+                    case StepKinds.ReadValue: ExecuteReadValue(child, dryRun: true); break;
+                }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                AppLog.Write("TASK", $"定位预热跳过（best-effort）: {ex.Message}");
-            }
-        }
-
-        // WGC 会话预热（2026-12-24 快路立项）：循环内截图步的宿主窗先建捕获会话（建会话+首帧读回
-        // ~50-100ms 不吃首轮节拍）；best-effort 失败静默（真拍按降级路径走，fail-closed 不变）。
-        // 20261224 改判：扫扁平化子步骤——此前只扫直接子步骤，并行组内嵌的截图步扫不到，
-        // 冷进程并行任务永远走 miss→重建路径（会话缓存漏写修复后的补充：预热把首建移出时钟）。
-        Uia.WgcFrameSource.WarmupDevice();
-        foreach (var spec in FlattenEnabled(node.Children)
-            .Where(c => c.Kind == StepKinds.Screenshot && !string.IsNullOrEmpty(c.ScreenshotSpec))
-            .Select(c => c.ScreenshotSpec!)
-            .Distinct())
-        {
-            try
-            {
-                var located = ResolveForReadLocated(spec);
-                var el = located?.Elem;
-                var hwnd = el is null ? IntPtr.Zero : TryNativeWindow(el);
-                if (hwnd == IntPtr.Zero) hwnd = located?.HostHwnd ?? IntPtr.Zero;
-                if (hwnd != IntPtr.Zero) Uia.WgcFrameSource.WarmupSession(hwnd);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Write("TASK", $"WGC 会话预热跳过（best-effort）: {ex.Message}");
+                AppLog.Write("TASK", $"首拍 dry-run 跳过（{child.DisplayText}）: {ex.Message}");
             }
         }
     }
@@ -650,7 +631,9 @@ public sealed class RecordingTaskRunner : IDisposable
                 //   （break 提前退出=提前值；嵌套/先后多个循环=后写者胜，嵌套时外层最后收尾——要内层值先存自定义变量）。
                 // ★ 项5（批2）：子步骤 break=退出本循环（只退一层）；continue=跳过本轮剩余直接到下一轮判定（节拍照常）。
                 var target = LoopTargetText(node);
-                WarmupLoopLocates(node); // 计时时钟前预热定位（2026-12-24）：冷进程首拍定位 ~130ms 不再吃 duration 墙钟预算
+                var drySw = System.Diagnostics.Stopwatch.StartNew();
+                DryRunLoopBeat(node); // 计时时钟前完整 dry-run 预拍（2026-12-25）：首拍一次性成本（元素包装/WGC建会话/JIT）挪出墙钟
+                Uia.ProfileProbe.AddMs("循环.预拍", drySw.Elapsed.TotalMilliseconds);
                 var start = DateTime.Now;
                 int i = 0;
                 var slowWarned = false;
@@ -917,7 +900,7 @@ public sealed class RecordingTaskRunner : IDisposable
     }
 
     /// <summary>读值步骤：按 spec 定位元素读属性值 → 存入任务变量 {VarName}（后续步骤以 {名} 引用）。</summary>
-    private string ExecuteReadValue(StepNode node)
+    private string ExecuteReadValue(StepNode node, bool dryRun = false)
     {
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
@@ -934,6 +917,7 @@ public sealed class RecordingTaskRunner : IDisposable
             // ★ 与空值区分（2026-12-21 拍板）：读值步骤同监控采样——不可读显式失败，不折算空串
             throw new InvalidOperationException(
                 $"读值目标属性不可读: {t.ElementName}.{t.Property}（元素已定位但该属性读不出值——请重新捕获并确认所选属性）");
+        if (dryRun) return "dry-run 预拍完成（不落变量）"; // 预拍止于定位+读值（JIT 已热），记账以下全跳过
         SetTaskVar(node.VarName, value ?? "");
         SetLastVars(true, value ?? "");
         AppLog.Write("TASK", $"ReadValue step OK: '{t.ElementName}'.{t.Property} → {{{node.VarName}}} = {value}");
@@ -1257,7 +1241,7 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>截图步骤：按 spec 重定位目标元素 → 对其包围矩形（屏幕物理像素）截图保存。
     /// 目录与文件名支持 {变量}（运行期替换后创建目录；文件名无 .png 扩展名自动补；空=默认 img-时间戳.png）。
     /// ★ {变量} 替换先于元素定位：未定义变量立即失败（fail-closed），不浪费时间重定位。</summary>
-    private string ExecuteScreenshot(StepNode node)
+    private string ExecuteScreenshot(StepNode node, bool dryRun = false)
     {
         // 失败记账（RunResult）与"步骤 […] 失败"包装由 ExecuteNode 统一处理，此处只管定位与捕获
         if (string.IsNullOrEmpty(node.ScreenshotSpec))
@@ -1305,6 +1289,8 @@ public sealed class RecordingTaskRunner : IDisposable
         Uia.ProfileProbe.Add("截图.hwnd解析", hwndSw.ElapsedMilliseconds);
         if (iconic != null)
             throw new InvalidOperationException(iconic);
+        if (dryRun && !node.ScreenshotFastMode)
+            return "dry-run 预拍完成（常规模式不捕获，仅热定位/矩形/宿主窗判定）"; // 高亮闪屏是用户可见副作用，预拍绝不触发
 
         // ★ 用户交互感知（仅常规模式）：高亮框圈出截图区域 → 默认延时（让人看见要拍哪里）→ 关框再拍。
         //   高亮不能留在画面里：它盖在目标上面，留在图里就污染截图了。
@@ -1334,6 +1320,7 @@ public sealed class RecordingTaskRunner : IDisposable
             Uia.ProfileProbe.Add("截图.取帧墙钟", frameSw.ElapsedMilliseconds); // 与段内 PrintWindow+Clone 之差=画布准备残差
             if (frame is null)
                 throw new InvalidOperationException($"截图失败: {reason}");
+            if (dryRun) return "dry-run 预拍完成（捕获不落盘）"; // 帧丢弃：WGC 会话/取帧链已热，产物不入队
             Uia.ShotPersister.Enqueue(frame);
             SetLastVars(true, frame.File); // 内置变量：截图文件路径进 last
             node.LastArtifacts.Add(frame.File); // 项2：产物路径供查看结果弹窗"打开所在文件夹"
@@ -1359,7 +1346,7 @@ public sealed class RecordingTaskRunner : IDisposable
     /// 节奏不归本步骤：重复采样/同拍截图由外层 循环/并行组 编排（内部 采集间隔/监控时长 循环已废弃）。
     /// fail-closed：未配置 / 变量名不合法 / 目标未找到立即失败且错误可读。
     /// 提取规则多条依次产出 值1..值N：值1 存变量，其余值仅进步骤结果与日志。</summary>
-    private string ExecuteMonitorStep(StepNode node)
+    private string ExecuteMonitorStep(StepNode node, bool dryRun = false)
     {
         var m = node.Monitor;
         if (m is null || string.IsNullOrEmpty(m.ElementSpec))
@@ -1407,6 +1394,7 @@ public sealed class RecordingTaskRunner : IDisposable
             warn = $"（⚠ 提取不匹配：原始值 '{rawValue}' 对提取规则无命中，值1 落空串）";
             AppLog.Write("TASK", $"⚠ Monitor 提取不匹配: '{m.ElementName}.{m.Property}' 原始值 '{rawValue}' 规则无命中（值1 落空串——检查提取规则或重新圈标记）");
         }
+        if (dryRun) return "dry-run 预拍完成（不落变量不留样）"; // 预拍止于读值+提取（JIT 已热），记账以下全跳过
         SetTaskVar(node.VarName, value);
         // 项5a：值2..N 以 {名.2}..{名.N} 存变量（点号子引用，TaskExpression.VarPattern 已放行；值1 兼容 {名}）
         for (var i = 1; i < values.Count; i++)

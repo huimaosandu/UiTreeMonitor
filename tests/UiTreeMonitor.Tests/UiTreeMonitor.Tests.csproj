@@ -20,6 +20,12 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <!-- 关测试并行（2026-12-25）：ProfileProbe/AppLog 是进程级静态，runner 类测试并行跑会互相污染
+       （Reset 清掉别的任务刚加的段；实测 flaky）。串行后全绿，代价=套件略慢（2s 级，可忽略）。 -->
+  <ItemGroup>
+    <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\UiTreeMonitor.Core\UiTreeMonitor.Core.csproj" />
     <ProjectReference Include="..\..\src\UiTreeMonitor.Scheduler\UiTreeMonitor.Scheduler.csproj" />

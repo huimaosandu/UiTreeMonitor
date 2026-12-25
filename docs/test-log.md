@@ -371,3 +371,15 @@
   - 第 1 轮（09:04:42）：`定位.元素包装 = 95ms`（尖峰1，一次性 UIA 元素包装冷启动）+ `截图.WGC建会话 = 77ms`（尖峰1，进程内首建）落在循环窗口内；`循环.周期 max=21.1ms`（10ms 档首拍过冲）→ 496/500 丢 4 拍。
   - 第 2 轮（09:04:54）：元素包装 12.7ms 尖峰0、**WGC建会话整段消失**（会话进程级缓存命中）、`循环.周期 max=10.5ms` → 500/500 零丢。
   - **结论（置信度：高）**：首跑丢帧=一次性成本（UIA 元素包装冷启动 95ms、WGC 建会话 77ms、JIT 冷路径，末项为推断中置信）落在循环时长窗口内；第二次起三级缓存（定位缓存/WGC 会话/JIT）已热故不丢。已有预热是 best-effort 且只扫直接子步，未覆盖循环体首拍的元素包装与 WGC 建会话。属已知一次性成本非回归；若要根除，方案=启动循环前做一次完整 dry-run 拍（把全部一次性成本挪到计时外）——仅记录方案，未动码，待用户决定。
+
+## 循环首拍 dry-run 预拍上线（2026-12-25，用户拍板采纳上述方案）
+
+### 分级结论（过程留痕）
+- 对照 charter：不触定位/目标/非目标——L3。对照 architecture：Core TaskRunner 内部预热机制替换（WarmupLoopLocates→DryRunLoopBeat，模块对外接口不变；WgcFrameSource 删去无调用方的 WarmupSession 死代码），无契约字段变更、无横切规则——L3。上一条目已记录方案待用户决定，用户原话「启动循环前先做一次完整 dry-run 拍」=拍板采纳。结论：L3，主 agent 亲自做。
+- 设计要点（避免第二份实现）：不新写一条"预执行"通道，而是给三个读类执行方法（ExecuteMonitorStep/ExecuteScreenshot/ExecuteReadValue）加 `dryRun` 参数——预拍走的就是真拍的代码路径，产物在记账段前截断（不落变量/不入样/不落盘/不闪屏）。动作/触发器/弹窗绝不重放（会对目标多点一次）。
+
+### 测试记录
+- 完成标准①：预拍 hook 在——跑完循环任务埋点汇总必含 `循环.预拍` 段（n≥1），没有它=预热被拆掉。命令：`dotnet test --filter DryRunWarmupTests`。回执关键行：先红（`Not found: "循环.预拍"`，红在目标断言上）→ 实现 30 行 → `已通过! - 失败: 0，通过: 350`。失败项与处理：无。
+- 完成标准②：预拍产物全丢弃的回归栅栏——真拍照常完成计轮（`Runner_Loop_DryRun_TaskStillCompletesAndCountsRounds`：v=False/loopRounds=3）+ 预拍绝不把真拍失败洗成成功（`Runner_Loop_DryRun_ScreenshotRealFailureStillFails`：fake 元素 → Failed + LastError 含"截图"）。命令：同上全量。回执：350 全绿。说明：②③两例为契约栅栏（对"naive 复用 ExecuteXxx 不截断"的实现会红），首跑不丢拍的正向证明走实机验收（下条）。
+- 连带修复：全量测试偶发红——ProfileProbe/AppLog 进程级静态被并行测试集合互相污染（Reset 清掉别的任务刚加的段，`ProfileProbeTests.Reset_ClearsAllSegments` 混入 `日志.写盘 n=1`）。修在共享层：`xunit.runner.json` 关测试并行（parallelizeAssembly/TestCollections=false）。回执：连跑 3 次 350/350 稳定全绿（8s，可忽略的代价）。
+- 实机验收（冷进程首拍）【待 publish 后回填】：预期=冷进程第 1 轮循环.周期 max 回落到 ≤11ms 量级、首跑拍数≈次跑拍数（此前 496/500→500/500）。

@@ -76,32 +76,12 @@ public static class WgcFrameSource
     public static bool WarmupEnabled { get; set; }
 
     /// <summary>预热 D3D 设备+WinRT 桥（进程冷启动 20-40ms 移出热路径）。失败=本机 WGC 不可用（远端会话/无 GPU），
-    /// 置全局熔断后所有调用方永久走 PrintWindow。best-effort：供循环启动前调用。</summary>
+    /// 置全局熔断后所有调用方永久走 PrintWindow。best-effort：供循环启动前调用。
+    /// 窗口会话不再单独预热（2026-12-25）：循环 dry-run 预拍真实执行截图步，miss 建会话自然落在墙钟外。</summary>
     public static bool WarmupDevice()
     {
         if (!WarmupEnabled) return false;
         lock (Gate) { try { return EnsureDeviceLocked(); } catch { return false; } }
-    }
-
-    /// <summary>预热指定窗口的捕获会话（建会话+等首帧 ~50-100ms 移出热路径）。best-effort：失败静默，
-    /// 真拍时按降级路径处理。</summary>
-    public static void WarmupSession(IntPtr hwnd)
-    {
-        if (!WarmupEnabled) return;
-        try
-        {
-            lock (Gate)
-            {
-                if (_deviceFailed || Sessions.ContainsKey(hwnd)) return;
-                if (!EnsureDeviceLocked()) return;
-                if (WgcSession.TryCreate(hwnd, _device!, _winrtDevice!, out var s, out _))
-                {
-                    Sessions[hwnd] = s;
-                    TrimSessionsLocked();
-                }
-            }
-        }
-        catch { /* best-effort：真拍时降级 */ }
     }
 
     /// <summary>取"最新整帧"裁出元素矩形（屏幕物理像素）。成功返回裁剪 Bitmap（调用方处置）；
