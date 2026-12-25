@@ -1,6 +1,7 @@
 // 录制任务模型：树形步骤（可嵌套循环/触发器容器）+ 任务 JSON 持久化
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -301,8 +302,9 @@ public sealed class MonitorStepSpec
     /// <summary>值提取规则（锚点正则 / re:正则），空=存原始值。多条依次产出 值1..值N，值1 存变量
     /// （{varName}），值2..N 存 {varName.2}..{varName.N}（TaskExpression.VarPattern 的点号子引用）。</summary>
     public List<string> Extractors { get; set; } = new();
-    /// <summary>各提取规则的显式存入变量名（与 Extractors 一一对应；2026-12-25 多变量）：非空且合法 →
-    /// 值 i+1 存 {VarNames[i]}；空/缺 → 兼容回落（值1→{VarName}，值N→{VarName.N}）。旧任务无此字段=空列表。</summary>
+    /// <summary>各提取规则的存入变量名（与 Extractors 一一对应；2026-12-25 多变量，二改"默认不存"）：
+    /// 非空列表=显式模式——非空且合法的名 → 值 i+1 存 {VarNames[i]}，空名 → 该值不存变量（默认态）；
+    /// 空列表=旧任务回落旧约定（值1→{VarName}，值N→{VarName.N}），行为零变化。</summary>
     public List<string> VarNames { get; set; } = new();
     /// <summary>回放结束后自动保存采样数据为 CSV（文件落 <see cref="MonitorDataExport.SaveDirectory"/>）。</summary>
     public bool AutoSaveData { get; set; } = false;
@@ -517,14 +519,23 @@ public sealed class StepNode
             : Kind == StepKinds.SetVar ? RunOr($"存入变量 {{{VarName}}}")
             : Kind == StepKinds.Calc ? RunOr($"表达式：{CalcExpression}")
             : Kind == StepKinds.ReadValue ? RunOr($"存入变量 {{{VarName}}}")
-            : Kind == StepKinds.Monitor ? RunOr(
-                Monitor is null ? "未配置" : $"存入变量 {{{VarName}}}（提取规则 {Monitor.Extractors.Count} 条）")
+            : Kind == StepKinds.Monitor ? RunOr(MonitorConfigText)
             : Kind == StepKinds.Parallel ? RunOr($"子步骤 {Children.Count} 个（同时执行，全部结束才继续）")
             : Kind is StepKinds.Delay or StepKinds.Timer
                 or StepKinds.Break or StepKinds.Continue or StepKinds.StopTask ? RunResult : "";
 
     /// <summary>RunResult 非空=跑过 → 显示真实结果；空=没跑过 → 配置提示。</summary>
     private string RunOr(string fallback) => RunResult.Length > 0 ? RunResult : fallback;
+
+    /// <summary>监控步未运行时的配置提示（随存入变量形态分三态）：显式模式列非空变量名（默认不存——
+    /// 全空名=未存变量）；旧任务（VarNames 空）回落 {基础名}。</summary>
+    private string MonitorConfigText => Monitor is null ? "未配置"
+        : Monitor.VarNames.Count > 0
+            ? Monitor.VarNames.Any(n => !string.IsNullOrWhiteSpace(n))
+                ? $"存入 {string.Join("、", Monitor.VarNames.Where(n => !string.IsNullOrWhiteSpace(n))
+                    .Select(n => $"{{{n.Trim()}}}"))}（提取规则 {Monitor.Extractors.Count} 条）"
+                : $"未存变量（提取规则 {Monitor.Extractors.Count} 条）"
+            : $"存入变量 {{{VarName}}}（提取规则 {Monitor.Extractors.Count} 条）";
 
     private static string CondText(string c) => c switch
     {

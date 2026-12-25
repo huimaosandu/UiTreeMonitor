@@ -69,7 +69,7 @@ public partial class StepEditDialog : Window
             StepKinds.Timer => "运行到此步等待到指定时刻再继续；时刻已过=立即继续",
             StepKinds.Trigger when node.GeneralTrigger is not null => "轮询求值 ⏰时间/📊变量 条件（AND·OR·NOT 组合 + 边沿/防抖/冷却），成立后执行其子步骤；超时=该步失败并中止任务。元素触发请用「元素监控采样 + 条件判断」组合",
             StepKinds.Trigger => "轮询监控目标（元素属性 / pixels 帧差），条件满足后执行其子步骤；超时=该步失败并中止任务（旧版触发器，仍兼容运行）",
-            StepKinds.Monitor => "运行到此步读一次目标属性，按提取规则出值存入变量（多规则各存各的变量；留空的后续规则按 {首名.序} 派生）；重复采样用外层 循环/定时器 控制（单拍语义）",
+            StepKinds.Monitor => "运行到此步读一次目标属性，按提取规则出值（默认不存变量；哪条规则需要引用就在哪条填存入变量名；旧任务按 {首名}/{首名.序} 回落）；重复采样用外层 循环/定时器 控制（单拍语义）",
             StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {last}",
             StepKinds.Notification => "运行到此步右下角弹 Windows 式通知，任务继续不等待",
             StepKinds.Prompt => "运行到此步暂停任务、弹窗等待用户应答；用户点取消=该步失败、任务中止",

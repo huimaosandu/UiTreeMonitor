@@ -354,22 +354,60 @@ public class MonitorStepTests
     }
 
     [Fact]
-    public void Runner_Monitor_PartialExplicitNames_MixedFallback()
+    public void Runner_Monitor_PartialExplicitNames_EmptyMeansNotStored()
     {
-        // 混合：值1 显式名缺失（空）→ 回落 {VarName}；值2 显式名 → {beta}；不再产 {depth.2}
+        // 二改语义（2026-12-25 用户拍板：默认不存变量）：显式模式下空名=该值不存变量；
+        // 值1 空 → {depth} 不落；值2 "beta" → {beta} 落
         var node = MakeNode();
         node.Monitor!.Property = "IsEnabled";
         node.Monitor.Extractors = new List<string> { @"re:(\w+)", @"re:(a)" };
         node.Monitor.VarNames = new List<string> { "", "beta" };
         var runner = new RecordingTaskRunner(
-            new RecordingTask { Name = "混合回落", Steps = new List<StepNode> { node } },
+            new RecordingTask { Name = "混合空名", Steps = new List<StepNode> { node } },
             _ => new A11yElement());
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Completed, snap.State);
-        Assert.Equal("False", runner.Variables["depth"]);  // 值1 回落旧名
-        Assert.Equal("a", runner.Variables["beta"]);       // 值2 显式名
-        Assert.False(runner.Variables.ContainsKey("depth.2"));
+        Assert.False(runner.Variables.ContainsKey("depth"));   // 空名=不存（基础名也不落）
+        Assert.False(runner.Variables.ContainsKey("depth.2")); // 派生名也不落
+        Assert.Equal("a", runner.Variables["beta"]);           // 填了名的照存
+        Assert.Contains("{beta} = a", node.RunResult);
+        Assert.DoesNotContain("{depth}", node.RunResult);      // 结果串只报存了的
+    }
+
+    [Fact]
+    public void Runner_Monitor_AllExplicitNamesEmpty_StoresNothing()
+    {
+        // 全空=整步不产出变量（默认态）：任务照常 Completed，无任何变量落名
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors = new List<string> { @"re:(\w+)" };
+        node.Monitor.VarNames = new List<string> { "" };
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "全空不存", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.False(runner.Variables.ContainsKey("depth"));
+        Assert.Contains("未存变量", node.RunResult);
+    }
+
+    [Fact]
+    public void Runner_Monitor_LegacyTaskNoVarNames_StillFallsBack()
+    {
+        // 旧任务（VarNames 空列表）行为零变化：值1→{VarName}、值2→{VarName.2}
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors = new List<string> { @"re:(\w+)", @"re:(a)" };
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "旧任务回落", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("False", runner.Variables["depth"]);
+        Assert.Equal("a", runner.Variables["depth.2"]);
     }
 
     [Fact]

@@ -2835,7 +2835,8 @@ public partial class RecordingPanel : UserControl
         m.VarNames = dlg.VarNames.ToList(); // 多变量：各规则的显式存入变量名
         m.AutoSaveData = dlg.AutoSaveData; // 项3：自动保存/报告勾选随编辑写回
         m.AutoReport = dlg.AutoReport;
-        node.VarName = dlg.VarName;
+        // 二改"默认不存"：全空名 → 保留原基础名（仅元数据/CSV 列头用，不落值）；有显式名 → 首个非空名
+        node.VarName = dlg.VarName.Length > 0 ? dlg.VarName : node.VarName;
         RegisterStepWrittenVar(node); // 项2：变量改名/新增后同步登记进任务变量表
         return true;
     }
@@ -2847,6 +2848,8 @@ public partial class RecordingPanel : UserControl
     {
         var name = node.Kind switch
         {
+            // 显式模式（VarNames 非空）基础名不再落值，仅按下方 VarNames 登记；旧任务仍按基础名登记
+            StepKinds.Monitor when node.Monitor is { VarNames.Count: > 0 } => "",
             StepKinds.Monitor or StepKinds.ReadValue or StepKinds.Calc or StepKinds.SetVar => node.VarName.Trim(),
             StepKinds.Prompt when node.PromptMode is PromptModes.Text or PromptModes.Number => node.VarName.Trim(),
             _ => "",
@@ -2881,6 +2884,8 @@ public partial class RecordingPanel : UserControl
             {
                 var name = n.Kind switch
                 {
+                    // 同 RegisterStepWrittenVar：显式模式基础名不落值不登记
+                    StepKinds.Monitor when n.Monitor is { VarNames.Count: > 0 } => "",
                     StepKinds.Monitor or StepKinds.ReadValue or StepKinds.Calc or StepKinds.SetVar => n.VarName.Trim(),
                     StepKinds.Prompt when n.PromptMode is PromptModes.Text or PromptModes.Number => n.VarName.Trim(),
                     _ => "",

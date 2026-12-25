@@ -42,7 +42,7 @@ public sealed class ExtractRuleItem : INotifyPropertyChanged
         }
     }
 
-    /// <summary>本条规则的存入变量名（步骤模式；2026-12-25 多变量）。空=回落旧约定 {首变量名.序号} 派生。</summary>
+    /// <summary>本条规则的存入变量名（步骤模式；2026-12-25 多变量，二改"默认不存"）。空=该条值不存变量。</summary>
     public string VarName { get; set; } = "";
 
     /// <summary>当前实时裸值（re: 正则行的预览样本——re: 行的 Sample 是规则文本本身，
@@ -108,7 +108,7 @@ public partial class AddMonitorDialog : Window
     public string ProcessName { get; private set; } = "";
     public int IntervalMs { get; private set; } = 500;
     public int DurationSec { get; private set; } = 0; // 0=无限
-    /// <summary>步骤模式：值1 的存入变量名（=第 1 条规则的显式变量名；后续步骤以 {变量} 引用）。</summary>
+    /// <summary>步骤模式：基础变量名（=首个非空显式变量名，仅供节点元数据/旧回落展示；全空=""）。</summary>
     public string VarName { get; private set; } = "";
     /// <summary>值提取规则（锚点正则 / 正则），空=记录原始值。</summary>
     public IReadOnlyList<string> Extractors { get; private set; } = Array.Empty<string>();
@@ -157,17 +157,14 @@ public partial class AddMonitorDialog : Window
 
         // 任务名默认：进程-属性（属性中的 . 换成 -，可自由编辑）
         TxtTaskName.Text = $"{processName}-{monitorProperty.Replace('.', '-')}";
-        // 默认一条规则：预填当前值（用户在其中插入标记圈出要提取的部分）；步骤模式带首变量名
+        // 默认一条规则：预填当前值（用户在其中插入标记圈出要提取的部分）；存入变量默认留空（二改：默认不存）
         _marker = UiTreeMonitor.Persistence.AppSettings.NormalizeMarker(defaultMarker);
-        _rules.Add(new ExtractRuleItem(_marker, TxtSampleValue.Text)
-        {
-            VarName = stepMode ? (string.IsNullOrEmpty(varName) ? "value" : varName) : "", // 多变量：值1 名（必填；用参数非字段——_stepMode 此时还未赋值）
-        });
+        _rules.Add(new ExtractRuleItem(_marker, TxtSampleValue.Text));
         ExtractRules.ItemsSource = _rules;
         TxtExtractHint.Text = $"规则：点「插入标记」在示例值中要提取部分的前后各插一次 {_marker}" +
             $"（如 {_marker}614.466{_marker} → 614.466，程序解析两处标记位置生成规则）；" +
             "或把文本改为 re:(\\d+\\.?\\d*) 形式的正则（取第一捕获组）。多条规则依次产出 值1、值2…，" +
-            "每条规则各自存入自己的变量（第 1 条必填；2..N 留空=按旧约定 {首变量名.2}..{首变量名.N} 派生），供后续步骤引用；删除全部规则则记录原始值。" +
+            "每条规则需要存变量时各自填名字（默认留空=只提取展示、不存变量；填名后后续步骤以 {名} 引用）；删除全部规则则记录原始值。" +
             "示例值与回放读到的值同形态（裸值，无引号/前缀）；标记夹在任意位置均可提取，值类型自动识别（数值可画数据图，文本/布尔仅采集）。";
 
         // 保存策略候选联动：切换单选时启用/禁用对应输入
@@ -181,7 +178,7 @@ public partial class AddMonitorDialog : Window
         {
             Title = "插入监控采样步骤";
             BtnOK.Content = "确定插入";
-            // 多变量（2026-12-25）：存入变量移到每条规则行内（首条必填、2..N 可留空派生）——
+            // 多变量（2026-12-25，二改"默认不存"）：存入变量移到每条规则行内（留空=不存变量，填名才存）——
             // 旧的单一"存入变量"行（GridVarName）保持隐藏，避免两处同名输入打架
             GridInterval.Visibility = Visibility.Collapsed;
             GridDuration.Visibility = Visibility.Collapsed;
@@ -223,9 +220,9 @@ public partial class AddMonitorDialog : Window
                 _rules.Add(new ExtractRuleItem(_marker, marked ?? $"re:{rx}")
                 {
                     LiveValue = TxtSampleValue.Text,
-                    // 多变量回填：显式名原样回显；旧任务无名 → 第1条回落基名（=varName，行为零变化），2..N 空=派生
-                    VarName = i < m.VarNames.Count && !string.IsNullOrWhiteSpace(m.VarNames[i])
-                        ? m.VarNames[i]!
+                    // 多变量回填：显式任务（VarNames 非空）逐条原样回显（空=不存变量）；旧任务 → 第1条回落基名（重存行为零变化），2..N 空
+                    VarName = m.VarNames.Count > 0
+                        ? i < m.VarNames.Count ? m.VarNames[i]?.Trim() ?? "" : ""
                         : i == 0 ? _initialVarName : "",
                 });
             }
@@ -292,11 +289,8 @@ public partial class AddMonitorDialog : Window
 
     private void BtnAddRule_Click(object sender, RoutedEventArgs e)
     {
-        // 多变量：新行建议名 = 首变量名+序号（width2/width3…），可自由改；清空=回落 {首名.序} 派生
-        var baseName = _rules.Count > 0 ? _rules[0].VarName.Trim() : "";
-        if (baseName.Length == 0 || !UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(baseName))
-            baseName = "value";
-        _rules.Add(new ExtractRuleItem(_marker, TxtSampleValue.Text) { VarName = $"{baseName}{_rules.Count + 1}" });
+        // 多变量（二改）：新行存入变量默认留空——默认不存变量，用户需要引用时才填名
+        _rules.Add(new ExtractRuleItem(_marker, TxtSampleValue.Text));
     }
 
     private void BtnRemoveRule_Click(object sender, RoutedEventArgs e)
@@ -404,8 +398,8 @@ public partial class AddMonitorDialog : Window
         Extractors = distinctPairs.Select(p => p.Rule).ToList();
         VarNames = distinctPairs.Select(p => p.Var).ToList();
 
-        // 多变量 fail-closed（回放端 Runner 同款校验，提前到弹窗内拦截）：第 1 条必填；
-        // 显式名须合法且互不重复；2..N 留空=回落 {首名.序} 派生（旧任务行为零变化）
+        // 多变量 fail-closed（回放端 Runner 同款校验，提前到弹窗内拦截）：默认不存变量——名字留空=
+        // 该条值只提取不存（合法默认态，不再强制第 1 条必填）；填了名须合法且互不重复
         if (_stepMode)
         {
             if (VarNames.Count == 0)
@@ -418,13 +412,7 @@ public partial class AddMonitorDialog : Window
             for (var i = 0; i < VarNames.Count; i++)
             {
                 var vn = VarNames[i];
-                if (i == 0 && vn.Length == 0)
-                {
-                    MessageBox.Show(this, "第 1 条规则的存入变量不能为空（后续步骤以 {变量} 引用）。\n请填写后重新点击\"确定插入\"。",
-                        "存入变量缺失", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
-                if (vn.Length == 0) continue; // 2..N 留空=派生回落，合法
+                if (vn.Length == 0) continue; // 留空=不存变量（默认态）
                 if (!UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(vn))
                 {
                     MessageBox.Show(this, $"第 {i + 1} 条规则的存入变量名不合法：'{vn}'（须字母/下划线开头，仅字母、数字、下划线）。\n请修改后重新点击\"确定插入\"。",
@@ -438,7 +426,7 @@ public partial class AddMonitorDialog : Window
                     return;
                 }
             }
-            VarName = VarNames[0];
+            VarName = VarNames.FirstOrDefault(v => v.Length > 0) ?? "";
         }
 
         // 保存策略（候选二选一）：按点 或 按时间（单位换算成秒）
