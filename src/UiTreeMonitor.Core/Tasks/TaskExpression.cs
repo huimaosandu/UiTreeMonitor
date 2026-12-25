@@ -17,10 +17,11 @@ public static class TaskExpression
 
     private static readonly Regex VarNamePattern = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
 
-    /// <summary>步骤寻址引用 {N.结果}（项10，2026-12-23 批3）：N=步骤树序号（IndexText 同款编号 1、1.1）。
-    /// 替换不在本类做——运行期由 RecordingTaskRunner 把已执行步骤的结果并入替换表（未执行/不存在序号
+    /// <summary>步骤寻址引用 {N.字段}（项10，2026-12-23 批3；20261225 同族扩展）：
+    /// N=步骤树序号（IndexText 同款编号 1、1.1），字段 ∈ 结果/成功/开始时间/结束时间（StepFields 常量）。
+    /// 替换不在本类做——运行期由 RecordingTaskRunner 把已执行步骤的记账并入替换表（未执行/不存在序号
     /// 在 Runner 侧 fail-closed 报错，错误文案要指出"哪一步没执行"，通用变量报错说不清）。</summary>
-    public static readonly Regex StepResultPattern = new(@"\{([0-9]+(?:\.[0-9]+)*)\.结果\}", RegexOptions.Compiled);
+    public static readonly Regex StepResultPattern = new(@"\{([0-9]+(?:\.[0-9]+)*)\.(结果|成功|开始时间|结束时间)\}", RegexOptions.Compiled);
 
     /// <summary>变量名是否合法（编辑器校验用）。</summary>
     public static bool IsValidVarName(string name) => VarNamePattern.IsMatch(name ?? "");

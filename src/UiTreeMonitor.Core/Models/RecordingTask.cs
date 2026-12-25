@@ -43,6 +43,16 @@ public static class ConditionOps
     public const string LessOrEqual = "≤";
 }
 
+/// <summary>触发器条件专属运算符（20261225 触发变量重构；存储值即为 JSON 值，与 ConditionOps 同先例）。
+/// 布尔=为真/为假（无右值）；文本=不包含/正则匹配；大小比较与等于/包含复用 ConditionOps。</summary>
+public static class TriggerOps
+{
+    public const string IsTrue = "为真";
+    public const string IsFalse = "为假";
+    public const string NotContains = "不包含";
+    public const string Regex = "正则匹配";
+}
+
 /// <summary>比较类型（项6，2026-12-23 批3）：显式指定条件/触发器条件两侧按什么类型比较。
 /// Auto=旧行为（双侧可解析数值按数值比，否则文本比），兼容旧任务默认值。</summary>
 public static class CompareModes

@@ -460,3 +460,16 @@
 - 已知迁移边界（诚实记录）：**旧多规则任务**（VarNames 空、靠 {名.2} 派生）编辑重存后，2..N 规则名回填为空 → 重存后不再派生落值（Runner 运行不受影响，只有用户主动重存才变）；用户为唯一作者，需要时重填名即可。
 - 测试：替换 1 用例（PartialExplicitNames：空名断言从"回落 {depth}"改判"不落 depth"）+ 新增 2 用例（全空不存仍 Completed / 旧任务无 VarNames 回落零变化）。**诚实记录：新断言未单独跑红**——新断言（depth 不落）与旧实现行为（depth 落值）互斥，红可由被替换的旧断言反向证明；命令 `dotnet test tests/UiTreeMonitor.Tests`，回执 `已通过! - 失败: 0，通过: 360`。
 - 未做：实机 GUI 复验（用户明示"不用测试了"）；弹窗 UI 行为仅由 XAML/代码走读保证。
+
+## 2026-12-25 触发器"触发变量+触发条件"重构 + 全局变量步骤筛选（分支 feature/trigger-var-picker）
+
+- **需求（用户 2026-12-25，两条消息）**：①触发器编辑界面完全重构——三区 GroupBox"路子不对"，要"触发变量+触发条件"一幕了然：触发变量=任一之前步骤的变量（可按步骤序号筛选；每步基础变量 开始时间/结束时间/运行结果；步骤特有如循环的结束轮次、截图保存成功才算 ok）；时间也可作触发变量；数值条件=大小比较、布尔=true/false、文本=等于/包含/不包含/正则；多变量多条件可组合复杂逻辑。②其他所有可选变量的编辑界面同样支持按步骤序号筛选该步输出变量。
+- **过程留痕（分级结论）**：本仓库无 charter/architecture.md（既有留痕体系承载，跳过说明同前案）；改动=触发器条件编辑 UI 重排 + 复用既有 `{N.结果}` 步骤寻址契约同族扩展（{N.开始时间}/{N.结束时间}/{N.成功}）+ 新增 Core 目录 StepVarCatalog + 触发器四运算符（为真/为假/不包含/正则）。不改模块对外接口、不加横切规则 → 本层（L3）做。
+- **实现落点**：Core=StepVarCatalog（目录纯函数）+ TriggerCondEval（为真/为假/不包含/正则）+ TaskExpression.StepResultPattern 扩字段 + Runner 步骤记账（_stepRuns：开始/结束/ok）与 SubstituteText/触发条件求值；App=StepEditDialog 触发面板重排（触发变量+条件+值单表；多条件组合 GroupBox；边沿/防抖/冷却/超时/轮询收进"高级"Expander；删 CboGenSource/CboInsGenExpr）+ 头部全局"变量筛选"行（CboVarStepFilter 重建全部 16 处注册表变量下拉与触发变量下拉）+ RecordingPanel 传目录。
+- **测试记录**：
+  - 完成标准：目录条目/编号/stopAt 排除/禁用跳过正确；{N.成功} 等字段匹配与端到端替换；未定义序号 fail-closed；为真/为假/不包含/正则真值表；触发器端到端（Expression={1.成功} Op=为真 → fired）；JSON 往返不丢字段。
+  - 命令：`dotnet test --filter TriggerVarRedesign` → `已通过! - 失败: 0，通过: 13`（红→绿：新类型未建时首跑编译失败=红，实现后 13/13 绿）。
+  - 全量：`dotnet test tests/UiTreeMonitor.Tests/UiTreeMonitor.Tests.csproj` → `已通过! - 失败: 0，通过: 373，已跳过: 0，总计: 373`（EXIT=0）。
+  - 构建：`dotnet build src/UiTreeMonitor.App/UiTreeMonitor.App.csproj` → `已成功生成。0 个错误`（6 警告均既有：CS8632×4 A11ySharedUx、CS8604×2 MainWindow，非本次引入）。
+  - 失败项：无。实机 UI 验收（uamcp：触发面板选变量自动配条件/bool 无右值/其他弹窗筛选行）待 dist 实例验证，见下条挂起项。
+- **挂起项（不阻塞提交）**：实机验证未跑（publish 会杀所有 UiTreeMonitor 进程，等用户确认另一会话任务状态后再做）。

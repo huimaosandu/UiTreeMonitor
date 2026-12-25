@@ -2801,7 +2801,9 @@ public partial class RecordingPanel : UserControl
             // ★ 方案B（2026-12-23 AppHangB1）：弹窗内"读当前值"按钮同样走有界读——超时回 null（弹窗按读不到处理）
             prop => UiBoundedReader.Read(() =>
                 RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null).Value,
-            CurrentVariables(), position, isNew)
+            CurrentVariables(), position, isNew,
+            // 步骤产出变量目录（20261225）：本步之前的产出才可选（当前步自己的产出在它执行前不可用）
+            StepVarCatalog.Build(_steps, node))
         { Owner = Window.GetWindow(this) };
         var ok = dlg.ShowDialog() == true;
         if (ok) RegisterStepWrittenVar(node); // 项2：写入型步骤（计算/条件存变量等）确认后自动登记变量表
