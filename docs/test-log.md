@@ -362,4 +362,12 @@
 - 完成标准①：日志栏开启时高拍频回放界面不再卡顿（UI 线程日志负载从每行一个调度项降到每 200ms 一批）。命令：`dotnet test`（RunLogBufferTests）+ 待 publish 后实机验收。回执关键行：`已通过! - 失败: 0，通过: 347`（含 RunLogBuffer 3 例：顺序拼接取走即空、空缓冲空串、4 线程×1000 Push 零丢失）。失败项与处理：无。
 - 完成标准②：循环间隔 <10ms 时两启动入口（面板回放/右键热键）启动前弹窗确认，取消则不启动。命令：`dotnet test`（TaskLoopChecksTests 7 例）。回执关键行：同上 347 全绿（<10 返回间隔、0 连拍覆盖、≥10 null、禁用步忽略、嵌套递归、无循环 null、多循环取最小）。失败项与处理：首版契约把「≥阈值返回原值还是 null」留给调用方判，测试红（LoopAtOrAbove10ms）暴露契约歧义→收紧为「只有 <阈值才返回，阈值判定单源在 Core」（红→改契约→绿）。
 - 实现落点：Core/Tasks/TaskLoopChecks.cs（阈值常量+FastestLoopIntervalMs）、Core/Tasks/RunLogBuffer.cs（Push/Drain）；App RecordingPanel（_logBuffer+_logFlushTimer 200ms 批量 FlushLogBatch，开/关/Loaded/Unloaded 四处起停）+ StartPlayback 弹窗、MainWindow StartRecTask 弹窗。
-- 待办：publish 后实机验收①（开日志栏跑 5ms 回放看界面）与②（面板与右键各弹一次确认）。
+### 实机验收回执（publish 后，2026-12-25 09:00-09:08，exe pid 15240 = e566e79）
+- 验收①（日志栏不卡）：面板回放并行复现 @5ms，日志栏全程开着——界面流畅无卡顿，942 拍完成（轮内我方连发 3 次全树 UIA 读树造成的尖峰计为测量干扰不计入；无干扰段 循环.周期 avg 5.31ms 健康）。日志栏 200ms 批量刷生效（09:05:53 回执：日志.写盘 n=3832 avg=0.08ms，UI 无洪泛）。
+- 验收②a（面板入口弹窗）：回放并行复现 @5ms →「高速循环确认」弹窗出现 → 点是(Y)放行 → 942 拍 @5ms 完成。
+- 验收②b（右键入口弹窗 + 取消路径）：uamcp run_script run-20261225-090726-554 五步 5/5 pass——右键「并行复现」行 → wait MenuItem 启动任务(AutomationId=MenuRecTaskStart) → click 启动任务 → wait Button 是(Y) present → click 否(N)。随后 find_elements 断言状态栏：`TxtStatus = 已取消启动 '并行复现'（高速循环未确认）`。两入口等价 + 取消不启动，全部落地。
+- 失败项与处理：无（右键验收前两次脚本失败系 run_script wait 语法（until 必须含 element 键）与菜单未出现重试，非应用缺陷）。
+- 首跑丢帧归因（用户报告「第一次跑总丢一些帧，第二次以后不丢」，用其本人测试日志 20261225_090353.log 定案）：
+  - 第 1 轮（09:04:42）：`定位.元素包装 = 95ms`（尖峰1，一次性 UIA 元素包装冷启动）+ `截图.WGC建会话 = 77ms`（尖峰1，进程内首建）落在循环窗口内；`循环.周期 max=21.1ms`（10ms 档首拍过冲）→ 496/500 丢 4 拍。
+  - 第 2 轮（09:04:54）：元素包装 12.7ms 尖峰0、**WGC建会话整段消失**（会话进程级缓存命中）、`循环.周期 max=10.5ms` → 500/500 零丢。
+  - **结论（置信度：高）**：首跑丢帧=一次性成本（UIA 元素包装冷启动 95ms、WGC 建会话 77ms、JIT 冷路径，末项为推断中置信）落在循环时长窗口内；第二次起三级缓存（定位缓存/WGC 会话/JIT）已热故不丢。已有预热是 best-effort 且只扫直接子步，未覆盖循环体首拍的元素包装与 WGC 建会话。属已知一次性成本非回归；若要根除，方案=启动循环前做一次完整 dry-run 拍（把全部一次性成本挪到计时外）——仅记录方案，未动码，待用户决定。
