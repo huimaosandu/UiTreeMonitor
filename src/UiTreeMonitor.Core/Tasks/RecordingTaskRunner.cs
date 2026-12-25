@@ -105,32 +105,68 @@ public sealed class RecordingTaskRunner : IDisposable
         return located;
     }
 
-    /// <summary>循环首拍 dry-run 预拍（2026-12-25，取代 2026-12-24 的定位/WGC 定向预热）：对循环扁平化
-    /// 子步骤里的读类步骤（监控/截图/读值）真实执行一遍、产物全丢弃——把首拍一次性成本（元素包装冷启动
-    /// ~95ms、WGC 建会话 ~77ms、读路径 JIT，实测 20261225_090353.log 首跑 496/500、次轮缓存热 500/500）
-    /// 整体挪到计时墙钟外。定向预热只覆盖直接子步骤的定位（嵌套/并行分支内的监控步漏掉）且要逐形态枚举；
-    /// dry-run 不枚举形态，新增读类步骤自动被覆盖。动作/触发器/弹窗绝不重放（会对目标多点一次）；
-    /// 常规（非快速）截图只热定位不捕获（高亮闪屏是用户可见副作用）。best-effort：单步失败静默跳过
-    /// （真拍按原语义 fail-closed 报错），取消立即穿透。</summary>
+    /// <summary>循环首拍 dry-run 预拍（2026-12-25，取代 2026-12-24 的定位/WGC 定向预热）：对循环子树里的
+    /// 读类步骤（监控/截图/读值）真实执行一遍、产物全丢弃——把首拍一次性成本整体挪到计时墙钟外。
+    /// 并行组整组下沉到槽位线程池上预拍（2026-12-25 补：池线程创建+STA/COM 初始化+池线程 JIT 也是
+    /// 首拍一次性成本，实测 10ms 档首跑 周期 max 20.4ms vs 热跑 13-14ms、丢 ~5 拍）。动作/触发器/弹窗
+    /// 绝不重放（会对目标多点一次）；常规（非快速）截图只热定位不捕获（高亮闪屏是用户可见副作用）。
+    /// best-effort：单步失败静默跳过（真拍按原语义 fail-closed 报错），取消立即穿透。</summary>
     private void DryRunLoopBeat(StepNode node)
     {
         Uia.WgcFrameSource.WarmupDevice(); // 进程级设备熔断预热保留；窗口会话由 dry 截图自然建（miss 也在墙钟外）
-        foreach (var child in FlattenEnabled(node.Children))
+        DryRunSteps(node.Children);
+    }
+
+    /// <summary>预拍递归：读类叶就地拍；并行组下沉池线程整组拍；其余容器（循环/条件等）递归找读类叶。</summary>
+    private void DryRunSteps(List<StepNode> steps)
+    {
+        foreach (var child in steps)
         {
+            if (!child.IsEnabled) continue;
             _cts.Token.ThrowIfCancellationRequested();
             try
             {
                 switch (child.Kind)
                 {
-                    case StepKinds.Monitor: ExecuteMonitorStep(child, dryRun: true); break;
-                    case StepKinds.Screenshot: ExecuteScreenshot(child, dryRun: true); break;
-                    case StepKinds.ReadValue: ExecuteReadValue(child, dryRun: true); break;
+                    case StepKinds.Parallel:
+                        DryRunParallelGroup(child);
+                        break;
+                    case StepKinds.Monitor:
+                    case StepKinds.Screenshot:
+                    case StepKinds.ReadValue:
+                        DryRunReadLeaf(child);
+                        break;
+                    default:
+                        DryRunSteps(child.Children); // 容器不下拍：下沉找读类叶（动作/延时/弹窗绝不重放）
+                        break;
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 AppLog.Write("TASK", $"首拍 dry-run 跳过（{child.DisplayText}）: {ex.Message}");
             }
+        }
+    }
+
+    /// <summary>并行组预拍：真建槽位线程池 + 分支经 RunAll 派发到各自槽位 STA 线程上 dry（产物全丢弃）——
+    /// 池创建/线程自旋/COM 初始化与真拍同通道完成，beat 1 只剩真实工作。失败静默（真拍 fail-closed 不变）。</summary>
+    private void DryRunParallelGroup(StepNode node)
+    {
+        var branches = node.Children.Where(c => c.IsEnabled).ToList();
+        if (branches.Count == 0) return;
+        _parallelPool ??= new ParallelBranchPool(_cts.Token, Task.Name);
+        var actions = branches.Select(b => (Action)(() => DryRunSteps(new List<StepNode> { b }))).ToList();
+        Uia.ProfileProbe.Measure("并行.RunAll", () => _parallelPool.RunAll(actions));
+    }
+
+    /// <summary>单个读类叶的预拍分派（与真拍同一执行方法，dryRun 截断产物）。</summary>
+    private void DryRunReadLeaf(StepNode leaf)
+    {
+        switch (leaf.Kind)
+        {
+            case StepKinds.Monitor: ExecuteMonitorStep(leaf, dryRun: true); break;
+            case StepKinds.Screenshot: ExecuteScreenshot(leaf, dryRun: true); break;
+            case StepKinds.ReadValue: ExecuteReadValue(leaf, dryRun: true); break;
         }
     }
 

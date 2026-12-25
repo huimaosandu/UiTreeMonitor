@@ -98,4 +98,37 @@ public class DryRunWarmupTests
         Assert.Equal(RecTaskRunState.Failed, snap.State);
         Assert.Contains("截图", snap.LastError);
     }
+
+    [Fact]
+    public void Runner_Loop_DryRun_ParallelGroupWarmedOnPoolThreads()
+    {
+        // 并行组预拍下沉池线程（2026-12-25 补）：loop > parallel(监控,监控)——dry 经 ParallelBranchPool
+        // 派发到槽位 STA 线程真建池（线程创建/COM 初始化出墙钟），真拍照常完成且计轮正确。
+        var monitor = new StepNode
+        {
+            Kind = StepKinds.Monitor,
+            Monitor = new MonitorStepSpec { ElementSpec = "spec", ElementName = "深度", Property = "IsEnabled" },
+            VarName = "v",
+        };
+        static StepNode Variant(StepNode src, string varName) { var copy = src.Clone(); copy.VarName = varName; return copy; }
+        var group = new StepNode
+        {
+            Kind = StepKinds.Parallel,
+            Children = new List<StepNode>
+            {
+                Variant(monitor, "v1"),
+                Variant(monitor, "v2"),
+            },
+        };
+        var runner = new RecordingTaskRunner(
+            LoopTask("并行组预拍下沉池", 3, 0, group),
+            _ => new A11yElement());
+
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("False", runner.Variables["v1"]); // 两分支真拍各写各的变量
+        Assert.Equal("False", runner.Variables["v2"]);
+        Assert.Equal("3", runner.Variables["loopRounds"]);
+    }
 }
