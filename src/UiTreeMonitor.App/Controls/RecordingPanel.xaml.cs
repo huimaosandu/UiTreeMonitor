@@ -2832,6 +2832,7 @@ public partial class RecordingPanel : UserControl
         if (dlg.ShowDialog() != true || !dlg.Confirmed) return false;
         m.Property = dlg.MonitorProperty;
         m.Extractors = dlg.Extractors.ToList();
+        m.VarNames = dlg.VarNames.ToList(); // 多变量：各规则的显式存入变量名
         m.AutoSaveData = dlg.AutoSaveData; // 项3：自动保存/报告勾选随编辑写回
         m.AutoReport = dlg.AutoReport;
         node.VarName = dlg.VarName;
@@ -2850,10 +2851,24 @@ public partial class RecordingPanel : UserControl
             StepKinds.Prompt when node.PromptMode is PromptModes.Text or PromptModes.Number => node.VarName.Trim(),
             _ => "",
         };
-        if (!UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(name)) return;
-        var vars = CurrentVariables();
-        if (vars.Any(v => v.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) return;
-        vars.Add(new TaskVariable { Name = name, Type = VarTypes.Text, Note = "步骤写入自动登记" });
+        if (UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(name))
+        {
+            var vars = CurrentVariables();
+            if (!vars.Any(v => v.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                vars.Add(new TaskVariable { Name = name, Type = VarTypes.Text, Note = "步骤写入自动登记" });
+        }
+        // 多变量（2026-12-25）：监控步各规则的显式存入变量同步登记（值2..N 不再只在 {名.N} 派生里隐身）
+        if (node.Monitor is not null)
+        {
+            var vars = CurrentVariables();
+            foreach (var vn in node.Monitor.VarNames)
+            {
+                var n2 = vn.Trim();
+                if (!UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(n2)) continue;
+                if (vars.Any(v => v.Name.Equals(n2, StringComparison.OrdinalIgnoreCase))) continue;
+                vars.Add(new TaskVariable { Name = n2, Type = VarTypes.Text, Note = "监控规则变量自动登记" });
+            }
+        }
     }
 
     /// <summary>扫描步骤树收集全部"步骤写入"变量名（监控/读值/计算/设置变量/输入弹窗；项2 变量列表只读分组数据源）。</summary>
@@ -2873,6 +2888,12 @@ public partial class RecordingPanel : UserControl
                 if (UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(name)
                     && !names.Contains(name, StringComparer.OrdinalIgnoreCase))
                     names.Add(name);
+                // 多变量（2026-12-25）：监控步各规则的显式存入变量同为"步骤写入"变量
+                if (n.Monitor is not null)
+                    foreach (var vn in n.Monitor.VarNames)
+                        if (UiTreeMonitor.Core.Tasks.TaskExpression.IsValidVarName(vn.Trim())
+                            && !names.Contains(vn.Trim(), StringComparer.OrdinalIgnoreCase))
+                            names.Add(vn.Trim());
                 Walk(n.Children);
             }
         }

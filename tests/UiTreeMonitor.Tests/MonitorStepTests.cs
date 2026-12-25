@@ -276,6 +276,135 @@ public class MonitorStepTests
         Assert.Equal("a", runner.Variables["depth.2"]); // {depth.2} 子引用可取
     }
 
+    // ==== 多变量（2026-12-25）：每条提取规则可显式命名存入变量；空/缺回落旧 {名}/{名.N} 约定 ====
+
+    [Fact]
+    public void Clone_Monitor_VarNames_DeepCopied()
+    {
+        var node = MakeNode();
+        node.Monitor!.VarNames = new List<string> { "width", "" }; // 第2条留空=派生回落
+        var copy = node.Clone();
+
+        var m = copy.Monitor!;
+        Assert.Equal(new List<string> { "width", "" }, m.VarNames); // 漏 Clone=保存即静默丢配置
+        Assert.NotSame(node.Monitor!.VarNames, m.VarNames); // 深拷贝
+        m.VarNames.Add("x");
+        Assert.Equal(2, node.Monitor!.VarNames.Count);
+    }
+
+    [Fact]
+    public void JsonRoundTrip_Monitor_VarNames_Preserved()
+    {
+        var node = MakeNode();
+        node.Monitor!.VarNames = new List<string> { "width", "" };
+        var task = new RecordingTask { Name = "多变量", Steps = new List<StepNode> { node } };
+        var loaded = RecordingTask.FromJson(task.ToJson());
+
+        Assert.NotNull(loaded);
+        var m = Assert.Single(loaded!.Steps).Monitor;
+        Assert.NotNull(m);
+        Assert.Equal(new List<string> { "width", "" }, m!.VarNames);
+    }
+
+    [Fact]
+    public void JsonRoundTrip_OldTaskWithoutVarNames_LoadsEmpty()
+    {
+        // 旧任务 JSON 无 varNames 字段：必须照常加载（空列表=全部走旧 {名}/{名.N} 回落，行为零变化）
+        var json = """
+        {
+          "name": "旧单变量任务",
+          "steps": [ {
+            "kind": "monitor", "route": "structure", "varName": "depth",
+            "monitor": {
+              "elementSpec": "spec:v3|route=structure|proc=testapp|rid=42|name=深度|type=Edit",
+              "elementName": "深度 Edit", "property": "ValuePattern.Value",
+              "extractors": [ "re:(\\d+)", "re:(\\w)" ]
+            }
+          } ]
+        }
+        """;
+        var loaded = RecordingTask.FromJson(json);
+
+        Assert.NotNull(loaded);
+        var m = Assert.Single(loaded!.Steps).Monitor;
+        Assert.NotNull(m);
+        Assert.Empty(m!.VarNames);
+        Assert.Equal(2, m.Extractors.Count);
+    }
+
+    [Fact]
+    public void Runner_Monitor_ExplicitVarNames_EachRuleToOwnVar()
+    {
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors = new List<string> { @"re:(\w+)", @"re:(a)" }; // "False" → False, a
+        node.Monitor.VarNames = new List<string> { "alpha", "beta" };
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "多变量", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("False", runner.Variables["alpha"]); // 值1 存显式名（不再写 VarName）
+        Assert.Equal("a", runner.Variables["beta"]);      // 值2 存自己的名（不再 {depth.2} 派生）
+        Assert.False(runner.Variables.ContainsKey("depth")); // 显式名接管后基础名不写
+        Assert.False(runner.Variables.ContainsKey("depth.2"));
+        Assert.Contains("{alpha} = False", node.RunResult);
+        Assert.Contains("{beta} = a", node.RunResult);
+    }
+
+    [Fact]
+    public void Runner_Monitor_PartialExplicitNames_MixedFallback()
+    {
+        // 混合：值1 显式名缺失（空）→ 回落 {VarName}；值2 显式名 → {beta}；不再产 {depth.2}
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors = new List<string> { @"re:(\w+)", @"re:(a)" };
+        node.Monitor.VarNames = new List<string> { "", "beta" };
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "混合回落", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("False", runner.Variables["depth"]);  // 值1 回落旧名
+        Assert.Equal("a", runner.Variables["beta"]);       // 值2 显式名
+        Assert.False(runner.Variables.ContainsKey("depth.2"));
+    }
+
+    [Fact]
+    public void Runner_Monitor_InvalidExplicitVarName_FailsClosed()
+    {
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors = new List<string> { @"re:(\w+)", @"re:(a)" };
+        node.Monitor.VarNames = new List<string> { "alpha", "1bad" };
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "显式名非法", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Failed, snap.State);
+        Assert.Contains("变量名不合法", snap.LastError);
+        Assert.Contains("1bad", snap.LastError); // 错误可读：指名是哪个变量
+    }
+
+    [Fact]
+    public void Runner_Monitor_DuplicateExplicitVarNames_FailClosed()
+    {
+        var node = MakeNode();
+        node.Monitor!.Property = "IsEnabled";
+        node.Monitor.Extractors = new List<string> { @"re:(\w+)", @"re:(a)" };
+        node.Monitor.VarNames = new List<string> { "dup", "dup" };
+        var runner = new RecordingTaskRunner(
+            new RecordingTask { Name = "显式名重复", Steps = new List<StepNode> { node } },
+            _ => new A11yElement());
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Failed, snap.State);
+        Assert.Contains("重名", snap.LastError);
+    }
+
     [Fact]
     public void JsonRoundTrip_Monitor_AutoSaveFlags_Preserved()
     {

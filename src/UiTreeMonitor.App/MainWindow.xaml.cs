@@ -1190,6 +1190,7 @@ public partial class MainWindow : Window
                             ElementName = name,
                             Property = pickDlg.MonitorProperty,
                             Extractors = pickDlg.Extractors.ToList(),
+                            VarNames = pickDlg.VarNames.ToList(), // 多变量：各规则的显式存入变量名
                             AutoSaveData = pickDlg.AutoSaveData, // 项3：自动保存/报告随插入落配置
                             AutoReport = pickDlg.AutoReport,
                             WindowName = pickWindowName, // 项1：捕获时固化顶层窗口名

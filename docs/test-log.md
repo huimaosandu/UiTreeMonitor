@@ -422,3 +422,26 @@
   - ①后台可见态注入 Ctrl+8 → `13:52:48.661 Hotkey fired: Ctrl+8 → '并行复现'` ✓（该键历史上首次触发）
   - ②最小化态 → `13:53:02.236 fired` ✓ ③托盘隐藏态（PostMessage WM_CLOSE → Hide）→ `13:53:12.408 fired` ✓
 - 失败项与处理：验收前发现用户 13:36 现绑的 Ctrl+Shift+2/6 已持久化（settings.json 与我上轮手工清理并存，以应用实存为准），不影响本修复验收。
+
+## 监控多提取规则×多变量（2026-12-25，用户报告「监控可以创建多个提取规格，对应多个变量，目前只支持一个变量，重新修改」）
+
+### 分级结论（过程留痕）
+- 对照 charter：不触定位/目标/非目标——监控步骤能力补全，仍在录制回放主线内。对照 architecture：Core 模型字段新增（MonitorStepSpec.VarNames）+ App 弹窗 UI + Runner 变量落名，三处各自职责内、模块对外接口零变更、无新横切规则——L3，单 agent 亲自做。影响面检索：Extractors/VarName 命中 RecordingTask.cs / RecordingTaskRunner.cs / AddMonitorDialog / RecordingPanel / MainWindow / StepEditDialog / MonitorStepTests，全部纳入改动清单。
+
+### 完成标准
+1. 编辑/插入监控步：每条提取规则可命名自己的存入变量（第 1 条必填，2..N 可留空=旧 {名.N} 派生回落）；
+2. 回放：值 i 存入 {对应变量}，非法名/重名 fail-closed 失败且错误可读；
+3. 旧任务（无 VarNames 字段）行为零变化（{名}/{名.N} 照旧）；Clone/JSON 往返不丢字段。
+
+### 测试记录
+- 完成标准② Runner 端到端（先红后绿）：新增 7 用例（Clone 深拷贝 / JSON 往返 / 旧 JSON 无 varNames 加载 / 显式名各存各变量+不写基础名与派生名 / 混合回落 / 显式名非法 fail-closed / 显式名重复 fail-closed）。命令：`dotnet test tests/UiTreeMonitor.Tests`。
+  - 第一轮红：`error CS1061: MonitorStepSpec 未包含 VarNames`（预期红，实现尚不存在）。
+  - 实现后第一轮：2 失败——`Runner_Monitor_SingleShot/SubValues`：我把旧派生名 `depth.2` 也送进 `IsValidVarName` 字面校验（点号不合法）→ **旧多规则任务全灭的回归，测试当场抓住**。修正：校验只针对显式名，派生名系统生成免检（VarPattern 引用语义）。
+  - 终局回执：`已通过! - 失败: 0，通过: 358`（351 存量 + 7 新增，0 失败）。
+- 失败项与处理：上述派生名回归已修；无静默跳过。
+
+### 过程留痕
+- 兼容契约（关键决定）：VarNames[i] 非空=显式接管（值 i 存 {显式名}，基础名/点号派生不再写）；空/缺=旧约定回落（值1→{VarName}，值N→{VarName.N}）——旧任务零迁移成本，编辑弹窗对旧任务回填 第1条=基名、2..N=空，确认后行为不变。
+- 弹窗去重语义收紧：旧 `Extractors.Distinct()` 按规则文本去重会错位配对，改为 (规则,变量) 对整体去重——同规则文本不同变量各算一条。
+- 变量登记扩面：RegisterStepWrittenVar / CollectStepWrittenVars 补登记监控步显式 VarNames（值2..N 不再只在 {名.N} 里隐身）。
+- 自检：完成标准①②③ 分别由 弹窗实现+实机验收 / Runner 测试 7 例 / Clone+JSON 测试 2 例 覆盖；实机验收见下补。

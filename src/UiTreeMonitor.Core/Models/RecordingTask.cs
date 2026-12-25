@@ -301,6 +301,9 @@ public sealed class MonitorStepSpec
     /// <summary>值提取规则（锚点正则 / re:正则），空=存原始值。多条依次产出 值1..值N，值1 存变量
     /// （{varName}），值2..N 存 {varName.2}..{varName.N}（TaskExpression.VarPattern 的点号子引用）。</summary>
     public List<string> Extractors { get; set; } = new();
+    /// <summary>各提取规则的显式存入变量名（与 Extractors 一一对应；2026-12-25 多变量）：非空且合法 →
+    /// 值 i+1 存 {VarNames[i]}；空/缺 → 兼容回落（值1→{VarName}，值N→{VarName.N}）。旧任务无此字段=空列表。</summary>
+    public List<string> VarNames { get; set; } = new();
     /// <summary>回放结束后自动保存采样数据为 CSV（文件落 <see cref="MonitorDataExport.SaveDirectory"/>）。</summary>
     public bool AutoSaveData { get; set; } = false;
     /// <summary>随数据一并生成 HTML 绘图报告（数值列画折线；依赖 AutoSaveData，联动勾选）。</summary>
@@ -314,6 +317,7 @@ public sealed class MonitorStepSpec
     {
         ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
         Extractors = new List<string>(Extractors),
+        VarNames = new List<string>(VarNames),
         AutoSaveData = AutoSaveData, AutoReport = AutoReport, WindowName = WindowName,
     };
 }

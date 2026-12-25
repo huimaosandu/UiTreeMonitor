@@ -5,6 +5,9 @@
         MinHeight="500" MinWidth="560"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip"
         FontFamily="Microsoft YaHei" FontSize="13">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
     <Grid Margin="20,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
@@ -63,16 +66,7 @@
                              Height="28" VerticalContentAlignment="Center" FontSize="13"/>
                 </Grid>
 
-                <!-- 存入变量（仅步骤模式显示）：单拍读到并提取的值存进该变量，后续步骤以 {变量} 引用 -->
-                <Grid x:Name="GridVarName" Margin="0,0,0,10" Visibility="Collapsed">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="90"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="存入变量：" VerticalAlignment="Center"/>
-                    <TextBox x:Name="TxtVarName" Grid.Column="1" Height="28" VerticalContentAlignment="Center"
-                             ToolTip="读到的值（按提取规则处理后）存入该任务变量，后续步骤以 {变量名} 引用；输入框按 {名} 形态显示（括号自动剥除），须字母/下划线开头，仅字母数字下划线"/>
-                </Grid>
+                <!-- 存入变量（2026-12-25 多变量）：已移到下方每条提取规则行内（步骤模式） -->
 
                 <!-- 项3（仅步骤模式）：随时增量落盘 CSV（中断不丢）+ 任务结束生成 HTML 绘图报告 -->
                 <StackPanel x:Name="PnlMonitorExport" Margin="12,0,0,10" Orientation="Horizontal" Visibility="Collapsed">
@@ -142,7 +136,15 @@
                                                  VerticalScrollBarVisibility="Auto"
                                                  ToolTip="复制自当前值：用「插入标记」在要提取的部分前后各插一次标记；或改为 re:正则（可多行）"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                            <Button Content="插入标记" Padding="8,3" FontSize="12"
+                                            <!-- 存入变量（仅步骤模式显示；2026-12-25 多变量）：本条规则的提取值存进该变量 -->
+                                            <StackPanel Orientation="Horizontal"
+                                                        Visibility="{Binding DataContext.StepMode, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="存入变量：" VerticalAlignment="Center" FontSize="12"/>
+                                                <TextBox Text="{Binding VarName, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"
+                                                         Width="130" Height="26" Margin="4,0,0,0" VerticalContentAlignment="Center" FontSize="12"
+                                                         ToolTip="本条规则的提取值存入该任务变量，后续步骤以 {变量名} 引用。第 1 条必填（字母/下划线开头）；第 2..N 条留空=按旧约定派生 {首变量名.序号}"/>
+                                            </StackPanel>
+                                            <Button Content="插入标记" Padding="8,3" FontSize="12" Margin="6,0,0,0"
                                                     Click="BtnInsertMarker_Click"
                                                     ToolTip="在光标处插入截取标记；选中一段文字则在其两端包裹标记"/>
                                             <Button Content="删除" Margin="6,0,0,0" Padding="8,3" FontSize="12"

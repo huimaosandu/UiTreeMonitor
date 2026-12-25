@@ -1380,8 +1380,8 @@ public sealed class RecordingTaskRunner : IDisposable
 
     /// <summary>监控采样步骤（单拍，2026-12-21 拍板）：解析目标 → 读一次属性 → 按提取规则出值 → 存入变量。
     /// 节奏不归本步骤：重复采样/同拍截图由外层 循环/并行组 编排（内部 采集间隔/监控时长 循环已废弃）。
-    /// fail-closed：未配置 / 变量名不合法 / 目标未找到立即失败且错误可读。
-    /// 提取规则多条依次产出 值1..值N：值1 存变量，其余值仅进步骤结果与日志。</summary>
+    /// fail-closed：未配置 / 变量名不合法（含各规则显式名）/ 目标未找到立即失败且错误可读。
+    /// 多变量（2026-12-25）：值 i 存 {VarNames[i]}（非空显式名）；空/缺回落旧约定（值1→{VarName}，值N→{VarName.N}）。</summary>
     private string ExecuteMonitorStep(StepNode node, bool dryRun = false)
     {
         var m = node.Monitor;
@@ -1389,6 +1389,29 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException("监控采样步骤未配置目标元素（重新插入或编辑该步骤）");
         if (!TaskExpression.IsValidVarName(node.VarName))
             throw new InvalidOperationException($"变量名不合法：'{node.VarName}'（须字母/下划线开头，仅字母数字下划线）");
+
+        // 各值的落名（配置级，读值前先校验——fail-closed 不浪费一次跨进程读）：显式名非法/重复立即失败。
+        // 校验只针对显式名：旧派生名 {名.N} 含点号、按 VarPattern 引用语义合法但不属 IsValidVarName 字面，
+        // 系统-generated 免检（2026-12-25 实测：对派生名跑字面校验=旧多规则任务全灭）。
+        var valueCount = Math.Max(1, m.Extractors.Count);
+        var targetNames = new string[valueCount];
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { node.VarName };
+        for (var i = 0; i < valueCount; i++)
+        {
+            var explicitName = i < m.VarNames.Count ? m.VarNames[i]?.Trim() ?? "" : "";
+            if (explicitName.Length == 0)
+            {
+                targetNames[i] = i == 0 ? node.VarName : $"{node.VarName}.{i + 1}"; // 旧约定回落
+                continue;
+            }
+            if (!TaskExpression.IsValidVarName(explicitName))
+                throw new InvalidOperationException(
+                    $"变量名不合法：'{explicitName}'（监控步骤第 {i + 1} 条提取规则的存入变量须字母/下划线开头，仅字母数字下划线）");
+            if (!seenNames.Add(explicitName))
+                throw new InvalidOperationException(
+                    $"监控步骤存入变量重名：'{explicitName}'（第 {i + 1} 条提取规则与前面的变量名重复——各规则须存不同变量）");
+            targetNames[i] = explicitName;
+        }
 
         var readSw = System.Diagnostics.Stopwatch.StartNew();
         var readOk = TryReadProperty(ResolveForReadLocated, m.ElementSpec, m.Property, out var raw);
@@ -1431,10 +1454,9 @@ public sealed class RecordingTaskRunner : IDisposable
             AppLog.Write("TASK", $"⚠ Monitor 提取不匹配: '{m.ElementName}.{m.Property}' 原始值 '{rawValue}' 规则无命中（值1 落空串——检查提取规则或重新圈标记）");
         }
         if (dryRun) return "dry-run 预拍完成（不落变量不留样）"; // 预拍止于读值+提取（JIT 已热），记账以下全跳过
-        SetTaskVar(node.VarName, value);
-        // 项5a：值2..N 以 {名.2}..{名.N} 存变量（点号子引用，TaskExpression.VarPattern 已放行；值1 兼容 {名}）
-        for (var i = 1; i < values.Count; i++)
-            SetTaskVar($"{node.VarName}.{i + 1}", values[i]);
+        // 多变量落名：值 i 存 targetNames[i]（显式名或旧约定回落；显式名接管后基础名/点号派生不再写）
+        for (var i = 0; i < values.Count; i++)
+            SetTaskVar(targetNames[i], values[i]);
         SetLastVars(true, value);
         if (m.AutoSaveData) // 项3：内存留底（HTML 报告与回退全量通道的数据源；并行组并发 → 持锁追加）
         {
@@ -1444,9 +1466,11 @@ public sealed class RecordingTaskRunner : IDisposable
             if (m.AutoReport) _monitorWantsReport = true;
         }
         var extra = values.Count > 1 ? $"（值1..值{values.Count}：{string.Join(" | ", values)}）" : "";
+        var varResults = string.Join("；", targetNames.Take(values.Count)
+            .Select((n, i) => $"{{{n}}} = {values[i]}")); // 每值一符：{名} = 值（多变量各自成对展示）
         Uia.ProfileProbe.AddMs("监控.记账", bookSw.Elapsed.TotalMilliseconds); // 记账止于日志行前（AppLog 入队单独自报：日志.写盘）
-        AppLog.Write("TASK", $"Monitor step OK: '{m.ElementName}'.{m.Property} → {{{node.VarName}}} = {value}{extra}{warn}");
-        return $"{{{node.VarName}}} = {value}{extra}{warn}";
+        AppLog.Write("TASK", $"Monitor step OK: '{m.ElementName}'.{m.Property} → {varResults}{extra}{warn}");
+        return $"{varResults}{extra}{warn}";
     }
 
     /// <summary>并行组步骤：子步骤各自 STA 线程并发执行，全部结束后组步骤才继续。
