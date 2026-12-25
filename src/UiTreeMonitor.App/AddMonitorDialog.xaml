@@ -140,9 +140,11 @@
                                             <StackPanel Orientation="Horizontal"
                                                         Visibility="{Binding DataContext.StepMode, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
                                                 <TextBlock Text="存入变量：" VerticalAlignment="Center" FontSize="12"/>
+                                                <TextBlock Text="{}{" VerticalAlignment="Center" FontSize="12" Margin="4,0,0,0"/>
                                                 <TextBox Text="{Binding VarName, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"
-                                                         Width="130" Height="26" Margin="4,0,0,0" VerticalContentAlignment="Center" FontSize="12"
+                                                         Width="118" Height="26" Margin="0" VerticalContentAlignment="Center" FontSize="12"
                                                          ToolTip="本条规则的提取值存入该任务变量，后续步骤以 {变量名} 引用。第 1 条必填（字母/下划线开头）；第 2..N 条留空=按旧约定派生 {首变量名.序号}"/>
+                                                <TextBlock Text="}" VerticalAlignment="Center" FontSize="12"/>
                                             </StackPanel>
                                             <Button Content="插入标记" Padding="8,3" FontSize="12" Margin="6,0,0,0"
                                                     Click="BtnInsertMarker_Click"

@@ -445,3 +445,10 @@
 - 弹窗去重语义收紧：旧 `Extractors.Distinct()` 按规则文本去重会错位配对，改为 (规则,变量) 对整体去重——同规则文本不同变量各算一条。
 - 变量登记扩面：RegisterStepWrittenVar / CollectStepWrittenVars 补登记监控步显式 VarNames（值2..N 不再只在 {名.N} 里隐身）。
 - 自检：完成标准①②③ 分别由 弹窗实现+实机验收 / Runner 测试 7 例 / Clone+JSON 测试 2 例 覆盖；实机验收见下补。
+
+### 实机验收回执（2026-12-25 14:40，dist exe pid 43780）
+- 任务：dist\RecordingTasks\多变量验证.json（loop×2 → 监控步，2 条提取规则 varNames=[alpha,beta]），目标=检测数据展示面板（test_ui.py）。
+- 完成标准② 实机证据（logs\20261225_143807.log）：`14:40:54.243 [TASK] Monitor step OK: '深度/μm：'.ValuePattern.Value → {alpha} = 634；{beta} = 973` ×2 轮 + `Loop finished: 2/2 rounds` + 状态栏「✓ 录制任务 '多变量验证' 完成」——整数部落 {alpha}、小数部落 {beta}，旧约定名未写。
+- 完成标准① 实机证据（插入监控采样步骤弹窗，get_element 读值）：规则行 1 存入变量框=`alpha`、规则行 2=`beta`，两行各有独立「存入变量」输入框；正则框呈标记形态 @@620@@.347 / 620.@@347@@。
+- 验收插曲：任务列表右键菜单在探活调用间隙被关掉一次（点击落空点到 Tree 背景）；改 run_script 原子「右键→点菜单项」后通过——自动化菜单类目标别在开菜单与点击之间插探活。
+- 验收后用户反馈：弹窗存入变量框显示裸名 `alpha` 缺 `{}` 花括号（旧 UI 形态是 {value}）→ 修正：XAML 加静态 `{`/`}` TextBlock 装饰包住输入框，**存储值仍为裸名**（IsValidVarName 校验与 VarNames 落盘都是裸名，不把花括号存进数据）。修正后全量测试 `已通过! - 失败: 0，通过: 358`，重 publish 实机复验。
