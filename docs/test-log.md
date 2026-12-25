@@ -402,3 +402,23 @@
   - **缺段悬案销案**：早前 09:33"冷首跑汇总缺 5 段（并行.RunAll/分支体、监控.定位+读值、落盘.CSV刷盘）"= **跑错了任务**——该轮跑的是 `serialshot`（纯截图串行任务，日志 0 条 Parallel step，三类段天然不存在），ProfileProbe 无罪；并行任务汇总段全。
   - 污染事故（自罚记录）：10ms 档不触发 <10ms 确认弹窗（TaskLoopChecks 阈值），任务起跑后我为找弹窗发的 find_elements（单次 4s UIA 全树扫）砸进回放测量窗 → 首轮 275 拍作废重测。教训：**起跑后测量窗内任何 UIA 探测（含找弹窗）都算污染**，弹窗有无应在起跑前确认或起跑后纯文件侧验证。
   - 失败项与处理：环境不可测项如实挂账（见上），无静默跳过。
+
+## 启动恢复热键全态失效修复（2026-12-25，用户报告「最小化和放在托盘使用热键都没办法运行」）
+
+### 归因（bug-root-cause-analysis，E2+E4+E5，已闭环）
+- **证据通道记录**：E2 日志考古——Ctrl+7/8 在全部历史日志**零触发**（注册成功但从未 fired）；13:36 UI 现绑的 Ctrl+Shift+2/6 立即触发。E4 实机矩阵——在活进程注入（SendKeys，经系统输入队列）四格：Ctrl+8 后台✗/前台✗、Ctrl+Shift+6 后台✗（假阴性，次轮复测✓）/前台✓；复测后 Ctrl+Shift+6 在 后台/最小化/托盘隐藏**三态全通**→托盘 Hide 路径无罪。E5 无注入探针——外部进程 RegisterHotKey 同组合键报 **1409 已被注册**（注册活着）+ 直发 WM_HOTKEY(2) 到当前窗口 → `Hotkey fired: Ctrl+8`（字典绑定与 WndProc 正常）→ 断点钉死在 OS 路由层。
+- **问题核心句（置信度：高）**：启动恢复的热键注册发生在 MainWindow **构造函数内**（LoadPinnedTasks→ApplySavedHotkey→RegisterTaskHotkey，`WindowInteropHelper(this).Handle` 强制提前建句柄），WPF `Show()` 以最终样式重建句柄 → 系统热键表绑在僵尸句柄上 → WM_HOTKEY 投进线程队列但带死句柄，DispatchMessage 无法路由到 WndProc → 注册表显示占用却永远无响应。旁证：12-21 那次唯一成功触发的启动恢复热键（Ctrl+1）发生在注册后 2.4s（注册晚于 Show）；UI 现绑（窗口已渲染后注册）从不受影响。
+- L1 实现（注册时机）：补丁可接受——修复=注册推迟到窗口渲染后；L2/L3 未走到（RegisterHotKey 机制本身正确，注释声称"隐藏/最小化仍有效"对已正确注册的键成立）。
+- **同族入口检查**：单移除任务已注销热键（MenuRecTaskRemove_Click）✓；批量清空**漏注销**（OS 热键表泄漏占用）→ 同 commit 补齐。
+
+### 修复（MainWindow.xaml.cs）
+- ctor 路径挂起：`_hotkeysReady=false` 时 ApplySavedHotkey 只记录到 `_pendingHotkeyEntries` 不注册；新增 `OnContentRendered` override 首次渲染后统一注册（句柄已是 Show 后的最终句柄）。UI 现绑路径（`_hotkeysReady=true`）行为不变。
+- MenuRecTaskClearAll_Click 批量清空补 `UnregisterTaskHotkey(entry)`。
+
+### 测试记录
+- 完成标准：启动恢复的热键在 后台/最小化/托盘隐藏 三态注入均触发。命令：`dotnet build -c Debug`（0 错误）→ `dotnet test` → 回执关键行：`已通过! - 失败: 0，通过: 351`。说明：WPF 句柄重建无法在 xunit 复现（无交互窗口），回归防线=实机三态验收 + 本条留痕；单测套件全绿证明无连带破坏。
+- 实机验收（冷进程，2026-12-25 13:52-13:53，exe 13:52 = 本 fix，pid 19388）：
+  - 注册日志 `13:52:25.940 三连注册（同毫秒=挂起队列 OnContentRendered 统一刷出）`。
+  - ①后台可见态注入 Ctrl+8 → `13:52:48.661 Hotkey fired: Ctrl+8 → '并行复现'` ✓（该键历史上首次触发）
+  - ②最小化态 → `13:53:02.236 fired` ✓ ③托盘隐藏态（PostMessage WM_CLOSE → Hide）→ `13:53:12.408 fired` ✓
+- 失败项与处理：验收前发现用户 13:36 现绑的 Ctrl+Shift+2/6 已持久化（settings.json 与我上轮手工清理并存，以应用实存为准），不影响本修复验收。

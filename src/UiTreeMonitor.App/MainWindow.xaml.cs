@@ -144,6 +144,12 @@ public partial class MainWindow : Window
     /// <summary>热键 id → 任务行（id 自 1 递增；应用进程内唯一即可）。</summary>
     private readonly Dictionary<int, RecTaskEntry> _hotkeyEntries = new();
     private int _nextHotkeyId = 1;
+    // ★ 启动恢复的热键必须等窗口渲染后注册（2026-12-25 实测定案）：ctor 里 RegisterTaskHotkey 经
+    //   WindowInteropHelper.Handle 强制提前建句柄，WPF Show() 时以最终样式重建句柄 → 系统热键表绑在
+    //   僵尸句柄上，WM_HOTKEY 投进线程队列但 DispatchMessage 无法路由到 WndProc（注册表仍显示占用，
+    //   外部注册报 1409，按键任何窗口状态下都无响应）。UI 里现绑的热键（窗口已渲染后注册）不受影响。
+    private readonly List<RecTaskEntry> _pendingHotkeyEntries = new();
+    private bool _hotkeysReady;
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -222,8 +228,19 @@ public partial class MainWindow : Window
             && !string.IsNullOrWhiteSpace(hk))
         {
             entry.Hotkey = hk;
+            // 启动加载路径（ctor，窗口未渲染）：挂起等 OnContentRendered 再注册——提前注册绑僵尸句柄
+            if (!_hotkeysReady) { _pendingHotkeyEntries.Add(entry); return; }
             RegisterTaskHotkey(entry);
         }
+    }
+
+    /// <summary>首次渲染后注册挂起的热键（此时窗口句柄已是 Show 后的最终句柄，注册才真正可达）。</summary>
+    protected override void OnContentRendered(EventArgs e)
+    {
+        base.OnContentRendered(e);
+        _hotkeysReady = true;
+        foreach (var entry in _pendingHotkeyEntries) RegisterTaskHotkey(entry);
+        _pendingHotkeyEntries.Clear();
     }
 
     // ==== 系统托盘（❌ 不退出只隐藏；左键打开，右键菜单：打开/退出 + 任务列表点击启动） ====
@@ -452,6 +469,7 @@ public partial class MainWindow : Window
         foreach (var entry in targets)
         {
             entry.Runner?.Dispose();
+            UnregisterTaskHotkey(entry); // 单移除处已注销（MenuRecTaskRemove_Click），批量清空同族补齐：不注销则系统热键表泄漏占用
             _recTaskEntries.Remove(entry);
         }
         TxtStatus.Text = $"已清空 {targets.Count} 个录制任务（固定任务保留；任务文件未删除）";
