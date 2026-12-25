@@ -344,3 +344,22 @@
 - 挂账：样本 2v2 未加轮；监控读值环境漂移未归因（怀疑机器状态，未取证）；Persist 编码写盘 max 136ms 尖峰 3（后台线程，此前已改判非丢拍载体）。
 - 补充验证（用户质疑"串行是不是被改了"）：原「串行复现」（纯截图、代码零改动）同 exe 复跑 `Loop finished: 988/5000`，子步骤 avg 1.71ms——高于串行同内容 973 的差额正是 monitor 步真实工作；999→988 的残余是环境噪声（本轮首拍含 定位.元素包装 103ms + WGC建会话 72ms 一次性成本、Persist 尖峰 4）。**串行采集代码无回归**。
 - 排障副产物：串行复现.json 与 串行同内容.json 撞 id（复制模板忘改）→ 应用按 id 去重 skip（日志 `Pinned task duplicate`），已给串行复现.json 换新 id 5936529b；另发现 pinned 的 一致性E2E.json 文件已不存在（skip 日志留证，未处理）。
+
+## 实时日志栏卡顿归因 + 高速循环启动确认（2026-12-25 晨）
+
+### 分级结论（过程留痕）
+- 对照 charter：不触定位/目标/非目标——L3。对照 architecture：不改模块边界/契约字段（Core 新增 TaskLoopChecks/RunLogBuffer 两个纯逻辑类 + App 两入口各一段 UI 调用），无横切规则新增——L3。新需求（<10ms 弹窗确认）过五道判断：①服务主线（拍频可靠性+用户知情）②描述够动手 ③代价低 ④做 ⑤字面触发未命中（单点 UX 守卫非全局规则）、两文件条目均不假→L3 本层。结论：L3，主 agent 亲自做。
+
+### 现象与证据（RCA 精简）
+- 用户报告：面板回放开「查看日志」→ 界面卡住/步骤运行卡住，隐藏日志恢复；任务能跑完。用户补充（并行复现 @5ms）：界面卡住但能运行完成。
+- 已用通道：E4 受控 A/B（面板回放同任务，唯一变量=日志栏开合）：拍数 496（关）vs 500/500/500（开）——**采集线程不卡**；回放中 UIA 读树（WPF UIA 提供方跑 UI 线程）561/565ms（开）vs 159/376ms（关）——**UI 线程被拖慢 2-3 倍**。E3 静态：OnRunLogEntry 逐行 BeginInvoke+AppendText+ScrollToEnd；5ms 档 ≈2 行/拍 ≈400 行/秒（并行分支翻倍）；>64KB 后每行全量重建+重排；步骤标注 StateChanged 排队饿死。
+- 跳过通道：E0/E1（新现象首报，无历史对照）、E2（日志无 UI 线程耗时埋点）、E5（A/B 已闭环单变量）。
+- **问题核心句**：界面卡住之所以发生，是因为日志栏把每条 AppLog 行经一次 BeginInvoke 落 UI 线程逐行 AppendText+ScrollToEnd，高拍频下行率打满 UI 线程，步骤状态标注在调度队列里饿死（**置信度：高**——A/B 拍数不变+UIA 读树 3 倍劣化+隐藏即恢复，三证据同向）。
+- 「昨天 5ms 没卡」解释：昨天 5ms 跑全走右键启动且在任务管理页（面板 Unloaded 已退订日志事件），日志栏从未开着看过回放。
+- 挂账：5ms+日志栏开的 A/B 未在修复后复测（待 publish 验收）；面板内存态 10ms 周期来源未取证（磁盘文件 5ms，疑为面板编辑态残留，已向用户口头确认）。
+
+### 测试记录
+- 完成标准①：日志栏开启时高拍频回放界面不再卡顿（UI 线程日志负载从每行一个调度项降到每 200ms 一批）。命令：`dotnet test`（RunLogBufferTests）+ 待 publish 后实机验收。回执关键行：`已通过! - 失败: 0，通过: 347`（含 RunLogBuffer 3 例：顺序拼接取走即空、空缓冲空串、4 线程×1000 Push 零丢失）。失败项与处理：无。
+- 完成标准②：循环间隔 <10ms 时两启动入口（面板回放/右键热键）启动前弹窗确认，取消则不启动。命令：`dotnet test`（TaskLoopChecksTests 7 例）。回执关键行：同上 347 全绿（<10 返回间隔、0 连拍覆盖、≥10 null、禁用步忽略、嵌套递归、无循环 null、多循环取最小）。失败项与处理：首版契约把「≥阈值返回原值还是 null」留给调用方判，测试红（LoopAtOrAbove10ms）暴露契约歧义→收紧为「只有 <阈值才返回，阈值判定单源在 Core」（红→改契约→绿）。
+- 实现落点：Core/Tasks/TaskLoopChecks.cs（阈值常量+FastestLoopIntervalMs）、Core/Tasks/RunLogBuffer.cs（Push/Drain）；App RecordingPanel（_logBuffer+_logFlushTimer 200ms 批量 FlushLogBatch，开/关/Loaded/Unloaded 四处起停）+ StartPlayback 弹窗、MainWindow StartRecTask 弹窗。
+- 待办：publish 后实机验收①（开日志栏跑 5ms 回放看界面）与②（面板与右键各弹一次确认）。

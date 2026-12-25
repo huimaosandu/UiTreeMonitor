@@ -147,7 +147,29 @@ public partial class RecordingPanel : UserControl
     {
         InitializeComponent();
         _isAutoMode = true; // ★ 默认自动模式
+        _logFlushTimer.Tick += (_, _) => FlushLogBatch();
         RefreshUI();
+    }
+
+    /// <summary>日志节流缓冲（任意线程 Push；UI 定时器批量刷）。20261225 卡顿归因：
+    /// 5ms 档逐行 BeginInvoke+AppendText+ScrollToEnd ≈400 项/秒打满 UI 线程=步骤标注饿死
+    /// （界面卡住但任务能跑完，实测 UIA 读树 159→561ms），隐藏日志恢复。</summary>
+    private readonly Core.Tasks.RunLogBuffer _logBuffer = new();
+
+    /// <summary>日志批量刷出定时器：窗期内所有行一次 Append+一次滚动（调度项每行一个→每 200ms 一个）。</summary>
+    private readonly System.Windows.Threading.DispatcherTimer _logFlushTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(200),
+    };
+
+    private void FlushLogBatch()
+    {
+        var batch = _logBuffer.Drain();
+        if (batch.Length == 0) return;
+        LogPanel.AppendText(batch);
+        if (LogPanel.Text.Length > RunLogMaxChars)
+            LogPanel.Text = LogPanel.Text[(RunLogMaxChars / 2)..]; // 砍半重建从逐行降到逐批（≤5 次/秒）
+        LogPanel.ScrollToEnd();
     }
 
     /// <summary>追加一条录制记录（手动模式：由 PatternActionDialog 执行后调用）。</summary>
@@ -1883,6 +1905,17 @@ public partial class RecordingPanel : UserControl
     private void StartPlayback(RecordingTask task)
     {
         if (_playRunner is not null) return;
+        // 高速循环确认（2026-12-25 用户需求）：间隔 <10ms 可能丢拍，且日志栏开启时 UI 线程日志洪泛
+        // 会卡界面（判定+阈值单源在 TaskLoopChecks，两启动入口共用）
+        if (Core.Tasks.TaskLoopChecks.FastestLoopIntervalMs(task) is { } fastMs
+            && System.Windows.MessageBox.Show(Window.GetWindow(this),
+                $"任务「{task.Name}」含间隔 {fastMs}ms（<{Core.Tasks.TaskLoopChecks.FastLoopThresholdMs}ms）的循环步骤：\n\n" +
+                "· 高拍频下可能丢拍（取帧/定位成本贴极限）\n· 日志栏开启时界面可能卡顿（日志洪泛占 UI 线程）\n\n仍要启动吗？",
+                "高速循环确认", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
+            TxtStatus.Text = "已取消启动（高速循环未确认）";
+            return;
+        }
         ClearRunMarks(); // 新一轮回放：先清掉上一轮的颜色标注
         BtnPlayAll.Content = "■ 停止回放";
         BtnPlayAll.IsEnabled = true;
@@ -2287,6 +2320,7 @@ public partial class RecordingPanel : UserControl
             LogPanel.Visibility = Visibility.Collapsed;
             BtnToggleLog.Content = "查看日志";
             AppLog.EntryWritten -= OnRunLogEntry;
+            _logFlushTimer.Stop();
             return;
         }
         LogRow.Height = new GridLength(_logRowHeight);
@@ -2294,19 +2328,15 @@ public partial class RecordingPanel : UserControl
         LogPanel.Visibility = Visibility.Visible;
         BtnToggleLog.Content = "隐藏日志";
         AppLog.EntryWritten += OnRunLogEntry;
+        _logFlushTimer.Start();
         OnRunLogEntry($"—— 日志栏已打开（{DateTime.Now:HH:mm:ss}）——{Environment.NewLine}");
     }
 
     private void OnRunLogEntry(string line)
     {
-        // AppLog.Write 在回放 STA 线程等任意线程触发，必须调度回 UI 线程（BeginInvoke 不阻塞采集）
-        Dispatcher.BeginInvoke(() =>
-        {
-            LogPanel.AppendText(line);
-            if (LogPanel.Text.Length > RunLogMaxChars)
-                LogPanel.Text = LogPanel.Text[(RunLogMaxChars / 2)..];
-            LogPanel.ScrollToEnd();
-        });
+        // AppLog.Write 在回放 STA 线程等任意线程触发：只进缓冲零调度（UI 线程由 FlushLogBatch 定时批量消费，
+        // 20261225 归因：这里逐行 BeginInvoke 会把 UI 线程打满，步骤运行标注饿死=「卡住」）
+        _logBuffer.Push(line);
     }
 
     /// <summary>右键"清空日志"：只清 UI 缓冲，logs\ 文件不动（完整留档）。</summary>
@@ -2326,8 +2356,11 @@ public partial class RecordingPanel : UserControl
         }
     }
 
-    private void RecPanel_Unloaded(object sender, RoutedEventArgs e) =>
+    private void RecPanel_Unloaded(object sender, RoutedEventArgs e)
+    {
         AppLog.EntryWritten -= OnRunLogEntry; // 面板卸载必须退订，否则泄漏+重复追加
+        _logFlushTimer.Stop(); // 面板不在了定时器也别空转
+    }
 
     private void RecPanel_Loaded(object sender, RoutedEventArgs e)
     {
@@ -2337,6 +2370,7 @@ public partial class RecordingPanel : UserControl
         {
             AppLog.EntryWritten -= OnRunLogEntry; // 先退再订，防极端时序下重复追加
             AppLog.EntryWritten += OnRunLogEntry;
+            _logFlushTimer.Start();
             OnRunLogEntry($"—— 日志栏恢复订阅（{DateTime.Now:HH:mm:ss}）——{Environment.NewLine}");
         }
     }

@@ -527,6 +527,17 @@ public partial class MainWindow : Window
             return;
         }
         entry.Runner?.Dispose();
+        // 高速循环确认（2026-12-25 用户需求）：与面板回放共用 TaskLoopChecks 判定（阈值单源），
+        // 两入口必须等价——20261224 locatedResolver 漏传教训
+        if (Core.Tasks.TaskLoopChecks.FastestLoopIntervalMs(entry.Task) is { } fastMs
+            && MessageBox.Show(this,
+                $"任务「{entry.Name}」含间隔 {fastMs}ms（<{Core.Tasks.TaskLoopChecks.FastLoopThresholdMs}ms）的循环步骤：\n\n" +
+                "· 高拍频下可能丢拍（取帧/定位成本贴极限）\n· 日志栏开启时界面可能卡顿（日志洪泛占 UI 线程）\n\n仍要启动吗？",
+                "高速循环确认", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
+            TxtStatus.Text = $"已取消启动 '{entry.Name}'（高速循环未确认）";
+            return;
+        }
         // 元素解析复用录制面板注入的 resolver（spec → A11yElement，回放线程 STA 调用）
         var resolver = RecordingPanel.ResolveElement ?? (_ => (Axe.Windows.Core.Bases.A11yElement?)null);
         // ★ locatedResolver 必须与面板播放同源注入（20261224 实踩：右键/热键启动漏传 → 定位缓存 B 方案
