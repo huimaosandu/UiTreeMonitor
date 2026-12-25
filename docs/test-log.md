@@ -471,5 +471,15 @@
   - 命令：`dotnet test --filter TriggerVarRedesign` → `已通过! - 失败: 0，通过: 13`（红→绿：新类型未建时首跑编译失败=红，实现后 13/13 绿）。
   - 全量：`dotnet test tests/UiTreeMonitor.Tests/UiTreeMonitor.Tests.csproj` → `已通过! - 失败: 0，通过: 373，已跳过: 0，总计: 373`（EXIT=0）。
   - 构建：`dotnet build src/UiTreeMonitor.App/UiTreeMonitor.App.csproj` → `已成功生成。0 个错误`（6 警告均既有：CS8632×4 A11ySharedUx、CS8604×2 MainWindow，非本次引入）。
-  - 失败项：无。实机 UI 验收（uamcp：触发面板选变量自动配条件/bool 无右值/其他弹窗筛选行）待 dist 实例验证，见下条挂起项。
-- **挂起项（不阻塞提交）**：实机验证未跑（publish 会杀所有 UiTreeMonitor 进程，等用户确认另一会话任务状态后再做）。
+  - 实机验收（uamcp，dist 实例 pid 33564，任务"测试弹窗"3 步；全程只验不改，插入已取消）：
+    - 非触发器弹窗（编辑通知步骤）：变量筛选行出现；CboInsNotifyTitle 条目=内置 5 + 任务变量 2 + 步骤1×6 + 步骤2×4，**自身步骤3 正确排除**（stopAt）。
+    - 插入触发器弹窗（"新增触发器"）：新布局=单表"触发条件"GroupBox + "多条件组合" + "高级"Expander **默认折叠**（CboGenEdge/Hold/Cooldown/Timeout/Poll 不在树上）；旧三区 GroupBox 与 CboGenSource 已消失；副标题新文案。
+    - 触发变量下拉 23 条：⏱时间 + 步骤1×6（含 value1/value2）+ 步骤2×4 + 步骤3×4 + 任务变量 + 内置 + ✎手动表达式。
+    - 选"步骤2·截图 → 成功"：TxtGenExpr 整替 `{2.成功}`；运算符级联=[为真(选中), 为假]；**值行与比较类型行消失**（TxtGenThreshold/CboInsGenThreshold/CboGenCompareMode 不在树上）。
+    - 选"⏱ 时间"：时间面板切换（CboGenTimeMode 出现）。
+    - 筛选联动：CboVarStepFilter 选步骤1 → 触发变量下拉只剩步骤1 的 6 条（步骤2/3 条目消失）。
+    - 选"步骤1→开始时间"：运算符级联=[= 等于, ≠ 不等于, 包含, 不包含, 正则匹配]，且**上次选的"为真"保留追加末尾**（keepOp 不丢旧配置）。
+    - 保存条件：值填 12:00:00 → 列表新增 `2. {1.开始时间} = 12:00:00`，回执"条件已添加：{1.开始时间} = 12:00:00（共 2 条）"。
+    - 取消：弹窗关闭，步骤树仍 3 步（插入放弃，任务 JSON 零改动）。
+  - 失败项：无。
+- **发布**：用户确认后 publish.ps1 → `Package done: Single exe 76.8 MB`（EXIT=0），dist 实例经 uamcp launch_app 启动验证。
