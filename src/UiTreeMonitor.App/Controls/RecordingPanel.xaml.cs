@@ -2963,8 +2963,9 @@ public partial class RecordingPanel : UserControl
     /// <summary>当前生效的任务变量表：打开的任务优先，否则用会话缓冲（保存为新任务时随任务落盘）。</summary>
     private List<TaskVariable> CurrentVariables() => _currentTask?.Variables ?? _sessionVariables;
 
-    /// <summary>插入触发器（批2.5 改版）：不再走烧杯捕获——直接建通用触发器节点（预填一条变量条件，
-    /// 触发源=前面步骤写入的变量），立即弹编辑弹窗；取消=放弃插入（与 InsertNode 同款回滚）。
+    /// <summary>插入触发器（20261229 表达式改版）：不再走烧杯捕获——直接建通用触发器节点（预填表达式
+    /// =上一可用步骤 Ok 为真，裸布尔=为真口径），立即弹编辑弹窗；取消=放弃插入（与 InsertNode 同款回滚）。
+    /// 无前序步骤=表达式留空（弹窗保存校验"触发条件为空"逼出配置，fail-closed 不给恒真条件）。
     /// 旧版元素触发器节点仍可加载/编辑/运行（兼容保留），但已无插入入口。</summary>
     private void MenuInsertGenTrigger_Click(object sender, RoutedEventArgs e)
     {
@@ -2972,16 +2973,9 @@ public partial class RecordingPanel : UserControl
         var node = new StepNode { Kind = StepKinds.Trigger };
         node.GeneralTrigger = new GeneralTriggerSpec();
         list.Insert(index, node); // 先挂树再查目录：stopAt=node 才能把"本步之后"的产出排除在外
-        // 预填条件（20261228 内置变量退场）：上一可用步骤的 Ok 为真；无前序步骤=留空，
-        // 编辑弹窗校验"请选择或填写触发变量"逼出级联选择（fail-closed，不静默给一个恒真/恒假条件）
         var priorOk = StepVarCatalog.Build(_steps, node).LastOrDefault(ev => ev.VarLabel == "Ok");
-        node.GeneralTrigger.Conditions.Add(new TriggerCondition
-        {
-            Source = TriggerSources.Var,
-            Expression = priorOk?.Insert ?? "",
-            Op = priorOk is not null ? TriggerOps.IsTrue : ConditionOps.Contains,
-            Threshold = "",
-        });
+        if (priorOk is not null)
+            node.GeneralTrigger.Expression = $"({priorOk.Insert})";
         if (EditNodeDialog(node, isNew: true))
         {
             RefreshTree();

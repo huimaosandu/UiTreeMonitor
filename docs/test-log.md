@@ -535,3 +535,22 @@
   - 实机：杀旧实例（pid 31296）→ uamcp launch_app 重启（新 pid 28968）——聚合列表形态（默认态三件套）待用户实机看效果。
 - **失败项**：无。
 - **残留与未覆盖**：①{ok} 的"保存完成"等待上限 10s——串行编码 30-45ms/帧，一次引用前积压 >200 帧的极端场景会 fail-closed 报"10 秒内未确认保存完成"（当前任务形态不产生该量级；真到了该调上限再调）；②保存失败的帧→聚合=False 但步骤自身 {N.Ok} 仍为 True（步骤寻址口径未动——改它影响既有引用语义，本次指令只针对聚合）；③用户自建变量名 ok/startTime/endTime 会被保留名遮蔽（与 lastResult 同先例，tooltip/注释已标明）。
+
+## 触发器表达式改版 UI + 截图弹窗重叠修复（2026-12-29，用户三条指令：①截图弹窗文字重叠 ②触发器按草图改多行表达式+插入变量+计算符号（符号化不用文字）③保存时 dry_run 校验带位置）
+
+- **反馈原文要点**：①「截图编辑弹窗文字重叠」；②「触发条件为多行输入，支持插入变量和计算符号把条件表述清楚，比如 (A∩B)或C，也支持手动编辑；计算符号：字符串 =/包含/不包含/正则；数字各种比较；布尔布尔运算；条件间集合运算（筛选加'集合'类），独立条件用 () 涵括」+ mid-turn 更正「∩/或 这里使用符号，不要使用文字，因为我打不出来才这样写」；③「保存触发器的时候要 dry_run 校验格式，不正确的提示哪里有错」。
+- **过程留痕（分级结论）**：无 charter/architecture.md（既有留痕体系承载）；表达式引擎 TriggerExpression + 模型 Expression 字段 + TriggerCondEval.Compare 收口已在本会话上一条落地（393 全绿），本次=UI 消费层（StepEditDialog 编辑区重建 + RecordingPanel 预填）+ 布局 bug 修复，不改模块对外接口、不加横切规则 → 本层（L3）做。影响面检索：grep 全 App 层旧机制标识符（LstGenConds/_genConds/FillGenOps 等 24 个名）改后 0 残留；KindOfVarName/KindOfExpression 仅触发器自用随改版删除。
+- **实现落点**：
+  - **截图弹窗重叠修复（StepEditDialog.xaml PnlScreenshot）**：根因=Grid.Row=2 双占位（文件名 DockPanel 与 Hint TextBlock 同 Row 同 ColumnSpan，z 序 hint 在上遮输入行）→ 加第 6 行 RowDefinition，hint 移 Row 3，快速捕获 Row 4、每 N 拍 Row 5 重编号（20261229 改前即已存在，非本次引入）。
+  - **触发器编辑区重建（PnlGenTrigger）**：触发条件=多行 TxtGenExpr（AcceptsReturn/Consolas/92 高）+ 示例 hint；插入变量行=级联 [⏱时间/步骤▾][变量▾] 点选**插入光标处**（不再整替+自动配运算符）；计算符号行=[字符串/数字/布尔/集合▾][符号▾] 级联（字符串= == != 包含 不包含 正则匹配；数字= == != > >= < <=；布尔= !；集合= && || ! ( )），二元符插入带空格；删 LstGenConds 条件列表/三按钮/PnlGenVar 条件值行/PnlGenLegacy/多条件组合 GroupBox（CboGenLogic/ChkGenNot）——组合语义全部进表达式。
+  - **载入兼容（LoadGenTriggerBody/GenExpressionFromConditions/ConditionToExprText/SymbolOfOp）**：Expression 非空=直接反填；旧结构化变量条件=自动转表达式文本（为真→({e})、为假→!({e})、包含族=保留短词、其余=符号+单引号阈值，按 Logic && / || 连接，Not=!(...) 包裹）；纯时间条件=反填时间面板（⏱时间模式）；时间/元素条件无法进表达式（转写含变量条件的场景）→ TxtGenLegacyWarn 橙色警告"保存后随表达式生效移除"。
+  - **保存 dry_run（BtnOk_Click Trigger 分支）**：⏱时间面板可见=纯时间触发（BuildTimeCondFromEditor 校验存 Time 条件、清 Expression）；否则 TriggerExpression.DryRun——错误带位置写 TxtError 留在弹窗不关闭；过关写 Expression 清 Conditions。解析契约=引擎既有（DryRun 空文本报"触发条件为空"逼出配置）。
+  - **RecordingPanel 预填改 Expression 版**：上一可用步骤 `{N.Ok}` → `({N.Ok})`；无前序步骤=留空（保存校验逼出配置，不给恒真条件）。
+- **测试记录**：
+  - 引擎/模型/Runner 端到端已随上一条 TriggerExpressionTests ×12 全绿（含 DryRun 位置断言与 Runner 坏语法 fail-closed）；本次为 UI 层，XAML/代码走读 + 全量回归。
+  - 实机补丁：首次实机核对发现功能缺口——无前序步骤时插入变量下拉只有「⏱ 时间」，表达式模式不可达（输入框恒禁用）→ 补「✎ 手写表达式…」选项（Tag=MANUAL：隐藏时间面板、启用表达式框、禁变量下拉），重建重启后复核。
+  - 命令：`dotnet build src/UiTreeMonitor.App -o _buildtmp_verify` → `EXIT=0，0 个错误`（首跑 1 错=MC3000 XAML 属性值裸 &&/< 未转义——XML 注释里合法、属性值必须 &amp;&amp;/&lt;，修正后过；补丁后二刷 0 错）；`dotnet test -o _buildtmp_test2` → `已通过! - 失败: 0，通过: 393`（EXIT=0）。
+  - 实机（uamcp，pid 23328）：①新建触发器弹窗布局截图=表达式框/插入变量/计算符号/时间面板各行无重叠（与旧版重叠 bug 同框对比）；②选「✎ 手写表达式…」→时间面板收起、表达式框启用（window 高度 495→416 佐证）；③写入坏表达式 `({ok} &&` 点确定 → TxtError=「触发条件有误：位置 9：表达式意外结束（缺操作数或右括号）」、弹窗不关闭（dry_run 拦截实测）；④改写合法 `({ok}) && ({a} 包含 成功)` 点确定 → 弹窗关闭、步骤树出现「⏱ 触发器：({ok}) && ({a} 包含 成功) ↑（子步骤 0 个）」+状态行回执；⑤右键步骤→✏编辑 重开 → 表达式逐字回显（get_element value 实测）、步骤下拉空、时间面板隐藏、无重叠（截图证据）；⑥清空步骤复原现场。
+  - 截图弹窗重叠修复的实机核对未做（编辑截图步骤须先开含截图步的任务+元素捕获）——修复=XAML 行重编号静态走读（Row2 现仅剩文件名 DockPanel 单占位，hint 移 Row 3），构建过；待用户下次编辑截图步骤时目视确认。
+- **失败项**：无（首跑 MC3000 为 XAML 转义笔误，构建期即拦下）。
+- **残留与未覆盖**：①旧任务「时间+变量条件混合」载入=变量条件转表达式、时间条件丢弃（警告行提示；纯时间条件场景完整保留）——旧 UI 允许混搭但运行引擎按 Logic 组合，语义近似不逐一等价；②旧结构化条件的显式比较类型（数值/文本/忽略大小写/布尔）不随转写保留（表达式恒 Auto 口径）——显式类型经运算符语义可表达（如忽略大小写可用正则），不再提供入口；③多条件组合 Logic/Not 选择器删除，组合只能手写表达式（用户草图的意图即此）。

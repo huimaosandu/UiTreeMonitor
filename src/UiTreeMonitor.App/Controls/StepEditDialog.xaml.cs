@@ -74,7 +74,7 @@ public partial class StepEditDialog : Window
             StepKinds.Loop => "运行到此步重复执行子步骤，直到结束条件满足；每轮间隔可调",
             StepKinds.Delay => "运行到此步暂停指定时长后继续",
             StepKinds.Timer => "运行到此步等待到指定时刻再继续；时刻已过=立即继续",
-            StepKinds.Trigger when node.GeneralTrigger is not null => "轮询求值触发条件（⏱时间 / 之前步骤的变量，可多条 AND·OR·NOT 组合），成立后执行其子步骤；超时=该步失败并中止任务。元素触发请用「元素监控采样 + 条件判断」组合",
+            StepKinds.Trigger when node.GeneralTrigger is not null => "轮询求值触发条件（表达式：插入变量与计算符号组合，可手编辑；或 ⏱时间），成立后执行其子步骤；保存时校验语法并提示错误位置；超时=该步失败并中止任务。元素触发请用「元素监控采样 + 条件判断」组合",
             StepKinds.Trigger => "轮询监控目标（元素属性 / pixels 帧差），条件满足后执行其子步骤；超时=该步失败并中止任务（旧版触发器，仍兼容运行）",
             StepKinds.Monitor => "运行到此步读一次目标属性，按提取规则出值（默认不存变量；哪条规则需要引用就在哪条填存入变量名；旧任务按 {首名}/{首名.序} 回落）；重复采样用外层 循环/定时器 控制（单拍语义）",
             StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {lastResult}，后续步骤可在步骤下拉选 Result 引用",
@@ -135,16 +135,12 @@ public partial class StepEditDialog : Window
                 break;
             case StepKinds.Trigger when node.GeneralTrigger is not null:
             {
-                // 项4（批2）：触发器——条件列表深拷贝成工作副本（保存时整组写回；取消=不动原配置）
+                // 20261229 表达式改版：载入触发条件（表达式/旧结构化条件自动转换/纯时间条件反填时间面板）
                 PnlGenTrigger.Visibility = Visibility.Visible;
-                FillClockCombo(CboGenHour, 23, 9);   // 时钟选择默认 09:30:00（载入具体条件时反填）
+                FillClockCombo(CboGenHour, 23, 9);   // 时钟选择默认 09:30:00（纯时间条件载入时反填）
                 FillClockCombo(CboGenMinute, 59, 30);
                 FillClockCombo(CboGenSecond, 59, 0);
                 var g = node.GeneralTrigger;
-                _genConds = g.Conditions.Select(c => c.Clone()).ToList();
-                _genEditIndex = -1;
-                CboGenLogic.SelectedIndex = g.Logic == TriggerLogic.Or ? 1 : 0;
-                ChkGenNot.IsChecked = g.Not;
                 CboGenEdge.SelectedIndex = g.Edge switch
                 {
                     TriggerEdges.Fall => 1, TriggerEdges.Both => 2, _ => 0,
@@ -153,7 +149,7 @@ public partial class StepEditDialog : Window
                 TxtGenCooldown.Text = g.CooldownMs.ToString();
                 TxtGenTimeout.Text = g.TimeoutSec.ToString();
                 TxtGenPoll.Text = g.PollIntervalMs.ToString();
-                RefreshGenCondList();
+                LoadGenTriggerBody(g);
                 break;
             }
 
@@ -382,62 +378,53 @@ public partial class StepEditDialog : Window
             TxtShotDir.Text = dlg.FolderName;
     }
 
-    // ==== 通用触发器条件编辑（项4，批2）：条件列表工作副本 + 单条件编辑区 + 组合/边沿/防抖/冷却 ====
+    // ==== 通用触发器条件编辑（20261229 表达式改版，用户草图）：多行表达式 + 插入变量 + 计算符号 ====
+    // 触发条件=表达式单源（TriggerExpression 语法：&& || ! ( )、== != > >= < <=、包含/不包含/正则匹配）；
+    // ⏱时间=纯时间触发（存旧版 Time 条件）；保存时 TriggerExpression.DryRun 校验语法（错误带位置）。
 
-    /// <summary>条件列表工作副本（构造期从节点深拷贝；「保存条件」就地更新/追加，「确定」整组写回节点）。</summary>
-    private List<TriggerCondition> _genConds = new();
-    /// <summary>正在编辑的条件下标（-1=新条件，保存时追加）。</summary>
-    private int _genEditIndex = -1;
-
-    /// <summary>运算符下拉的存储值（与 CboGenOp 条目平行；存储值即 JSON 值，与 ConditionOps 同先例）。</summary>
-    private List<string> _genOps = new();
-
-    /// <summary>按变量类型的运算符集：数值=大小比较；布尔=为真/为假（无右值）；文本/时间=等于/包含/不包含/正则。</summary>
-    private static readonly (string Label, string Op)[] GenOpsNumber =
+    /// <summary>计算符号集（按操作数类型筛选；20261229 用户明示"使用符号不要使用文字"——
+    /// 仅 包含/不包含/正则匹配 是无通用符号的保留短词）。二元符插入时两侧带空格，! 与括号原样。</summary>
+    private static readonly (string Label, string Sym)[] GenSymsText =
     {
-        ("= 等于", ConditionOps.Equal), ("≠ 不等于", ConditionOps.NotEqual),
-        ("> 大于", ConditionOps.Greater), ("≥ 大于等于", ConditionOps.GreaterOrEqual),
-        ("< 小于", ConditionOps.Less), ("≤ 小于等于", ConditionOps.LessOrEqual),
+        ("== 等于", "=="), ("!= 不等于", "!="), ("包含", "包含"), ("不包含", "不包含"), ("正则匹配", "正则匹配"),
     };
-    private static readonly (string Label, string Op)[] GenOpsBool =
+    private static readonly (string Label, string Sym)[] GenSymsNumber =
     {
-        ("为真", TriggerOps.IsTrue), ("为假", TriggerOps.IsFalse),
+        ("== 等于", "=="), ("!= 不等于", "!="), ("> 大于", ">"), (">= 大于等于", ">="), ("< 小于", "<"), ("<= 小于等于", "<="),
     };
-    private static readonly (string Label, string Op)[] GenOpsText =
+    private static readonly (string Label, string Sym)[] GenSymsBool =
     {
-        ("= 等于", ConditionOps.Equal), ("≠ 不等于", ConditionOps.NotEqual), ("包含", ConditionOps.Contains),
-        ("不包含", TriggerOps.NotContains), ("正则匹配", TriggerOps.Regex),
+        ("! 取反", "!"), ("（裸写变量=为真）", ""),
+    };
+    private static readonly (string Label, string Sym)[] GenSymsSet =
+    {
+        ("&& 且", "&&"), ("|| 或", "||"), ("! 非", "!"), ("( 括号开", "("), (") 括号闭", ")"),
     };
 
-    /// <summary>重建运算符下拉（按触发变量类型级联）；keepOp=保留既有运算符（不在集合则追加，旧任务运算符不丢）。
-    /// 布尔（为真/为假）无右值：值行与比较类型行隐藏。</summary>
-    private void FillGenOps(StepVarKind? kind, string? keepOp = null)
+    /// <summary>计算符号分类下拉切换 → 级联填充符号下拉（构造期未建完放行，同 CboLoopEnd 模式）。</summary>
+    private void CboGenOpClass_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (CboGenOp is null) return; // 构造期放行（同 CboLoopEnd 模式）
-        var set = kind switch
+        if (CboGenOpSym is null) return;
+        var set = CboGenOpClass.SelectedIndex switch
         {
-            StepVarKind.Bool => GenOpsBool,
-            StepVarKind.Text or StepVarKind.Time => GenOpsText,
-            _ => GenOpsNumber,
+            1 => GenSymsNumber, 2 => GenSymsBool, 3 => GenSymsSet, _ => GenSymsText,
         };
-        var current = keepOp ?? (CboGenOp.SelectedIndex >= 0 && CboGenOp.SelectedIndex < _genOps.Count
-            ? _genOps[CboGenOp.SelectedIndex] : null);
-        _genOps = set.Select(o => o.Op).ToList();
-        CboGenOp.Items.Clear();
-        foreach (var (label, _) in set) CboGenOp.Items.Add(label);
-        if (current is not null)
-        {
-            var idx = _genOps.IndexOf(current);
-            if (idx < 0) { _genOps.Add(current); CboGenOp.Items.Add(current); idx = _genOps.Count - 1; }
-            CboGenOp.SelectedIndex = idx;
-        }
-        else CboGenOp.SelectedIndex = 0;
-        var noValue = kind == StepVarKind.Bool;
-        LblGenThreshold.Visibility = noValue ? Visibility.Collapsed : Visibility.Visible;
-        TxtGenThreshold.Visibility = noValue ? Visibility.Collapsed : Visibility.Visible;
-        CboInsGenThreshold.Visibility = noValue ? Visibility.Collapsed : Visibility.Visible;
-        if (RowGenCompareMode is not null)
-            RowGenCompareMode.Visibility = noValue ? Visibility.Collapsed : Visibility.Visible;
+        CboGenOpSym.Items.Clear();
+        foreach (var (label, sym) in set)
+            CboGenOpSym.Items.Add(new System.Windows.Controls.ComboBoxItem
+            { Content = label, Tag = sym, ToolTip = sym.Length > 0 ? $"插入 {sym}" : null });
+        CboGenOpSym.SelectedIndex = -1;
+    }
+
+    /// <summary>计算符号点选：插入表达式光标处（二元符带空格；空 Tag=说明条目不插入），下拉复位可反复点选。</summary>
+    private void CboGenOpSym_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (CboGenOpSym.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
+        if (it.Tag is not string sym || sym.Length == 0) { CboGenOpSym.SelectedIndex = -1; return; }
+        var padded = sym is "&&" or "||" or "==" or "!=" or ">" or ">=" or "<" or "<="
+            or "包含" or "不包含" or "正则匹配" ? $" {sym} " : sym;
+        InsertText(TxtGenExpr, padded);
+        CboGenOpSym.SelectedIndex = -1; // 复位：同一符号可反复点选
     }
 
     /// <summary>时钟下拉填充："00".."max" 两位数（构造期反填当前值）。</summary>
@@ -462,105 +449,47 @@ public partial class StepEditDialog : Window
         CboGenSecond.SelectedIndex = Math.Min(tod.Seconds, 59);
     }
 
-    /// <summary>条件编辑区面板切换：time=⏱时间 / var=变量条件；legacy=旧版元素条件（只可删除，编辑区锁定）。</summary>
-    private void ShowGenEditor(string mode)
-    {
-        if (PnlGenTime is null || PnlGenVar is null || PnlGenLegacy is null) return;
-        PnlGenTime.Visibility = mode == "time" ? Visibility.Visible : Visibility.Collapsed;
-        PnlGenVar.Visibility = mode == "var" ? Visibility.Visible : Visibility.Collapsed;
-        PnlGenLegacy.Visibility = mode == "legacy" ? Visibility.Visible : Visibility.Collapsed;
-        _genMode = mode;
-        BtnGenCondApply.IsEnabled = mode != "legacy";
-    }
-
-    /// <summary>当前编辑的模式（"time"/"var"/"legacy"）——保存条件按此构造 TriggerCondition。</summary>
-    private string _genMode = "time";
-
-    /// <summary>触发步骤下拉选中（级联第一级）：⏱时间=切时间面板、变量下拉禁用；手动表达式=切变量面板、变量下拉禁用；
-    /// 实际步骤=启用变量下拉并刷新出该步产出的变量。</summary>
+    /// <summary>插入变量步骤下拉选中（级联第一级）：⏱时间=纯时间触发（时间面板显示、表达式框禁用——
+    /// 时间条件与表达式二选一）；实际步骤=隐藏时间面板、启用变量下拉刷新出该步产出的变量（点选插入光标处）。</summary>
     private void CboGenVarStep_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         // 构造期（后续面板未创建）放行（同 CboLoopEnd 模式）
-        if (PnlGenTime is null || PnlGenVar is null) return;
+        if (PnlGenTime is null) return;
         if (CboGenVarStep.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
-        switch (it.Tag)
+        if (it.Tag as string == "TIME")
         {
-            case "TIME": // ⏱ 时间作为触发变量：等待间隔 / 到达时刻（不用选变量）
-                CboGenVar.IsEnabled = false;
-                CboGenVar.SelectedIndex = -1;
-                ShowGenEditor("time");
-                break;
-            case "MANUAL": // 手动表达式：不覆盖输入框，用户直接改现有内容
-                CboGenVar.IsEnabled = false;
-                CboGenVar.SelectedIndex = -1;
-                ShowGenEditor("var");
-                TxtGenExpr.Focus();
-                break;
-            case string pos: // 实际步骤：刷新该步产出条目（变量下拉保持可点，选中即填）
-                CboGenVar.IsEnabled = true;
-                FillGenVarCombo(pos);
-                ShowGenEditor("var");
-                break;
+            // ⏱ 时间：等间隔 / 到时刻（纯时间触发；表达式不参与判定，输入框禁用防误导）
+            CboGenVar.IsEnabled = false;
+            CboGenVar.SelectedIndex = -1;
+            TxtGenExpr.IsEnabled = false;
+            PnlGenTime.Visibility = Visibility.Visible;
+        }
+        else if (it.Tag as string == "MANUAL")
+        {
+            // ✎ 手写表达式：不动输入框现有内容（新建=空、载入=已转换的旧条件），用户直接改
+            CboGenVar.IsEnabled = false;
+            CboGenVar.SelectedIndex = -1;
+            TxtGenExpr.IsEnabled = true;
+            PnlGenTime.Visibility = Visibility.Collapsed;
+            TxtGenExpr.Focus();
+        }
+        else if (it.Tag is string pos)
+        {
+            CboGenVar.IsEnabled = true;
+            FillGenVarCombo(pos);
+            TxtGenExpr.IsEnabled = true;
+            PnlGenTime.Visibility = Visibility.Collapsed;
         }
     }
 
-    /// <summary>触发变量下拉（级联第二级）选中：目录条目整替输入框并按类型配运算符与比较类型。
-    /// 选中态保留（用户看得见选了哪个变量）；要换变量直接在步骤下拉换步骤或在变量下拉换条目。</summary>
+    /// <summary>插入变量下拉（级联第二级）点选：变量引用插入表达式光标处（不整替——可多次插入组合条件）。
+    /// 选中态保留（用户看得见选了哪个变量）；要换变量直接换条目。</summary>
     private void CboGenVar_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         // 构造期（后续面板未创建）放行（同 CboLoopEnd 模式）
-        if (PnlGenTime is null || PnlGenVar is null) return;
+        if (PnlGenTime is null) return;
         if (CboGenVar.SelectedItem is System.Windows.Controls.ComboBoxItem it && it.Tag is StepVarEntry entry)
-        {
-            TxtGenExpr.Text = entry.Insert;
-            ApplyGenVarKind(entry.Kind);
-            ShowGenEditor("var");
-        }
-    }
-
-    /// <summary>按变量类型配运算符集与比较类型：数值=大小比较、布尔=为真/为假（无右值）、文本/时间=包含类与正则。</summary>
-    private void ApplyGenVarKind(StepVarKind? kind)
-    {
-        FillGenOps(kind);
-        CboGenCompareMode.SelectedIndex = kind switch
-        {
-            StepVarKind.Number => 1, StepVarKind.Bool => 4, _ => 2, // 时间按文本字典序=当日先后
-        };
-    }
-
-    /// <summary>触发变量下拉用的名字 → 类型口径（任务声明类型 / 仍由引擎维护的内置变量语义；round 已退场不列）。</summary>
-    private StepVarKind? KindOfVarName(string name)
-    {
-        var tv = _taskVars?.FirstOrDefault(v => v.Name == name);
-        if (tv is not null)
-            return tv.Type switch
-            {
-                VarTypes.Number => StepVarKind.Number, VarTypes.Bool => StepVarKind.Bool, _ => StepVarKind.Text,
-            };
-        return name switch
-        {
-            "lastOk" => StepVarKind.Bool,
-            "index" or "total" => StepVarKind.Number, // 循环语境变量（运行器循环体每轮写入）
-            "lastResult" => StepVarKind.Text,
-            _ => null,
-        };
-    }
-
-    /// <summary>表达式文本 → 类型口径：先查目录条目（Insert 精确匹配），再按步骤字段模式/变量名语义推断；不认识=null。</summary>
-    private StepVarKind? KindOfExpression(string expression)
-    {
-        var t = expression.Trim();
-        var hit = _stepVars?.FirstOrDefault(e => e.Insert == t);
-        if (hit is not null) return hit.Kind;
-        var m = Core.Tasks.TaskExpression.StepResultPattern.Match(t);
-        if (m.Success)
-            return m.Groups[2].Value switch
-            {
-                "Ok" => StepVarKind.Bool, "StartTime" or "EndTime" => StepVarKind.Time, _ => StepVarKind.Text,
-            };
-        if (t == "{loopRounds}") return StepVarKind.Number;
-        if (t.Length > 2 && t[0] == '{' && t.EndsWith("}")) return KindOfVarName(t[1..^1]);
-        return null;
+            InsertText(TxtGenExpr, entry.Insert);
     }
 
     /// <summary>时间方式切换：间隔 / 绝对时刻（日历+时钟）。SelectedIndex="0" 构造期触发 → 放行。</summary>
@@ -571,189 +500,113 @@ public partial class StepEditDialog : Window
         PnlGenTimeAbs.Visibility = CboGenTimeMode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>刷新条件列表（每行 = 序号 + Summary 短描述）；重建会清选中态，编辑区保持原状。</summary>
-    private void RefreshGenCondList()
+    /// <summary>载入触发条件体（构造期）：表达式优先；旧版变量条件自动转表达式文本；纯时间条件反填时间面板。
+    /// 时间/元素等无法进表达式的旧条件 → 橙色警告「保存后随表达式生效移除」。</summary>
+    private void LoadGenTriggerBody(GeneralTriggerSpec g)
     {
-        LstGenConds.Items.Clear();
-        for (var i = 0; i < _genConds.Count; i++)
-            LstGenConds.Items.Add($"{i + 1}. {_genConds[i].Summary()}");
-    }
-
-    /// <summary>点选条件 → 载入编辑区（就地修改模式）。</summary>
-    private void LstGenConds_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
-    {
-        if (LstGenConds.SelectedIndex < 0 || LstGenConds.SelectedIndex >= _genConds.Count) return;
-        LoadGenCondToEditor(_genConds[LstGenConds.SelectedIndex]);
-        _genEditIndex = LstGenConds.SelectedIndex;
-    }
-
-    /// <summary>条件内容载入编辑区（按源切类型并反填字段）。
-    /// 旧版元素条件（批2.5 移除元素触发源）→ 编辑区锁定只读提示，仅可删除该条。</summary>
-    private void LoadGenCondToEditor(TriggerCondition c)
-    {
-        TxtError.Foreground = System.Windows.Media.Brushes.Red;
-        TxtError.Text = "";
-        switch (c.Source)
+        var varConds = g.Conditions.Where(c => c.Source == TriggerSources.Var).ToList();
+        var warn = false;
+        if (g.Expression.Length > 0 || varConds.Count > 0)
         {
-            case TriggerSources.Time:
-                ShowGenEditor("time");
-                if (c.TimeMode == TriggerTimeModes.Absolute)
-                {
-                    CboGenTimeMode.SelectedIndex = 1;
-                    var at = c.At == default ? DateTime.Now.AddMinutes(5) : c.At;
-                    DpGenAtDate.SelectedDate = at.Date;
-                    SetClock(at.TimeOfDay);
-                }
-                else
-                {
-                    CboGenTimeMode.SelectedIndex = 0;
-                    if (c.IntervalMs >= 60_000)
-                    { CboGenIntervalUnit.SelectedIndex = 2; TxtGenInterval.Text = (c.IntervalMs / 60_000.0).ToString("0.###"); }
-                    else if (c.IntervalMs >= 1_000)
-                    { CboGenIntervalUnit.SelectedIndex = 1; TxtGenInterval.Text = (c.IntervalMs / 1_000.0).ToString("0.###"); }
-                    else
-                    { CboGenIntervalUnit.SelectedIndex = 0; TxtGenInterval.Text = c.IntervalMs.ToString(); }
-                }
-                break;
-
-            case TriggerSources.Var:
-                ShowGenEditor("var");
-                TxtGenExpr.Text = c.Expression;
-                // 级联反填：表达式对得上目录条目 → 两级下拉定位到该步该变量（用户看得见选的是哪步哪个）；
-                // 对不上（手动表达式/旧内置变量）→ 下拉留空，表达式原样在框里可改
-                var hitGen = _stepVars?.FirstOrDefault(e => e.Insert == c.Expression.Trim());
-                if (hitGen is not null)
-                {
-                    foreach (System.Windows.Controls.ComboBoxItem si in CboGenVarStep.Items)
-                        if ((string?)si.Tag == hitGen.StepPos) { CboGenVarStep.SelectedItem = si; break; }
-                    foreach (System.Windows.Controls.ComboBoxItem vi in CboGenVar.Items)
-                        if (vi.Tag is StepVarEntry ve && ve.Insert == hitGen.Insert) { CboGenVar.SelectedItem = vi; break; }
-                }
-                TxtGenThreshold.Text = c.Threshold;
-                // 运算符下拉按表达式类型级联（目录/模式推断），保存过的新运算符（为真/不包含/正则）不在此列则追加
-                FillGenOps(KindOfExpression(c.Expression), keepOp: c.Op);
-                CboGenCompareMode.SelectedIndex = c.CompareMode switch
-                {
-                    CompareModes.Number => 1, CompareModes.Text => 2, CompareModes.TextIgnoreCase => 3,
-                    CompareModes.Bool => 4, _ => 0,
-                };
-                break;
-
-            default: // ⚡ 元素事件（旧版）：编辑区锁定 + 兼容提示
-                ShowGenEditor("legacy");
-                break;
-        }
-    }
-
-    /// <summary>「＋ 新条件」：清空编辑区（编辑区现有内容丢弃），进入追加模式（默认时间条件）。</summary>
-    private void BtnGenCondNew_Click(object sender, RoutedEventArgs e)
-    {
-        _genEditIndex = -1;
-        TxtGenExpr.Text = "";
-        TxtGenThreshold.Text = "";
-        TxtGenInterval.Text = "5";
-        SetClock(new TimeSpan(9, 30, 0)); // 默认 09:30:00
-        CboGenCompareMode.SelectedIndex = 0;
-        ShowGenEditor("time"); // 回默认：时间条件
-        CboGenTimeMode.SelectedIndex = 0;
-        CboGenVarStep.SelectedIndex = 0; // 步骤下拉回 ⏱时间（级联：变量下拉禁用清空）
-        LstGenConds.SelectedIndex = -1;
-        TxtError.Foreground = System.Windows.Media.Brushes.Red;
-        TxtError.Text = "";
-    }
-
-    /// <summary>「－ 删除选中」：从工作副本移除（未选中=提示）。</summary>
-    private void BtnGenCondDel_Click(object sender, RoutedEventArgs e)
-    {
-        if (LstGenConds.SelectedIndex < 0)
-        { TxtError.Text = "请先在条件列表中点选要删除的条件"; return; }
-        var removed = _genConds[LstGenConds.SelectedIndex];
-        _genConds.RemoveAt(LstGenConds.SelectedIndex);
-        _genEditIndex = -1;
-        RefreshGenCondList();
-        TxtError.Foreground = System.Windows.Media.Brushes.Green;
-        TxtError.Text = $"已删除条件：{removed.Summary()}";
-    }
-
-    /// <summary>「✔ 保存条件」：按当前编辑模式（时间/变量）校验并写编辑区内容 → 选中条件就地更新 / 追加为新条件。
-    /// 旧版元素条件锁定态不可保存（按钮禁用）。</summary>
-    private void BtnGenCondApply_Click(object sender, RoutedEventArgs e)
-    {
-        TxtError.Foreground = System.Windows.Media.Brushes.Red;
-        TxtError.Text = "";
-        TriggerCondition cond;
-        switch (_genMode)
-        {
-            case "time": // ⏱ 时间
-                if (CboGenTimeMode.SelectedIndex == 1)
-                {
-                    // 绝对时刻：日历选日期 + 时/分/秒时钟选择（未选日期=今天；已过不拦——等待开始已过=立即满足是合法语义）
-                    if (DpGenAtDate.SelectedDate is null) { TxtError.Text = "请选择时刻的日期（日历）"; return; }
-                    cond = new TriggerCondition
-                    {
-                        Source = TriggerSources.Time,
-                        TimeMode = TriggerTimeModes.Absolute,
-                        At = DpGenAtDate.SelectedDate.Value.Date + ClockTime,
-                    };
-                }
-                else
-                {
-                    if (!double.TryParse(TxtGenInterval.Text.Trim(), out var iv) || iv <= 0)
-                    { TxtError.Text = "等待间隔须为 >0 的数值"; return; }
-                    var unitMs = CboGenIntervalUnit.SelectedIndex switch { 2 => 60_000.0, 1 => 1_000.0, _ => 1.0 };
-                    var totalMs = (int)Math.Round(iv * unitMs);
-                    if (totalMs <= 0) { TxtError.Text = "等待间隔数值过小（换算后不足 1 毫秒）"; return; }
-                    cond = new TriggerCondition
-                    {
-                        Source = TriggerSources.Time,
-                        TimeMode = TriggerTimeModes.Interval,
-                        IntervalMs = totalMs,
-                    };
-                }
-                break;
-
-            case "var": // 变量条件：触发变量 + 运算符（+ 值；为真/为假无右值）
-                if (string.IsNullOrWhiteSpace(TxtGenExpr.Text))
-                { TxtError.Text = "请选择或填写触发变量"; return; }
-                if (CboGenOp.SelectedIndex < 0 || CboGenOp.SelectedIndex >= _genOps.Count)
-                { TxtError.Text = "请选择条件运算符"; return; }
-                var op = _genOps[CboGenOp.SelectedIndex];
-                var isBoolOp = op is TriggerOps.IsTrue or TriggerOps.IsFalse;
-                var threshold = isBoolOp ? "" : TxtGenThreshold.Text.Trim();
-                if (!isBoolOp && threshold.Length == 0)
-                { TxtError.Text = "该条件需要填写比较值"; return; }
-                cond = new TriggerCondition
-                {
-                    Source = TriggerSources.Var,
-                    Expression = TxtGenExpr.Text.Trim(),
-                    Op = op,
-                    CompareMode = CboGenCompareMode.SelectedIndex switch
-                    {
-                        1 => CompareModes.Number, 2 => CompareModes.Text, 3 => CompareModes.TextIgnoreCase,
-                        4 => CompareModes.Bool, _ => CompareModes.Auto,
-                    },
-                    Threshold = threshold,
-                };
-                break;
-
-            default:
-                return;
-        }
-
-        if (_genEditIndex >= 0 && _genEditIndex < _genConds.Count)
-        {
-            _genConds[_genEditIndex] = cond; // 就地更新（保持原序）
-            TxtError.Foreground = System.Windows.Media.Brushes.Green;
-            TxtError.Text = $"条件已更新：{cond.Summary()}";
+            TxtGenExpr.Text = g.Expression.Length > 0 ? g.Expression : GenExpressionFromConditions(g);
+            CboGenVarStep.SelectedIndex = -1; // 不预选来源（下拉留空；时间面板隐藏、表达式框可编辑）
+            TxtGenExpr.IsEnabled = true;
+            PnlGenTime.Visibility = Visibility.Collapsed;
+            warn = g.Conditions.Any(c => c.Source is TriggerSources.Time or TriggerSources.Element);
         }
         else
         {
-            _genConds.Add(cond); // 追加为新条件
-            TxtError.Foreground = System.Windows.Media.Brushes.Green;
-            TxtError.Text = $"条件已添加：{cond.Summary()}（共 {_genConds.Count} 条）";
+            // 纯时间条件（或空）→ 反填时间面板（多条时间条件只取第一条进面板，其余保存时丢弃——表达式改版后时间条件单条）
+            var tc = g.Conditions.FirstOrDefault(c => c.Source == TriggerSources.Time);
+            if (tc is not null) LoadTimeCondToEditor(tc);
+            CboGenVarStep.SelectedIndex = 0; // ⏱时间（级联：时间面板显示、表达式框禁用）
+            warn = g.Conditions.Any(c => c.Source == TriggerSources.Element);
         }
-        _genEditIndex = -1;
-        RefreshGenCondList();
+        TxtGenLegacyWarn.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>旧版结构化变量条件 → 表达式文本：逐条转片段（比较符归一为符号），按 Logic 用 && / || 连接，
+    /// Not=整体 !(...) 包裹。时间/元素条件无法进表达式，不参与转换（载入侧已警告移除）。</summary>
+    private static string GenExpressionFromConditions(GeneralTriggerSpec g)
+    {
+        var parts = g.Conditions.Where(c => c.Source == TriggerSources.Var)
+            .Select(ConditionToExprText).ToList();
+        if (parts.Count == 0) return "";
+        var joined = string.Join(g.Logic == TriggerLogic.Or ? " || " : " && ", parts);
+        return g.Not ? $"!({joined})" : joined;
+    }
+
+    /// <summary>单条旧版变量条件 → 表达式片段（布尔=裸写/取反；包含族=保留短词；其余=符号比较，阈值一律单引号字符串）。</summary>
+    private static string ConditionToExprText(TriggerCondition c)
+    {
+        var e = c.Expression.Trim();
+        return c.Op switch
+        {
+            TriggerOps.IsTrue => $"({e})",
+            TriggerOps.IsFalse => $"!({e})",
+            TriggerOps.NotContains => $"{e} 不包含 '{c.Threshold}'",
+            TriggerOps.Regex => $"{e} 正则匹配 '{c.Threshold}'",
+            ConditionOps.Contains => $"{e} 包含 '{c.Threshold}'",
+            _ => $"{e} {SymbolOfOp(c.Op)} '{c.Threshold}'",
+        };
+    }
+
+    /// <summary>引擎比较键 → 表达式符号（= → ==、≠ → !=、≥ → >=、≤ → <=；> < 原样）。</summary>
+    private static string SymbolOfOp(string op) => op switch
+    {
+        ConditionOps.Equal => "==", ConditionOps.NotEqual => "!=",
+        ConditionOps.GreaterOrEqual => ">=", ConditionOps.LessOrEqual => "<=",
+        ConditionOps.Less => "<", _ => ">",
+    };
+
+    /// <summary>旧版时间条件 → 反填时间面板（间隔自动选最合适单位；绝对时刻=日历+时钟）。</summary>
+    private void LoadTimeCondToEditor(TriggerCondition c)
+    {
+        if (c.TimeMode == TriggerTimeModes.Absolute)
+        {
+            CboGenTimeMode.SelectedIndex = 1;
+            var at = c.At == default ? DateTime.Now.AddMinutes(5) : c.At;
+            DpGenAtDate.SelectedDate = at.Date;
+            SetClock(at.TimeOfDay);
+        }
+        else
+        {
+            CboGenTimeMode.SelectedIndex = 0;
+            if (c.IntervalMs >= 60_000)
+            { CboGenIntervalUnit.SelectedIndex = 2; TxtGenInterval.Text = (c.IntervalMs / 60_000.0).ToString("0.###"); }
+            else if (c.IntervalMs >= 1_000)
+            { CboGenIntervalUnit.SelectedIndex = 1; TxtGenInterval.Text = (c.IntervalMs / 1_000.0).ToString("0.###"); }
+            else
+            { CboGenIntervalUnit.SelectedIndex = 0; TxtGenInterval.Text = c.IntervalMs.ToString(); }
+        }
+    }
+
+    /// <summary>时间面板当前内容 → Time 条件（校验失败=null + 错误文案；保存路径专用）。</summary>
+    private TriggerCondition? BuildTimeCondFromEditor(out string error)
+    {
+        error = "";
+        if (CboGenTimeMode.SelectedIndex == 1)
+        {
+            // 绝对时刻：日历选日期 + 时/分/秒时钟选择（未选日期=今天；已过不拦——等待开始已过=立即满足是合法语义）
+            if (DpGenAtDate.SelectedDate is null) { error = "请选择时刻的日期（日历）"; return null; }
+            return new TriggerCondition
+            {
+                Source = TriggerSources.Time,
+                TimeMode = TriggerTimeModes.Absolute,
+                At = DpGenAtDate.SelectedDate.Value.Date + ClockTime,
+            };
+        }
+        if (!double.TryParse(TxtGenInterval.Text.Trim(), out var iv) || iv <= 0)
+        { error = "等待间隔须为 >0 的数值"; return null; }
+        var unitMs = CboGenIntervalUnit.SelectedIndex switch { 2 => 60_000.0, 1 => 1_000.0, _ => 1.0 };
+        var totalMs = (int)Math.Round(iv * unitMs);
+        if (totalMs <= 0) { error = "等待间隔数值过小（换算后不足 1 毫秒）"; return null; }
+        return new TriggerCondition
+        {
+            Source = TriggerSources.Time,
+            TimeMode = TriggerTimeModes.Interval,
+            IntervalMs = totalMs,
+        };
     }
 
     // ==== 变量选择（统一级联契约，20261228）：全弹窗"插变量"下拉一律 [步骤▼][变量▼] 两级——
@@ -781,7 +634,6 @@ public partial class StepEditDialog : Window
             (CboInsCalcExpr, TxtCalcExpression),
             (CboInsCondLeft, TxtCondLeft),
             (CboInsCondRight, TxtCondRight),
-            (CboInsGenThreshold, TxtGenThreshold), // 触发条件比较值（20261225 触发变量重构）
             (CboInsSetValue, TxtSetValue),
         };
         foreach (var (varCombo, target) in cascades)
@@ -900,8 +752,8 @@ public partial class StepEditDialog : Window
             yield return (g.Key, g.First().StepLabel);
     }
 
-    /// <summary>触发步骤下拉（级联第一级）条目重建：⏱时间 + 之前各步骤（序号·短标签）+ 手动表达式。
-    /// 选中实际步骤后由 FillGenVarCombo 级联填充第二级（该步产出变量）。</summary>
+    /// <summary>触发步骤下拉（级联第一级）条目重建：⏱时间 + 之前各步骤（序号·短标签）。
+    /// 选中实际步骤后由 FillGenVarCombo 级联填充第二级（该步产出变量，点选插入表达式光标处）。</summary>
     private void RebuildGenStepCombo()
     {
         if (CboGenVarStep is null) return; // 构造期放行
@@ -912,8 +764,8 @@ public partial class StepEditDialog : Window
             CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
             { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后右侧列出步骤{pos}产出的变量" });
         CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
-        { Content = "✎ 手动表达式…", Tag = "MANUAL", ToolTip = "保留输入框现有内容手改（可 {变量}、{1.2.Ok} 等步骤字段、算式）" });
-        CboGenVarStep.SelectedIndex = 0; // 默认 ⏱时间（与 ShowGenEditor 默认 time 面板一致）
+        { Content = "✎ 手写表达式…", Tag = "MANUAL", ToolTip = "不用下拉：直接在上方表达式框手写/修改（插入变量下拉随之禁用）" });
+        CboGenVarStep.SelectedIndex = 0; // 默认 ⏱时间（纯时间触发；载入表达式时由 LoadGenTriggerBody 改为不预选）
     }
 
     /// <summary>级联第二级：触发变量下拉填充所选步骤（pos）产出的条目；清上一选中。</summary>
@@ -1024,9 +876,8 @@ public partial class StepEditDialog : Window
                 break;
 
             case StepKinds.Trigger when _node.GeneralTrigger is not null:
-                // 项4（批2）：通用触发器——条件组 + 组合/边沿/防抖/冷却 整组写回
-                if (_genConds.Count == 0)
-                { TxtError.Text = "请至少配置并「保存条件」1 条触发条件"; return; }
+                // 20261229 表达式改版：⏱时间面板可见=纯时间触发（存 Time 条件、清表达式）；
+                // 否则=表达式单源——DryRun 校验语法（错误带位置，留在弹窗不关闭），过关写 Expression 清条件
                 if (!int.TryParse(TxtGenHold.Text.Trim(), out var gh) || gh < 0)
                 { TxtError.Text = "防抖须为 ≥0 的整数（毫秒，0=立即）"; return; }
                 if (!int.TryParse(TxtGenCooldown.Text.Trim(), out var gcd) || gcd < 0)
@@ -1035,10 +886,17 @@ public partial class StepEditDialog : Window
                 { TxtError.Text = "超时须为 ≥0 的整数（秒）"; return; }
                 if (!int.TryParse(TxtGenPoll.Text.Trim(), out var gpo) || gpo < 50)
                 { TxtError.Text = "轮询间隔须为 ≥50 的整数（毫秒）"; return; }
-                _node.GeneralTrigger.Conditions.Clear();
-                _node.GeneralTrigger.Conditions.AddRange(_genConds);
-                _node.GeneralTrigger.Logic = CboGenLogic.SelectedIndex == 1 ? TriggerLogic.Or : TriggerLogic.And;
-                _node.GeneralTrigger.Not = ChkGenNot.IsChecked == true;
+                TriggerCondition? timeCond = null;
+                if (PnlGenTime.Visibility == Visibility.Visible)
+                {
+                    timeCond = BuildTimeCondFromEditor(out var terr);
+                    if (timeCond is null) { TxtError.Text = terr; return; }
+                }
+                else
+                {
+                    var exprErr = Core.Tasks.TriggerExpression.DryRun(TxtGenExpr.Text);
+                    if (exprErr is not null) { TxtError.Text = $"触发条件有误：{exprErr}"; return; }
+                }
                 _node.GeneralTrigger.Edge = CboGenEdge.SelectedIndex switch
                 {
                     1 => TriggerEdges.Fall, 2 => TriggerEdges.Both, _ => TriggerEdges.Rise,
@@ -1047,6 +905,16 @@ public partial class StepEditDialog : Window
                 _node.GeneralTrigger.CooldownMs = gcd;
                 _node.GeneralTrigger.TimeoutSec = gto;
                 _node.GeneralTrigger.PollIntervalMs = gpo;
+                _node.GeneralTrigger.Conditions.Clear();
+                if (timeCond is not null)
+                {
+                    _node.GeneralTrigger.Expression = "";
+                    _node.GeneralTrigger.Conditions.Add(timeCond);
+                }
+                else
+                {
+                    _node.GeneralTrigger.Expression = TxtGenExpr.Text.Trim();
+                }
                 break;
 
             case StepKinds.Trigger:
