@@ -1,7 +1,9 @@
-// 步骤产出变量目录：给编辑器"选变量"下拉提供"按步骤序号筛选"的数据源。
+// 步骤产出变量目录：给编辑器"选变量"级联下拉提供"按步骤筛选"的数据源。
 // 纯函数（读树 → 目录条目），UI 与单测共用；运行期取数走 RecordingTaskRunner 的步骤寻址替换（契约单源）。
-// 基础变量：每步都有 结果/成功/开始时间/结束时间（{N.结果} 既有，其余 20261225 同族扩展）；
-// 步骤特有：循环={loopRounds}（结束后实际轮次，项11 既有变量）、读值/监控/计算/变量/弹窗=各自存入的 {变量名}。
+// 基础变量：每步都有 Result/Ok/StartTime/EndTime（20261228 字段英文化；运行器对旧中文名 结果/成功/开始时间/结束时间
+// 继续解析=别名兼容）；步骤特有：循环=index/total（当前轮次/目标轮数——只在循环体语境可解析）+ {loopRounds}
+// （结束后实际轮次，项11 既有变量）、读值/监控/计算/变量/弹窗=各自存入的 {变量名}。
+// 全局内置变量（lastResult/lastOk/round 等）不再进目录——步骤的 Result/Ok 已覆盖其用途；引擎仍维护（旧任务兼容）。
 using System;
 using System.Collections.Generic;
 
@@ -10,7 +12,7 @@ namespace UiTreeMonitor.Core.Models;
 /// <summary>变量条目的类型口径（决定编辑器给哪组运算符）。</summary>
 public enum StepVarKind { Text, Number, Bool, Time }
 
-/// <summary>一条可选变量：Insert=点选插入文本（含花括号的引用式），Kind=类型口径，StepPos/StepLabel=来源步骤（筛选/展示），VarLabel=变量中文名。</summary>
+/// <summary>一条可选变量：Insert=点选插入文本（含花括号的引用式），Kind=类型口径，StepPos/StepLabel=来源步骤（筛选/展示），VarLabel=变量英文名。</summary>
 public sealed record StepVarEntry(
     string Insert, StepVarKind Kind, string StepPos, string StepLabel, string VarLabel, string Desc);
 
@@ -37,19 +39,22 @@ public static class StepVarCatalog
         return result;
     }
 
-    /// <summary>单步骤的可选变量：基础 4 项 + 按类型的特有产出（VarName 空=未配置，不产变量）。</summary>
+    /// <summary>单步骤的可选变量：基础 4 项（英文字段）+ 按类型的特有产出（VarName 空=未配置，不产变量）。</summary>
     private static IEnumerable<StepVarEntry> ForStep(StepNode node, string pos)
     {
         var label = BriefLabel(node);
-        yield return new($"{{{pos}.结果}}", StepVarKind.Text, pos, label, "结果", $"步骤 {pos} 的结果文本（成功摘要或失败原因）");
-        yield return new($"{{{pos}.成功}}", StepVarKind.Bool, pos, label, "成功", $"步骤 {pos} 是否执行成功（True/False）");
-        yield return new($"{{{pos}.开始时间}}", StepVarKind.Time, pos, label, "开始时间", $"步骤 {pos} 开始执行的时刻（HH:mm:ss）");
-        yield return new($"{{{pos}.结束时间}}", StepVarKind.Time, pos, label, "结束时间", $"步骤 {pos} 执行结束的时刻（HH:mm:ss）");
+        yield return new($"{{{pos}.Result}}", StepVarKind.Text, pos, label, "Result", $"步骤 {pos} 的结果文本（成功摘要或失败原因）");
+        yield return new($"{{{pos}.Ok}}", StepVarKind.Bool, pos, label, "Ok", $"步骤 {pos} 是否执行成功（True/False）");
+        yield return new($"{{{pos}.StartTime}}", StepVarKind.Time, pos, label, "StartTime", $"步骤 {pos} 开始执行的时刻（HH:mm:ss）");
+        yield return new($"{{{pos}.EndTime}}", StepVarKind.Time, pos, label, "EndTime", $"步骤 {pos} 执行结束的时刻（HH:mm:ss）");
 
         switch (node.Kind)
         {
-            case StepKinds.Loop: // {loopRounds}=运行器既有变量：循环结束后实际轮次（多循环时=最近一个）
-                yield return new("{loopRounds}", StepVarKind.Number, pos, label, "结束轮次", "该循环结束后的实际轮次（多循环任务=最近结束的循环）");
+            case StepKinds.Loop: // index/total 只在循环语境由运行器写入（循环体子步骤引用；循环外不存在），
+                                 // {loopRounds}=运行器既有变量：循环结束后实际轮次（多循环时=最近一个）
+                yield return new("{index}", StepVarKind.Number, pos, label, "index", "当前轮次（循环体内引用，第 1 轮=1）");
+                yield return new("{total}", StepVarKind.Number, pos, label, "total", "目标轮数（次数模式=设定次数；时长/截至模式=目标描述文本）");
+                yield return new("{loopRounds}", StepVarKind.Number, pos, label, "loopRounds", "该循环结束后的实际轮次（多循环任务=最近结束的循环）");
                 break;
             case StepKinds.ReadValue when node.VarName.Length > 0:
                 yield return new($"{{{node.VarName}}}", StepVarKind.Text, pos, label, node.VarName, $"读值存入的变量（步骤 {pos}）");

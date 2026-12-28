@@ -1170,8 +1170,8 @@ public class RecordingTaskTests
         // 用户变量：calc 求值与条件子步骤内的传参引用
         Assert.Equal("5", runner.Variables["x"]);
         Assert.Equal("50", runner.Variables["y"]);
-        // 内置默认变量：total 启动即记（含条件子步骤，共 3 个启用步骤）；lastResult/lastOk=条件子步骤（calc y=50）
-        Assert.Equal("3", runner.Variables["total"]);
+        // lastResult/lastOk=条件子步骤（calc y=50）；total 已退场（20261228：只有循环里才有 index/total）
+        Assert.False(runner.Variables.ContainsKey("total"));
         Assert.Equal("50", runner.Variables["lastResult"]);
         Assert.Equal("True", runner.Variables["lastOk"]);
         Assert.Equal("{y} = 50（数值）", task.Steps[1].Children[0].RunResult); // RunResult 记账（批3：结果类型一并标注）
@@ -1189,11 +1189,12 @@ public class RecordingTaskTests
             {
                 new StepNode { Kind = StepKinds.SetVar, VarName = "label", VarValue = "待机" },
                 new StepNode { Kind = StepKinds.SetVar, VarName = "stamp", VarValue = "2026-12-18" }, // 含 - 的文本不被误当算式
-                new StepNode { Kind = StepKinds.Calc, VarName = "total", CalcExpression = "{index} * 10" },
+                new StepNode { Kind = StepKinds.SetVar, VarName = "idx", VarValue = "3" },
+                new StepNode { Kind = StepKinds.Calc, VarName = "total", CalcExpression = "{idx} * 10" },
                 new StepNode
                 {
                     Kind = StepKinds.Condition,
-                    ConditionLeft = "{index}",
+                    ConditionLeft = "{idx}",
                     ConditionOp = ConditionOps.GreaterOrEqual,
                     ConditionRight = "2",
                     Children = { new StepNode { Kind = StepKinds.SetVar, VarName = "verdict", VarValue = "{label}-OK" } },
@@ -1213,10 +1214,10 @@ public class RecordingTaskTests
 
         Assert.Equal("待机", runner.Variables["label"]);       // 字面值直存
         Assert.Equal("2026-12-18", runner.Variables["stamp"]); // 含 - 的文本原样保存（不误判算式）
-        Assert.Equal("30", runner.Variables["total"]);         // calc 引用内置变量 index（第 3 步 index=3）→ 30
+        Assert.Equal("30", runner.Variables["total"]);         // calc 引用变量 idx（=3）→ 30（index 内置已退场，改用声明变量）
         Assert.Equal("待机-OK", runner.Variables["verdict"]);  // 条件子步骤引用变量
         Assert.Equal("True", runner.Variables["lastOk"]);
-        Assert.Equal("{verdict} = 待机-OK", task.Steps[3].Children[0].RunResult); // 项7：{变量} 形态
+        Assert.Equal("{verdict} = 待机-OK", task.Steps[4].Children[0].RunResult); // 项7：{变量} 形态
     }
 
     [Fact]
@@ -1549,12 +1550,12 @@ public class RecordingTaskTests
     }
 
     [Fact]
-    public void Runner_LastRenamedToLastResult_OldNameStillResolves()
+    public void Runner_LastRenamedToLastResult_OldNameNotResolved()
     {
-        // 20261228 内置变量 last→lastResult 改名：新名落账可读；旧任务 {last} 引用在快照层别名兼容不炸
+        // 20261228 内置变量 last→lastResult 改名：新名落账可读；旧名 {last} 不再别名兼容（fail-closed=任务失败）
         var task = new RecordingTask
         {
-            Name = "旧名别名兼容",
+            Name = "旧名不兼容",
             Steps =
             {
                 new StepNode { Kind = StepKinds.Calc, VarName = "a", CalcExpression = "1 + 1" }, // lastResult="2"
@@ -1571,10 +1572,10 @@ public class RecordingTaskTests
         };
         runner.Start();
         Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
-        Assert.Equal(RecTaskRunState.Completed, runner.Snapshot.State);
-        Assert.Equal("2", runner.Variables["lastResult"]); // 新名落账
-        Assert.Equal("2", runner.Variables["viaNew"]); // 新名引用
-        Assert.Equal("2", runner.Variables["viaOld"]); // 旧名 {last} 别名仍解析到同一值
+        Assert.Equal(RecTaskRunState.Failed, runner.Snapshot.State); // {last} 未定义 → fail-closed（不静默空串）
+        Assert.Equal("2", runner.Variables["viaNew"]); // 新名引用（失败前已执行完）
+        Assert.False(runner.Variables.ContainsKey("viaOld")); // 旧名步没跑成
+        Assert.Contains("{last} 不存在", runner.Variables["lastResult"]); // 失败记账：错误文本进 lastResult（引擎既有口径）
     }
 
     [Fact]

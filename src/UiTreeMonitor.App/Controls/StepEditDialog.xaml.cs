@@ -16,10 +16,10 @@ public partial class StepEditDialog : Window
     private readonly string _elementSpec;              // 烧杯捕获的目标元素 spec（spec:v2|…|rid=…）
     private readonly string _elementName;              // 目标元素显示名
     private readonly Func<string, string?>? _readProperty; // 属性名 → 实时值（"读取当前值"用；闭包绑单个元素 spec）
-    /// <summary>任务变量声明（名称 → 初值/说明）：下拉选择用；null/空=只列内置变量。</summary>
+    /// <summary>任务变量声明（名称 → 初值/说明）：下拉选择用；null/空=级联只有步骤条目、bare 下拉为空。</summary>
     private readonly IReadOnlyList<TaskVariable>? _taskVars;
-    /// <summary>步骤产出变量目录（20261225）：之前每步的 结果/成功/开始时间/结束时间 + 特有产出；
-    /// null/空=无目录（头部筛选行隐藏，下拉不列步骤条目）。</summary>
+    /// <summary>步骤产出变量目录（20261225；20261228 字段英文化）：之前每步的 Result/Ok/StartTime/EndTime + 特有产出；
+    /// null/空=无目录（级联步骤下拉只剩「任务变量」项）。</summary>
     private readonly IReadOnlyList<StepVarEntry>? _stepVars;
 
     public bool Saved { get; private set; }
@@ -41,9 +41,8 @@ public partial class StepEditDialog : Window
         _stepVars = stepVars;
 
         WireVarCombos();
-        RebuildVarComboItems();   // 步骤产出条目 + 内置/任务变量（全局步骤筛选重建数据源）
+        RebuildVarPickers();      // 统一级联：步骤下拉条目（"选择步骤…"占位 + 各步 + 任务变量）+ bare 下拉任务变量
         RebuildGenStepCombo();    // 触发步骤下拉（⏱时间 + 之前各步 + 手动表达式；选中后再级联该步变量）
-        WireStepFilter();         // 头部"变量筛选"行：目录非空才显示
 
         // ★ 标题必须标识"编辑的是哪一步"：头部=种类 + 序号 + 显示名全文；
         // 窗口标题栏只留短标题（动词+种类+序号）——与头部一字不差会把头部文字整行重复一遍
@@ -78,7 +77,7 @@ public partial class StepEditDialog : Window
             StepKinds.Trigger when node.GeneralTrigger is not null => "轮询求值触发条件（⏱时间 / 之前步骤的变量，可多条 AND·OR·NOT 组合），成立后执行其子步骤；超时=该步失败并中止任务。元素触发请用「元素监控采样 + 条件判断」组合",
             StepKinds.Trigger => "轮询监控目标（元素属性 / pixels 帧差），条件满足后执行其子步骤；超时=该步失败并中止任务（旧版触发器，仍兼容运行）",
             StepKinds.Monitor => "运行到此步读一次目标属性，按提取规则出值（默认不存变量；哪条规则需要引用就在哪条填存入变量名；旧任务按 {首名}/{首名.序} 回落）；重复采样用外层 循环/定时器 控制（单拍语义）",
-            StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {lastResult}",
+            StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {lastResult}，后续步骤可在步骤下拉选 Result 引用",
             StepKinds.Notification => "运行到此步右下角弹 Windows 式通知，任务继续不等待",
             StepKinds.Prompt => "运行到此步暂停任务、弹窗等待用户应答；用户点取消=该步失败、任务中止",
             StepKinds.ReadValue => "按目标元素定位读取属性值存入变量，供后续步骤以 {变量名} 引用",
@@ -529,7 +528,7 @@ public partial class StepEditDialog : Window
         };
     }
 
-    /// <summary>触发变量下拉用的名字 → 类型口径（任务声明类型 / 内置变量语义）。</summary>
+    /// <summary>触发变量下拉用的名字 → 类型口径（任务声明类型 / 仍由引擎维护的内置变量语义；round 已退场不列）。</summary>
     private StepVarKind? KindOfVarName(string name)
     {
         var tv = _taskVars?.FirstOrDefault(v => v.Name == name);
@@ -541,7 +540,7 @@ public partial class StepEditDialog : Window
         return name switch
         {
             "lastOk" => StepVarKind.Bool,
-            "index" or "round" or "total" => StepVarKind.Number,
+            "index" or "total" => StepVarKind.Number, // 循环语境变量（运行器循环体每轮写入）
             "lastResult" => StepVarKind.Text,
             _ => null,
         };
@@ -557,7 +556,7 @@ public partial class StepEditDialog : Window
         if (m.Success)
             return m.Groups[2].Value switch
             {
-                "成功" => StepVarKind.Bool, "开始时间" or "结束时间" => StepVarKind.Time, _ => StepVarKind.Text,
+                "Ok" => StepVarKind.Bool, "StartTime" or "EndTime" => StepVarKind.Time, _ => StepVarKind.Text,
             };
         if (t == "{loopRounds}") return StepVarKind.Number;
         if (t.Length > 2 && t[0] == '{' && t.EndsWith("}")) return KindOfVarName(t[1..^1]);
@@ -757,117 +756,135 @@ public partial class StepEditDialog : Window
         RefreshGenCondList();
     }
 
-    // ==== 变量下拉（输入侧联动：任务变量 + 内置变量，点选插入目标输入框；输出侧经"存入变量名"写回总线） ====
+    // ==== 变量选择（统一级联契约，20261228）：全弹窗"插变量"下拉一律 [步骤▼][变量▼] 两级——
+    //      先选步骤，变量下拉只列该步产出（步骤字段 Result/Ok/StartTime/EndTime + 特有产出）；
+    //      「任务变量」=任务声明表。「存入变量名」类（bare）只列任务变量。全局内置变量不再进选择列表
+    //      （lastResult/lastOk 引擎仍维护供旧引用；index/total 只在循环语境由运行器写入）。====
 
-    /// <summary>内置变量（运行器每步自动维护，无需声明即可 {名} 引用）。
-    /// lastResult 旧名 last（20261228 改名）在运行器快照层别名兼容，此处只列新名。</summary>
-    private static readonly (string Name, string Desc)[] BuiltinVars =
-    {
-        ("lastResult", "最近一步的输出（结果文本/错误/截图路径/用户输入）"),
-        ("lastOk", "最近一步是否成功（True/False）"),
-        ("index", "当前步骤序号（1 起）"),
-        ("round", "当前循环轮次（循环外=0）"),
-        ("total", "启用步骤总数"),
-    };
-
-    /// <summary>全部"选变量"下拉注册表：(下拉, 目标输入框, bare)。bare=true 点选直接填变量名（"存入变量名"字段），
-    /// false=插入光标处；条目重建（RebuildVarComboItems）按注册表统一走，头部步骤筛选一改全弹窗联动。</summary>
-    private readonly List<(System.Windows.Controls.ComboBox Combo, System.Windows.Controls.TextBox Target, bool Bare)> _varCombos = new();
+    /// <summary>全部"选变量"注册表：(变量下拉, 步骤下拉, 目标输入框, bare)。
+    /// StepCombo=null（bare=true，"存入变量名"字段）=只列任务变量名；其余=级联（步骤下拉选中后刷新变量下拉）。</summary>
+    private readonly List<(System.Windows.Controls.ComboBox VarCombo, System.Windows.Controls.ComboBox? StepCombo, System.Windows.Controls.TextBox Target, bool Bare)> _varCombos = new();
 
     private void WireVarCombos()
     {
-        _varCombos.Add((CboInsNotifyTitle, TxtNotifyTitle, false));
-        _varCombos.Add((CboInsNotifyText, TxtNotifyText, false));
-        _varCombos.Add((CboInsShotDir, TxtShotDir, false));
-        _varCombos.Add((CboInsShotFile, TxtShotFile, false));
-        _varCombos.Add((CboInsPromptTitle, TxtPromptTitle, false));
-        _varCombos.Add((CboInsPromptText, TxtPromptText, false));
-        _varCombos.Add((CboInsPromptDefault, TxtPromptDefault, false));
-        _varCombos.Add((CboPickPromptVar, TxtPromptVarName, true));
-        _varCombos.Add((CboPickReadVar, TxtReadVarName, true));
-        _varCombos.Add((CboPickCalcVar, TxtCalcVarName, true));
-        _varCombos.Add((CboInsCalcExpr, TxtCalcExpression, false));
-        _varCombos.Add((CboInsCondLeft, TxtCondLeft, false));
-        _varCombos.Add((CboInsCondRight, TxtCondRight, false));
-        _varCombos.Add((CboInsGenThreshold, TxtGenThreshold, false)); // 触发条件比较值（20261225 触发变量重构）
-        _varCombos.Add((CboPickSetVarName, TxtSetVarName, true));
-        _varCombos.Add((CboInsSetValue, TxtSetValue, false));
-        foreach (var (combo, target, bare) in _varCombos)
+        // 插入类：级联（步骤下拉 → 变量下拉 → 插入光标处）。XAML 约定：步骤下拉紧跟在同 DockPanel 变量下拉之后
+        (System.Windows.Controls.ComboBox Var, System.Windows.Controls.TextBox Target)[] cascades =
         {
-            combo.SelectionChanged += (_, _) =>
+            (CboInsNotifyTitle, TxtNotifyTitle),
+            (CboInsNotifyText, TxtNotifyText),
+            (CboInsShotDir, TxtShotDir),
+            (CboInsShotFile, TxtShotFile),
+            (CboInsPromptTitle, TxtPromptTitle),
+            (CboInsPromptText, TxtPromptText),
+            (CboInsPromptDefault, TxtPromptDefault),
+            (CboInsCalcExpr, TxtCalcExpression),
+            (CboInsCondLeft, TxtCondLeft),
+            (CboInsCondRight, TxtCondRight),
+            (CboInsGenThreshold, TxtGenThreshold), // 触发条件比较值（20261225 触发变量重构）
+            (CboInsSetValue, TxtSetValue),
+        };
+        foreach (var (varCombo, target) in cascades)
+        {
+            var stepCombo = StepPickerOf(varCombo);
+            _varCombos.Add((varCombo, stepCombo, target, Bare: false));
+            if (stepCombo is not null)
+                stepCombo.SelectionChanged += (_, _) => FillCascadeVarCombo(varCombo, stepCombo);
+        }
+        // 存入变量名类：只列任务变量名（写目标；步骤字段引用不适用于"声明一个名字"）
+        _varCombos.Add((CboPickPromptVar, null, TxtPromptVarName, true));
+        _varCombos.Add((CboPickReadVar, null, TxtReadVarName, true));
+        _varCombos.Add((CboPickCalcVar, null, TxtCalcVarName, true));
+        _varCombos.Add((CboPickSetVarName, null, TxtSetVarName, true));
+        foreach (var (varCombo, _, target, bare) in _varCombos)
+        {
+            varCombo.SelectionChanged += (_, _) =>
             {
-                if (combo.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
+                if (varCombo.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
                 // 步骤产出条目（Tag=含花括号的插入文本）字面插入；普通变量按 bare 决定是否包 {}
                 var text = it.Tag as string
                     ?? (it.Content as string is string name ? (bare ? name : "{" + name + "}") : null);
                 if (text is not null)
                     InsertText(target, text);
-                combo.SelectedIndex = -1; // 复位：同一变量可反复点选
+                varCombo.SelectedIndex = -1; // 复位：同一变量可反复点选
             };
         }
     }
 
-    /// <summary>重建全部注册表下拉的条目：内置变量 + 任务变量 + 步骤产出条目（仅 bare=false；
-    /// bare=true 是"存入变量名"字段，步骤字段引用不适用）。按头部步骤筛选过滤步骤条目。
-    /// 任务变量与某步产出同名时只留步骤条目一份（同一变量出现两遍是噪音）。</summary>
-    private void RebuildVarComboItems()
+    /// <summary>变量下拉左侧的级联步骤下拉（XAML 约定：同 DockPanel 里声明在变量下拉之后的第一个 ComboBox）。</summary>
+    private static System.Windows.Controls.ComboBox? StepPickerOf(System.Windows.Controls.ComboBox varCombo)
     {
-        var stepItems = StepItemsForFilter();
-        foreach (var (combo, _, bare) in _varCombos)
+        if (varCombo.Parent is not System.Windows.Controls.DockPanel panel) return null;
+        var after = false;
+        foreach (var child in panel.Children)
         {
-            combo.Items.Clear();
-            foreach (var (name, desc) in BuiltinVars)
-                combo.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = name, ToolTip = $"内置变量：{desc}" });
-            if (_taskVars is not null)
-                foreach (var v in _taskVars)
-                {
-                    if (_stepVars is not null && _stepVars.Any(e => e.VarLabel == v.Name))
-                        continue; // 步骤产出条目已覆盖同名变量（如监控采样存入的 value1），不重复列
-                    combo.Items.Add(new System.Windows.Controls.ComboBoxItem
-                    {
-                        Content = v.Name,
-                        ToolTip = $"任务变量（{VarTypes.DisplayName(v.Type)}）{(v.Note.Length > 0 ? $"：{v.Note}" : "")}{(v.DefaultValue.Length > 0 ? $"（初值 {v.DefaultValue}）" : "")}",
-                    });
-                }
-            if (!bare)
-                foreach (var e in stepItems)
-                    combo.Items.Add(new System.Windows.Controls.ComboBoxItem
-                    {
-                        Content = $"步骤{e.StepPos}·{e.StepLabel} → {e.VarLabel}",
-                        Tag = e.Insert,
-                        ToolTip = $"{e.Desc}，点选插入 {e.Insert}",
-                    });
+            if (ReferenceEquals(child, varCombo)) { after = true; continue; }
+            if (after && child is System.Windows.Controls.ComboBox c) return c;
+        }
+        return null;
+    }
+
+    /// <summary>级联第二级：步骤下拉选中 → 变量下拉刷新（实际步骤=该步产出；「任务变量」=声明表；
+    /// 「选择步骤…」占位=清空禁用）。与触发器级联（FillGenVarCombo）同形状，互不复用（条目语义不同：插入 vs 选定）。</summary>
+    private void FillCascadeVarCombo(System.Windows.Controls.ComboBox varCombo, System.Windows.Controls.ComboBox stepCombo)
+    {
+        varCombo.Items.Clear();
+        varCombo.SelectedIndex = -1;
+        if (stepCombo.SelectedItem is not System.Windows.Controls.ComboBoxItem it) { varCombo.IsEnabled = false; return; }
+        switch (it.Tag)
+        {
+            case string pos when _stepVars is not null: // 实际步骤：只列该步产出
+                foreach (var e in _stepVars.Where(e => e.StepPos == pos))
+                    varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
+                    { Content = e.VarLabel, Tag = e.Insert, ToolTip = $"{e.Desc}，点选插入 {e.Insert}" });
+                varCombo.IsEnabled = true;
+                break;
+            case "TASKVARS": // 任务声明表
+                if (_taskVars is not null)
+                    foreach (var v in _taskVars)
+                        varCombo.Items.Add(TaskVarItem(v));
+                varCombo.IsEnabled = true;
+                break;
+            default: // 「选择步骤…」占位
+                varCombo.IsEnabled = false;
+                break;
         }
     }
 
-    /// <summary>头部"变量筛选"行：目录非空才显示；条目=全部步骤 + 各步骤（序号·短标签）。
-    /// 选中后重建全弹窗变量下拉（CboVarStepFilter_SelectionChanged）。</summary>
-    private void WireStepFilter()
+    /// <summary>任务变量下拉条目（名字 + 类型/说明/初值 tooltip），级联「任务变量」与 bare 下拉共用。</summary>
+    private static System.Windows.Controls.ComboBoxItem TaskVarItem(TaskVariable v) => new()
     {
-        if (_stepVars is null || _stepVars.Count == 0) return; // XAML 默认 Collapsed：无目录=无筛选行
-        RowVarFilter.Visibility = Visibility.Visible;
-        CboVarStepFilter.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "全部步骤" });
-        foreach (var pos in _stepVars.Select(e => e.StepPos).Distinct())
+        Content = v.Name,
+        ToolTip = $"任务变量（{VarTypes.DisplayName(v.Type)}）{(v.Note.Length > 0 ? $"：{v.Note}" : "")}{(v.DefaultValue.Length > 0 ? $"（初值 {v.DefaultValue}）" : "")}",
+    };
+
+    /// <summary>初始化全部注册表下拉：级联步骤下拉填条目（默认「选择步骤…」占位），bare 下拉填任务变量。</summary>
+    private void RebuildVarPickers()
+    {
+        foreach (var (varCombo, stepCombo, _, bare) in _varCombos)
         {
-            var label = _stepVars.First(e => e.StepPos == pos).StepLabel;
-            CboVarStepFilter.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = $"步骤{pos}·{label}", Tag = pos });
+            if (stepCombo is null)
+            {
+                if (bare && _taskVars is not null)
+                    foreach (var v in _taskVars)
+                        varCombo.Items.Add(TaskVarItem(v));
+                continue;
+            }
+            stepCombo.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "选择步骤…", ToolTip = "选中后右边下拉列出该步产出的变量" });
+            foreach (var (pos, label) in StepPosLabels())
+                stepCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
+                { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后右边列出步骤{pos}产出的变量" });
+            stepCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
+            { Content = "任务变量", Tag = "TASKVARS", ToolTip = "任务声明表里的变量（初值/跨步骤传值）" });
+            stepCombo.SelectedIndex = 0; // 占位：变量下拉保持禁用，逼出"先选步骤"的动线
         }
-        CboVarStepFilter.SelectedIndex = 0;
     }
 
-    /// <summary>按头部筛选取目录条目（"全部步骤"或未选=全量）。</summary>
-    private IReadOnlyList<StepVarEntry> StepItemsForFilter()
+    /// <summary>之前步骤去重清单（序号·短标签），触发步骤下拉与各插入级联的步骤下拉共用。</summary>
+    private IEnumerable<(string Pos, string Label)> StepPosLabels()
     {
-        if (_stepVars is null || CboVarStepFilter is null || CboVarStepFilter.SelectedIndex <= 0) return _stepVars ?? Array.Empty<StepVarEntry>();
-        if (CboVarStepFilter.SelectedItem is System.Windows.Controls.ComboBoxItem it && it.Tag is string pos)
-            return _stepVars.Where(e => e.StepPos == pos).ToList();
-        return _stepVars;
-    }
-
-    private void CboVarStepFilter_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
-    {
-        if (PnlGenTime is null) return; // 构造期放行（同 CboLoopEnd 模式）
-        RebuildVarComboItems(); // 触发变量级联下拉不受此筛选——它本身就按步骤选（CboGenVarStep）
+        if (_stepVars is null) yield break;
+        foreach (var g in _stepVars.GroupBy(e => e.StepPos))
+            yield return (g.Key, g.First().StepLabel);
     }
 
     /// <summary>触发步骤下拉（级联第一级）条目重建：⏱时间 + 之前各步骤（序号·短标签）+ 手动表达式。
@@ -878,15 +895,11 @@ public partial class StepEditDialog : Window
         CboGenVarStep.Items.Clear();
         CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
         { Content = "⏱ 时间（等间隔 / 到时刻）", Tag = "TIME", ToolTip = "不以步骤变量为条件：等待够间隔或到达指定时刻即满足" });
-        if (_stepVars is not null)
-            foreach (var pos in _stepVars.Select(e => e.StepPos).Distinct())
-            {
-                var label = _stepVars.First(e => e.StepPos == pos).StepLabel;
-                CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
-                { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后右侧列出步骤{pos}产出的变量" });
-            }
+        foreach (var (pos, label) in StepPosLabels())
+            CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
+            { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后右侧列出步骤{pos}产出的变量" });
         CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
-        { Content = "✎ 手动表达式…", Tag = "MANUAL", ToolTip = "保留输入框现有内容手改（可 {变量}、{1.2.成功} 等步骤字段、算式）" });
+        { Content = "✎ 手动表达式…", Tag = "MANUAL", ToolTip = "保留输入框现有内容手改（可 {变量}、{1.2.Ok} 等步骤字段、算式）" });
         CboGenVarStep.SelectedIndex = 0; // 默认 ⏱时间（与 ShowGenEditor 默认 time 面板一致）
     }
 
@@ -1128,7 +1141,7 @@ public partial class StepEditDialog : Window
                 if (!Core.Tasks.TaskExpression.IsValidVarName(TxtCalcVarName.Text.Trim()))
                 { TxtError.Text = "变量名不合法：须字母/下划线开头，仅字母数字下划线"; return; }
                 if (string.IsNullOrWhiteSpace(TxtCalcExpression.Text)) { TxtError.Text = "请填写算术表达式"; return; }
-                // 可静态校验的纯字面量表达式直接试算（含 {变量} 或 {N.结果} 的只能运行期校验）
+                // 可静态校验的纯字面量表达式直接试算（含 {变量} 或 {N.Result} 的只能运行期校验）
                 var expr = TxtCalcExpression.Text.Trim();
                 if (!Core.Tasks.TaskExpression.VarPattern.IsMatch(expr)
                     && !Core.Tasks.TaskExpression.StepResultPattern.IsMatch(expr))

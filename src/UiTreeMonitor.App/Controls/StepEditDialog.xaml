@@ -36,12 +36,6 @@
         <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <TextBlock x:Name="TxtTitle" FontWeight="Bold" FontSize="14" TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="TxtSubtitle" Foreground="#888888" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
-            <DockPanel x:Name="RowVarFilter" Margin="0,5,0,0" LastChildFill="False" Visibility="Collapsed">
-                <TextBlock Text="变量筛选（只看某一步的产出）：" Foreground="#888888" FontSize="11" VerticalAlignment="Center"/>
-                <ComboBox x:Name="CboVarStepFilter" Width="110" Margin="4,0,0,0"
-                          SelectionChanged="CboVarStepFilter_SelectionChanged"
-                          ToolTip="选步骤序号后，下方各「选变量」下拉只列该步产出的变量；「全部步骤」=全列出（触发变量的级联选择不受此筛选——它本身就按步骤选）"/>
-            </DockPanel>
         </StackPanel>
 
         <!-- 循环：结束条件三选一（次数/运行时长/截至时间），时长与延时步骤同款单位下拉 -->
@@ -153,7 +147,9 @@
             <TextBlock Grid.Row="1" Grid.Column="0" Text="保存目录：" Style="{StaticResource FieldLabel}" Margin="0,0,6,8"/>
             <DockPanel Grid.Row="1" Grid.Column="1" Margin="0,0,4,8">
                 <ComboBox x:Name="CboInsShotDir" Width="110" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepShotDir" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtShotDir" Style="{StaticResource Input}"
                          ToolTip="运行到此步时对目标元素区域截图保存到该目录；支持 {变量}（如 D:\shots\{任务名}）"/>
             </DockPanel>
@@ -163,7 +159,9 @@
             <TextBlock Grid.Row="2" Grid.Column="0" Text="文件名：" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0,4,6,0"/>
             <DockPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,0,0,2">
                 <ComboBox x:Name="CboInsShotFile" Width="110" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepShotFile" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtShotFile" Style="{StaticResource Input}"
                          ToolTip="留空=默认 img-年月日_时分秒毫秒.png；可 {变量}（如 {label}_结果.png，无扩展名自动补 .png）"/>
             </DockPanel>
@@ -275,7 +273,7 @@
         </Grid>
 
         <!-- 触发器（20261225 单表重构 + 20261228 级联改版）：单表动线=触发变量 + 条件 + 值，一幕了然；
-             触发变量=先选步骤再选该步产出（结果/成功/开始时间/结束时间 + 读值/计算等存入变量），或 ⏱时间；
+             触发变量=先选步骤再选该步产出（Result/Ok/StartTime/EndTime + 读值/计算等存入变量），或 ⏱时间；
              运算符随变量类型级联（数值=大小比较 / 布尔=为真·为假 / 文本=包含·正则等）；
              多条件 AND/OR/NOT 组合；边沿/防抖/冷却/超时/轮询收进"高级"折叠。
              元素触发请用「元素监控采样 + 条件判断」组合——编辑器不提供元素触发源（旧任务仍兼容运行） -->
@@ -292,9 +290,9 @@
                         <ComboBox x:Name="CboGenVarStep" Width="170" SelectionChanged="CboGenVarStep_SelectionChanged"
                                   ToolTip="先选步骤：「⏱ 时间」=不以步骤为条件（等间隔/到时刻）；其余步骤选中后，右边下拉列出该步产出的变量"/>
                         <ComboBox x:Name="CboGenVar" MinWidth="150" Margin="6,0,0,0" IsEnabled="False" SelectionChanged="CboGenVar_SelectionChanged"
-                                  ToolTip="所选步骤产出的变量：基础 结果/成功/开始时间/结束时间 + 该步特有产出（读值/计算存入变量、循环结束轮次等）"/>
+                                  ToolTip="所选步骤产出的变量：基础 Result/Ok/StartTime/EndTime + 该步特有产出（读值/计算存入变量、循环的 index/total 等）"/>
                         <TextBox x:Name="TxtGenExpr" Style="{StaticResource Input}" Margin="6,0,6,0"
-                                 ToolTip="触发变量引用（下拉选中自动整替填入；也可手改：{变量}、{1.2.成功} 等步骤字段、算式）"/>
+                                 ToolTip="触发变量引用（下拉选中自动整替填入；也可手改：{变量}、{1.2.Ok} 等步骤字段、算式）"/>
                     </DockPanel>
                     <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,6"
                                Text="先选步骤再选变量 → 自动填入并配好条件与比较类型；选「⏱ 时间」=等够间隔或到指定时刻"/>
@@ -347,7 +345,9 @@
                                       ToolTip="运算符随触发变量类型变化：数值=大小比较，布尔=为真/为假，文本=等于/包含/不包含/正则匹配（下拉选变量时自动配好）"/>
                             <TextBlock x:Name="LblGenThreshold" Text="值：" Style="{StaticResource FieldLabel}" Margin="12,0,0,0"/>
                             <ComboBox x:Name="CboInsGenThreshold" Width="110" DockPanel.Dock="Right" Margin="6,0,0,0"
-                                      ToolTip="任务变量列表：点选即插入到左侧值框"/>
+                                      ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧值框"/>
+                            <ComboBox x:Name="CboVarStepGenThreshold" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                                      ToolTip="先选步骤：左边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                             <TextBox x:Name="TxtGenThreshold" Style="{StaticResource Input}"
                                      ToolTip="比较值（数值/文本/{变量}）"/>
                         </DockPanel>
@@ -437,7 +437,9 @@
             <DockPanel Margin="0,0,0,2">
                 <TextBlock Text="通知标题：" Style="{StaticResource FieldLabel}"/>
                 <ComboBox x:Name="CboInsNotifyTitle" Width="120" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表（含内置变量）：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepNotifyTitle" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtNotifyTitle" Style="{StaticResource Input}"/>
             </DockPanel>
             <TextBlock Style="{StaticResource Hint}" Text="留空=用任务名；可 {变量}"/>
@@ -445,7 +447,9 @@
             <DockPanel Margin="0,0,0,2">
                 <TextBlock Text="通知正文：" Style="{StaticResource FieldLabel}" VerticalAlignment="Top"/>
                 <ComboBox x:Name="CboInsNotifyText" Width="120" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表（含内置变量）：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepNotifyText" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtNotifyText" Style="{StaticResource Input}" TextWrapping="Wrap"
                          AcceptsReturn="True" Height="52" VerticalScrollBarVisibility="Auto"/>
             </DockPanel>
@@ -473,7 +477,9 @@
             <DockPanel Margin="0,0,0,2">
                 <TextBlock Text="弹窗标题：" Style="{StaticResource FieldLabel}"/>
                 <ComboBox x:Name="CboInsPromptTitle" Width="120" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepPromptTitle" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtPromptTitle" Style="{StaticResource Input}"/>
             </DockPanel>
             <TextBlock Style="{StaticResource Hint}" Text="留空=用任务名；可 {变量}"/>
@@ -481,7 +487,9 @@
             <DockPanel Margin="0,0,0,2">
                 <TextBlock Text="说明文字：" Style="{StaticResource FieldLabel}" VerticalAlignment="Top"/>
                 <ComboBox x:Name="CboInsPromptText" Width="120" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepPromptText" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtPromptText" Style="{StaticResource Input}" TextWrapping="Wrap"
                          AcceptsReturn="True" Height="52" VerticalScrollBarVisibility="Auto"/>
             </DockPanel>
@@ -492,7 +500,9 @@
                 <DockPanel Margin="0,0,0,2">
                     <TextBlock Text="输入框默认值：" Style="{StaticResource FieldLabel}"/>
                     <ComboBox x:Name="CboInsPromptDefault" Width="120" DockPanel.Dock="Right" Margin="6,0,0,0"
-                              ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                              ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                    <ComboBox x:Name="CboVarStepPromptDefault" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                              ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                     <TextBox x:Name="TxtPromptDefault" Style="{StaticResource Input}"/>
                 </DockPanel>
             </StackPanel>
@@ -558,12 +568,14 @@
             <DockPanel Margin="0,0,0,2">
                 <TextBlock Text="表达式：" Style="{StaticResource FieldLabel}"/>
                 <ComboBox x:Name="CboInsCalcExpr" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepCalcExpr" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtCalcExpression" Style="{StaticResource Input}"
                          ToolTip="算术：({a} + {b}) * 2 ；拼接：'得分：' &amp; {score} ；函数：abs({x}) / round({x}, 2) / len('{lastResult}') ；布尔：true"/>
             </DockPanel>
             <TextBlock Style="{StaticResource Hint}"
-                       Text="算术 + - * / % 和括号；&amp; 拼接文本；abs / round(值,小数位) / len(文本) 函数；true/false 布尔字面量；可引用 {变量} 与 {N.结果}（N=步骤序号，取该步运行结果）。运行时先替换变量再求值（除以 0=该步失败）；结果类型随表达式（数值/文本/布尔）存入变量"/>
+                       Text="算术 + - * / % 和括号；&amp; 拼接文本；abs / round(值,小数位) / len(文本) 函数；true/false 布尔字面量；可引用 {变量} 与 {N.Result}（N=步骤序号，取该步运行结果）。运行时先替换变量再求值（除以 0=该步失败）；结果类型随表达式（数值/文本/布尔）存入变量"/>
         </StackPanel>
 
         <!-- 条件判断：左值 运算符 右值（可引用 {变量} 与算式）；满足才执行子步骤 -->
@@ -571,7 +583,9 @@
             <DockPanel Margin="0,0,0,6">
                 <TextBlock Text="左值：" Style="{StaticResource FieldLabel}"/>
                 <ComboBox x:Name="CboInsCondLeft" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepCondLeft" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtCondLeft" Style="{StaticResource Input}" ToolTip="例：{total} * 2 或 文本或纯数值"/>
             </DockPanel>
             <DockPanel Margin="0,0,0,6">
@@ -600,7 +614,9 @@
             <DockPanel Margin="0,0,0,4">
                 <TextBlock Text="右值：" Style="{StaticResource FieldLabel}"/>
                 <ComboBox x:Name="CboInsCondRight" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepCondRight" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtCondRight" Style="{StaticResource Input}"/>
             </DockPanel>
             <TextBlock Style="{StaticResource Hint}"
@@ -619,7 +635,9 @@
             <DockPanel Margin="0,0,0,2">
                 <TextBlock Text="值：" Style="{StaticResource FieldLabel}"/>
                 <ComboBox x:Name="CboInsSetValue" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
-                          ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
+                          ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
+                <ComboBox x:Name="CboVarStepSetValue" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="先选步骤：右边下拉只列该步产出的变量；「任务变量」=任务声明的变量表"/>
                 <TextBox x:Name="TxtSetValue" Style="{StaticResource Input}" ToolTip="例：待机  或  {lastResult}  或  2026-12-31"/>
             </DockPanel>
             <TextBlock Style="{StaticResource Hint}"

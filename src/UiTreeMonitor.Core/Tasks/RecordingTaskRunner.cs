@@ -278,11 +278,11 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>节点引用 → 步骤树序号（IndexText 同款编号：根级 1、2…；子级 1.1、1.1.1…，与步骤树显示一致）。
     /// Run() 启动时对全树（含禁用步骤，编号口径与 UI 显示一致）一次性构建。</summary>
     private readonly Dictionary<StepNode, string> _nodeIndexText = new();
-    /// <summary>已执行步骤的结果（序号 → RunResult 文本）：{N.结果} 的取数源。
+    /// <summary>已执行步骤的结果（序号 → RunResult 文本）：{N.Result} 的取数源。
     /// 序号不在表里=该步尚未执行（条件跳过/在引用点之后）→ 替换处 fail-closed 报错，绝不静默空串。</summary>
     private readonly Dictionary<string, string> _stepResults = new(StringComparer.Ordinal);
-    /// <summary>已执行步骤的基础字段记账（序号 → 开始/结束时刻与成败）：{N.成功}/{N.开始时间}/{N.结束时间} 的取数源
-    /// （20261225 触发变量重构）。整步执行完才落账（执行中自引用=fail-closed，与 {N.结果} 同口径）。</summary>
+    /// <summary>已执行步骤的基础字段记账（序号 → 开始/结束时刻与成败）：{N.Ok}/{N.StartTime}/{N.EndTime} 的取数源
+    /// （20261225 触发变量重构，20261228 字段英文化）。整步执行完才落账（执行中自引用=fail-closed，与 {N.Result} 同口径）。</summary>
     private readonly Dictionary<string, (DateTime Start, DateTime End, bool Ok)> _stepRuns = new(StringComparer.Ordinal);
 
     /// <summary>任务变量只读视图（测试/UI 展示用）。每次取快照副本——并行组运行期间后台线程仍在写入，
@@ -298,9 +298,6 @@ public sealed class RecordingTaskRunner : IDisposable
         lock (_varsGate)
         {
             var snap = new Dictionary<string, string>(_vars, _vars.Comparer);
-            // 旧任务兼容：{last} 是 lastResult 的改名前旧名（20261228），用户没自己声明 last 时别名放行
-            if (snap.TryGetValue("lastResult", out var lr) && !snap.ContainsKey("last"))
-                snap["last"] = lr;
             return snap;
         }
     }
@@ -322,7 +319,7 @@ public sealed class RecordingTaskRunner : IDisposable
         Walk(Task.Steps, "");
     }
 
-    /// <summary>步骤结果记账（项10）：每步执行完（成功或失败）把 RunResult 写进序号表，供 {N.结果} 取用。</summary>
+    /// <summary>步骤结果记账（项10）：每步执行完（成功或失败）把 RunResult 写进序号表，供 {N.Result} 取用。</summary>
     private void RecordStepResult(StepNode node, string result)
     {
         if (!_nodeIndexText.TryGetValue(node, out var idx)) return;
@@ -330,15 +327,15 @@ public sealed class RecordingTaskRunner : IDisposable
     }
 
     /// <summary>步骤基础字段记账（20261225 触发变量重构）：每步执行完（成功或失败）落 开始/结束时刻与成败，
-    /// 供 {N.成功}/{N.开始时间}/{N.结束时间} 取用。开始时刻由 ExecuteNode 捕获传入（执行时长含子步骤）。</summary>
+    /// 供 {N.Ok}/{N.StartTime}/{N.EndTime} 取用。开始时刻由 ExecuteNode 捕获传入（执行时长含子步骤）。</summary>
     private void RecordStepRun(StepNode node, DateTime start, DateTime end, bool ok)
     {
         if (!_nodeIndexText.TryGetValue(node, out var idx)) return;
         lock (_varsGate) _stepRuns[idx] = (start, end, ok);
     }
 
-    /// <summary>变量替换（全任务统一入口）：{变量} + 项10 {N.字段} 步骤寻址（结果/成功/开始时间/结束时间）。
-    /// 顺序：先普通 {变量} 再 {N.字段}（步骤结果文本可能含花括号如 "{a} = OK"，后替换避免被二次展开）。
+    /// <summary>变量替换（全任务统一入口）：{变量} + 项10 {N.字段} 步骤寻址（Result/Ok/StartTime/EndTime，20261228 英文化，
+    /// 不留旧中文名别名）。顺序：先普通 {变量} 再 {N.字段}（步骤结果文本可能含花括号如 "{a} = OK"，后替换避免被二次展开）。
     /// {N.字段} fail-closed——序号不存在 / 序号存在但该步尚未执行完（被禁用、条件跳过、正在执行或排在引用点之后）
     /// 都抛出并说明原因，绝不静默替换为空串（引用错步比报错更坏）。</summary>
     private string SubstituteText(string? raw)
@@ -351,21 +348,21 @@ public sealed class RecordingTaskRunner : IDisposable
             var field = m.Groups[2].Value;
             lock (_varsGate)
             {
-                if (field == "结果") // {N.结果} 既有通道（RunResult 文本，执行完即落账）
+                if (field == "Result") // {N.Result} 既有通道（RunResult 文本，执行完即落账）
                 {
                     if (!_stepResults.TryGetValue(idx, out var r))
                         throw new InvalidOperationException(_nodeIndexText.ContainsValue(idx)
-                            ? $"步骤 {idx} 尚未执行（被条件跳过，或排在引用它的步骤之后），{{{idx}.结果}} 不可用"
-                            : $"引用的步骤序号 {{{idx}.结果}} 不存在（步骤树没有第 {idx} 步——插入/删除步骤后序号会漂移，请重新核对引用）");
+                            ? $"步骤 {idx} 尚未执行（被条件跳过，或排在引用它的步骤之后），{{{idx}.Result}} 不可用"
+                            : $"引用的步骤序号 {{{idx}.Result}} 不存在（步骤树没有第 {idx} 步——插入/删除步骤后序号会漂移，请重新核对引用）");
                     return r ?? "";
                 }
-                // {N.成功}/{N.开始时间}/{N.结束时间}（20261225 同族扩展）：整步执行完才落账
+                // {N.Ok}/{N.StartTime}/{N.EndTime}：整步执行完才落账
                 if (!_nodeIndexText.ContainsValue(idx))
                     throw new InvalidOperationException($"引用的步骤序号 {{{idx}.{field}}} 不存在（步骤树没有第 {idx} 步——插入/删除步骤后序号会漂移，请重新核对引用）");
                 if (!_stepRuns.TryGetValue(idx, out var run))
                     throw new InvalidOperationException($"步骤 {idx} 尚未执行完（被禁用/条件跳过/正在执行/排在引用点之后），{{{idx}.{field}}} 不可用");
-                return field == "成功" ? (run.Ok ? "True" : "False")
-                    : field == "开始时间" ? run.Start.ToString("HH:mm:ss")
+                return field == "Ok" ? (run.Ok ? "True" : "False")
+                    : field == "StartTime" ? run.Start.ToString("HH:mm:ss")
                     : run.End.ToString("HH:mm:ss");
             }
         });
@@ -419,7 +416,7 @@ public sealed class RecordingTaskRunner : IDisposable
         Set(RecTaskRunState.Running, "启动");
         lock (_varsGate) { _vars.Clear(); _stepResults.Clear(); _stepRuns.Clear(); }
         Uia.ProfileProbe.Reset(); // E5 埋点：每个任务独立样本窗口
-        BuildStepNumbering(); // 项10：步骤序号表（{N.结果} 取数与 fail-closed 校验的依据）
+        BuildStepNumbering(); // 项10：步骤序号表（{N.Result} 取数与 fail-closed 校验的依据）
         var index = 0;
         var endedByStop = false;
         try
@@ -428,7 +425,7 @@ public sealed class RecordingTaskRunner : IDisposable
             // ★ 必须在 try 内抛——本方法跑在后台 STA 线程，逃出 try = 进程崩溃
             SeedDeclaredVariables();
             var flat = FlattenEnabled(Task.Steps).ToList();
-            lock (_varsGate) _vars["total"] = flat.Count.ToString(); // 内置默认变量
+            // 内置变量 total 已退场（20261228）：只有循环步骤才有 index/total——循环体每轮写入
             StartMonitorDataWriter(flat); // 项3 加固：首拍前建 CSV 文件，增量写线程就位
             StartLocateVerifierIfWarranted(flat); // 定位缓存：梯度周期全校验（独立线程，不占采集节奏）
             foreach (var step in Task.Steps)
@@ -574,27 +571,23 @@ public sealed class RecordingTaskRunner : IDisposable
         index = Math.Max(index, 0);
         var myIndex = flat.IndexOf(node);
         if (myIndex >= 0) index = myIndex;
-        // 内置默认变量：当前步骤序号（1 起）与循环轮次（并行组子线程并发写 → 持锁）
-        lock (_varsGate)
-        {
-            _vars["index"] = (index + 1).ToString();
-            _vars["round"] = round.ToString();
-        }
+        // 内置变量 index/round/total 已退场（20261228：不再全局维护——index/total 收进循环语境按轮写入，
+        // 旧任务循环内 {round} 由循环体每轮写别名兼容；全局步骤序号场景请用 {N.Result} 步骤寻址）
 
         var varsBefore = VarsSnapshot(); // 项2：步骤级变量 diff 的"执行前"一侧
-        var runStart = DateTime.Now; // 20261225：{N.开始时间}（执行完随成败一起落账）
+        var runStart = DateTime.Now; // {N.StartTime}（执行完随成败一起落账）
         try
         {
             ExecuteKind(node, flat, ref index, round);
             node.LastVarChanges = ComputeVarChanges(node, varsBefore, VarsSnapshot());
-            RecordStepRun(node, runStart, DateTime.Now, ok: true); // {N.成功}=True/{N.开始时间}/{N.结束时间}
+            RecordStepRun(node, runStart, DateTime.Now, ok: true); // {N.Ok}=True/{N.StartTime}/{N.EndTime}
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not StepSignalException)
         {
             node.RunResult = $"失败: {ex.Message}"; // ★ 统一记账（失败分支）：各 ExecuteXxx 不再自行写结果
-            RecordStepResult(node, node.RunResult); // 项10：失败结果同样入序号表（{N.结果} 可引用失败原因）
-            RecordStepRun(node, runStart, DateTime.Now, ok: false); // {N.成功}=False（失败也是"执行完"）
-            SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 lastResultResult（任务随即中止）
+            RecordStepResult(node, node.RunResult); // 失败结果同样入序号表（{N.Result} 可引用失败原因）
+            RecordStepRun(node, runStart, DateTime.Now, ok: false); // {N.Ok}=False（失败也是"执行完"）
+            SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 lastResult（任务随即中止）
             node.LastVarChanges = ComputeVarChanges(node, varsBefore, VarsSnapshot()); // 失败步也记账（引用/改写一并呈现）
             if (ex is StepFailureException) throw; // 子步骤失败已带上下文，原样上抛（防逐层包成"步骤[循环]失败: 步骤[子]失败: …"）
             throw new StepFailureException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
@@ -602,7 +595,7 @@ public sealed class RecordingTaskRunner : IDisposable
     }
 
     /// <summary>步骤级变量 diff（项2 查看结果弹窗）：
-    /// 改写/新增 = 执行后值与执行前不同（内置 lastResult/lastOk/index/round/total 除外——每步自动维护，列出来全是噪音）；
+    /// 改写/新增 = 执行后值与执行前不同（自动维护的 lastResult/lastOk 与循环的 index/total 除外——每轮自动写，列出来全是噪音）；
     /// 引用 = 步骤配置文本里 {引用} 到且执行前存在的变量（Before==After 呈现为"传入"）。
     /// 并行组内多分支并发写入时 diff 为最后写入者胜的合并结果（弹窗注明"并行期间仅供参考"）。</summary>
     private static List<VarChange> ComputeVarChanges(
@@ -611,7 +604,7 @@ public sealed class RecordingTaskRunner : IDisposable
         var changes = new List<VarChange>();
         foreach (var (name, val) in after)
         {
-            if (name is "last" or "lastResult" or "lastOk" or "index" or "round" or "total") continue;
+            if (name is "lastResult" or "lastOk" or "index" or "total") continue;
             if (!before.TryGetValue(name, out var old) || old != val)
                 changes.Add(new VarChange(name, old ?? VarChangeTracker.MissingSentinel, val));
         }
@@ -722,6 +715,14 @@ public sealed class RecordingTaskRunner : IDisposable
                     var roundSw = System.Diagnostics.Stopwatch.StartNew(); // 节拍基准：Stopwatch（DateTime.Now ±1ms 抖动出局）
                     var gc0 = GC.CollectionCount(0); var gc1 = GC.CollectionCount(1); var gc2 = GC.CollectionCount(2); // 3号埋伏：轮内 GC 差分基线
                     i++;
+                    // 循环语境内置变量（20261228：index/total 只在循环里存在）：
+                    // index=当前轮次（1 起）；total=目标轮数（次数模式=设定次数，时长/截至模式=目标描述文本）。
+                    // 并行组子步骤并发引用 → 持锁写（与 ExecuteNode 旧 index/round 写入口径一致）
+                    lock (_varsGate)
+                    {
+                        _vars["index"] = i.ToString();
+                        _vars["total"] = node.LoopEndMode == LoopEndModes.Count ? node.LoopCount.ToString() : target;
+                    }
                     var roundStartMs = loopSw.Elapsed.TotalMilliseconds;
                     var prevBeatSegs = Uia.ProfileProbe.CaptureStopAndDump(); // 上一拍的段级明细（尖峰行解剖用）
                     if (prevRoundStartMs >= 0)
@@ -873,7 +874,7 @@ public sealed class RecordingTaskRunner : IDisposable
         if (result.Length > 0)
         {
             node.RunResult = result; // ★ 统一记账（成功分支）：唯一写点
-            RecordStepResult(node, result); // 项10：结果入序号表，后续步骤 {N.结果} 可寻址引用
+            RecordStepResult(node, result); // 项10：结果入序号表，后续步骤 {N.Result} 可寻址引用
         }
     }
 
@@ -1027,7 +1028,7 @@ public sealed class RecordingTaskRunner : IDisposable
         return $"{{{node.VarName}}} = {value}";
     }
 
-    /// <summary>条件判断步骤：左值 条件 右值（两侧先 {变量}/{N.结果} 替换，含算术符号再按表达式求值）；
+    /// <summary>条件判断步骤：左值 条件 右值（两侧先 {变量}/{N.Result} 替换，含算术符号再按表达式求值）；
     /// 满足才执行子步骤，不满足整段跳过（不是失败）。比较类型（项6）：Auto=双侧可解析数值按数值比否则文本比；
     /// 显式 数值/文本/文本忽略大小写/布尔 优先（不合法即该步失败，fail-closed）。</summary>
     private string ExecuteCondition(StepNode node, List<StepNode> flat, ref int index, int round)
@@ -1135,7 +1136,7 @@ public sealed class RecordingTaskRunner : IDisposable
         }
     }
 
-    /// <summary>条件操作数求值：{变量}/{N.结果} 替换；替换后含算术符号再按表达式求值（如 "{limit} * 2"），
+    /// <summary>条件操作数求值：{变量}/{N.Result} 替换；替换后含算术符号再按表达式求值（如 "{limit} * 2"），
     /// 否则原样返回（纯数值或文本）。</summary>
     private string ResolveOperand(string raw)
     {
@@ -1185,7 +1186,7 @@ public sealed class RecordingTaskRunner : IDisposable
                     AppLog.Write("TASK", $"Action step resolve note: {resolveNote}");
                 _resolveNote = resolveNote;
             }
-            // ★ 传参：字符串参数里的 {变量}/{N.结果} 引用（读值/计算/弹窗输入产生的任务变量）在执行前替换，
+            // ★ 传参：字符串参数里的 {变量}/{N.Result} 引用（读值/计算/弹窗输入产生的任务变量）在执行前替换，
             //   写类动作的写后回读期望值同样取替换后的参数，语义一致。
             //   并行组子线程可能同时在写 _vars——SubstituteText 内部先取快照再替换，不在锁内做替换
             if (record.Parameters is { Length: > 0 } && record.Parameters.Any(p => p is string s && s.Contains('{', StringComparison.Ordinal)))

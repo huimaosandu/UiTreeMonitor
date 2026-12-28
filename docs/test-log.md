@@ -498,3 +498,21 @@
   - 构建：`dotnet build src/UiTreeMonitor.App` → `0 个错误`；改动文件（StepEditDialog/Runner/VariablesDialog/RecordingPanel）零警告，其余 12 条均既有。
   - 未做：实机 GUI 复验（本次未 publish，dist 仍在跑 12-25 版 exe）——级联交互行为由 XAML/代码走读保证；用户下轮 publish 后实机看效果。
 - **失败项**：无。
+
+## 变量选择统一级联 + 内置变量退场 + 步骤字段英文化（2026-12-28，用户两条指令：统一修改 + 变量全英文名）
+
+- **反馈原文要点**：①「怎么还是这样，我让你统一修改」（RCA：L2 同一能力两套入口形状——上轮级联只落在触发器行，其余 15 处仍是扁平列表）；②「删除 lastResult 到 total 所有变量，后面的结果、成功、时间等都改成英文，变量要用英文，index 和 total 只有循环步骤才有」；③「引擎留别名兼容旧任务——不要兼容旧任务」（回收同名兼容设计）。
+- **过程留痕（分级结论）**：同前案——无 charter/architecture.md（既有留痕体系承载）；改动=同一弹窗能力族的入口形状统一（展示层）+ 变量命名契约改版（步骤字段引用 {N.字段} 英文化，功能级契约，落在类型/正则定义单源；不留旧名别名）+ 内置变量语义收缩（index/total 收进循环语境、全局内置从全部选择列表退场）。不改模块对外接口、不加横切规则 → 本层（L3）做。
+- **实现落点**：
+  - **统一级联（App StepEditDialog）**：12 处"插变量"下拉全部改 [步骤▼][变量▼] 两级（XAML 每处插 CboVarStep<Suffix>，代码后置 `_varCombos` 注册表带步骤下拉，StepPickerOf 按 DockPanel 声明序取右侧步骤下拉）；步骤下拉条目=「选择步骤…」占位 + 各步骤（序号·短标签）+「任务变量」，默认占位=变量下拉禁用；FillCascadeVarCombo 按步骤 Tag 刷新（实际步骤=该步产出 / TASKVARS=任务声明表 / 占位=清空禁用）；4 处「存入变量名」bare 下拉只列任务变量；头部变量筛选行（RowVarFilter/CboVarStepFilter/WireStepFilter/StepItemsForFilter）整体删除（被级联取代）；触发器级联与插入级联共用 StepPosLabels 去重清单。
+  - **步骤字段英文化（Core）**：`{N.Result}/{N.Ok}/{N.StartTime}/{N.EndTime}`（TaskExpression.StepResultPattern + Runner.SubstituteText 分支 + StepVarCatalog 目录）；**不留中文名别名**（用户明示不兼容旧任务）——旧 `{1.结果}` 等不再被步骤寻址识别，按花括号字面量既有口径原样保留；错误文案统一英文字段。
+  - **内置变量退场（Core Runner）**：`lastResult/lastOk` 引擎仍维护（输出侧总线：截图路径/错误文本/用户输入），但全部选择列表不再列出；`index/round/total` 全局写点删除——`index`（当前轮次）/`total`（目标轮数，次数模式=次数、时长/截至模式=目标描述文本）只在循环体每轮写入，循环外不存在（引用=fail-closed "变量 {index} 不存在"）；`round` 键不再写；`{last}` 快照别名删除；ComputeVarChanges 排除表=lastResult/lastOk/index/total。
+  - **插入触发器预填改版（RecordingPanel）**：`{lastResult}` 预填→上一可用步骤 `{N.Ok}` 为真（目录 stopAt 过滤；先挂树再查目录）；无前序步骤=留空，编辑弹窗校验"请选择或填写触发变量"逼出级联选择；VariablesDialog/RecordingPanel.xaml/StepEditDialog.xaml 提示文案同步英文字段口径。
+- **测试记录**：
+  - 改版断言：TriggerVarRedesignTests 全量英文化 + `Build_LoopAddsIndexTotalRounds_NonLoopDoesNot`（循环步 index/total/loopRounds、非循环步无）+ `Loop_IndexTotal_ResolveInsideLoop`（子步骤存 {index}/{total} 两轮后="2/2"）+ `Loop_IndexOutsideLoop_FailsClosed`（循环外引用=任务失败）+ 正则负例补 `{1.成功}` 不匹配；Batch3 补 `Runner_StepResultRef_OldChineseFieldName_LeftLiteral`（中文字段=字面量不解析）；UnitTest1 别名用例改 `Runner_LastRenamedToLastResult_OldNameNotResolved`（{last} 引用=fail-closed 失败 + lastResult=错误文本记账）；total 退场断言（ContainsKey("total")=False）；index 内置引用改声明变量。
+  - 红绿过程：首跑 2 红——①别名用例期望 lastResult 仍是前步值，实际被失败步按既有口径覆盖为错误文本（引擎行为正确，断言改 Contains("{last} 不存在")）；②中文字段负例预期 Failed，实际=字面量 Completed（不识别≠报错是既有通用口径，改断言 b="{1.结果}" 原样）。
+  - 命令：`dotnet test` → `已通过! - 失败: 0，通过: 377，已跳过: 0，总计: 377`（EXIT=0；374→377=+3 净新增：循环 index/total ×2、中文字段字面量 ×1）。
+  - 构建：`dotnet build src/UiTreeMonitor.App -o _buildtmp_verify` → `已成功生成。0 个错误`（7 警告均既有）；直写 bin 因用户自测中的 Debug 实例（pid 22136）锁文件 MSB3027，未动该实例，改独立输出目录验证。
+  - 未做：实机 GUI 验收（用户明言"停止，我自己测试"，不再启动/操作实例）——级联形状与英文字段由 XAML/代码走读 + 目录/引擎单测保证；等用户下次构建后实机看效果。
+- **失败项**：无（上述 2 处首跑红均为测试断言错位，引擎行为经核对为既有正确口径）。
+- **残留与未覆盖**：旧任务里的中文步骤字段引用（{N.结果} 等）升级后会变成字面量不报错——用户明示不兼容旧任务，接受；旧任务若引用 {last}/{round}/{total}/{index}（循环外）会在运行期 fail-closed 报"变量不存在"，错误文案可定位。

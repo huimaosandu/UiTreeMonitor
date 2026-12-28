@@ -1,6 +1,6 @@
 // 20261223 批3 回归：项6 类型化比较（数值/文本/忽略大小写/布尔，显式类型 fail-closed，Auto=旧行为）
 //             + Calc 扩展（& 拼接 / abs·round·len / true·false 字面量 / 结果类型进 RunResult）
-//             + 项10 {N.结果} 步骤寻址（正例 / 序号不存在 fail-closed / 引用未执行步骤 fail-closed）。
+//             + 项10 {N.Result} 步骤寻址（正例 / 序号不存在 fail-closed / 引用未执行步骤 fail-closed / 旧中文字段不兼容）。
 using System;
 using System.Collections.Generic;
 using UiTreeMonitor.Core.Models;
@@ -228,13 +228,13 @@ public class Batch3TypedCompareCalcStepRefTests
         Assert.Contains("未知函数", snap.LastError);
     }
 
-    // ==== 项10：{N.结果} 步骤寻址 ====
+    // ==== 项10：{N.Result} 步骤寻址（20261228 字段英文化，不留中文名别名） ====
 
     [Fact]
     public void Runner_StepResultRef_PriorStepResult_Substituted()
     {
-        // 步骤 1 的 RunResult（"{a} = OK"）被步骤 2 以 {1.结果} 引用
-        var runner = NewRunner(MakeSetVar("a", "OK"), MakeSetVar("b", "{1.结果}"));
+        // 步骤 1 的 RunResult（"{a} = OK"）被步骤 2 以 {1.Result} 引用
+        var runner = NewRunner(MakeSetVar("a", "OK"), MakeSetVar("b", "{1.Result}"));
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Completed, snap.State);
@@ -244,10 +244,10 @@ public class Batch3TypedCompareCalcStepRefTests
     [Fact]
     public void Runner_StepResultRef_ChildIndexNumbering()
     {
-        // 循环=步骤 1，其子步骤编号 1.1：循环外引用 {1.1.结果}（循环 RunResult="完成 1/1 轮"）
+        // 循环=步骤 1，其子步骤编号 1.1：循环外引用 {1.1.Result}（循环 RunResult="完成 1/1 轮"）
         var loop = new StepNode { Kind = StepKinds.Loop, LoopCount = 1, LoopIntervalMs = 0 };
         loop.Children.Add(MakeSetVar("in", "x"));
-        var runner = NewRunner(loop, MakeSetVar("out", "{1.1.结果}"));
+        var runner = NewRunner(loop, MakeSetVar("out", "{1.1.Result}"));
 
         Assert.Equal(RecTaskRunState.Completed, RunToTerminal(runner).State);
         Assert.Equal("{in} = x", runner.Variables["out"]);
@@ -256,7 +256,7 @@ public class Batch3TypedCompareCalcStepRefTests
     [Fact]
     public void Runner_StepResultRef_NonexistentIndex_FailsClosed()
     {
-        var runner = NewRunner(MakeSetVar("b", "{9.结果}"));
+        var runner = NewRunner(MakeSetVar("b", "{9.Result}"));
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Failed, snap.State);
@@ -265,10 +265,22 @@ public class Batch3TypedCompareCalcStepRefTests
     }
 
     [Fact]
+    public void Runner_StepResultRef_OldChineseFieldName_LeftLiteral()
+    {
+        // 20261228 不留别名：旧任务的中文字段 {1.结果} 不再被步骤寻址识别——
+        // 任何通道都不匹配的花括号文本按既有口径原样保留（不替换不报错），等价于普通字面量
+        var runner = NewRunner(MakeSetVar("a", "OK"), MakeSetVar("b", "{1.结果}"));
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Completed, snap.State);
+        Assert.Equal("{1.结果}", runner.Variables["b"]); // 原样字面量（不再解析为步骤字段）
+    }
+
+    [Fact]
     public void Runner_StepResultRef_NotYetExecuted_FailsClosed()
     {
         // 步骤 1 引用排在其后的步骤 2 的结果：尚未执行 → fail-closed（不静默空串）
-        var runner = NewRunner(MakeSetVar("b", "{2.结果}"), MakeSetVar("a", "OK"));
+        var runner = NewRunner(MakeSetVar("b", "{2.Result}"), MakeSetVar("a", "OK"));
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Failed, snap.State);
@@ -278,8 +290,8 @@ public class Batch3TypedCompareCalcStepRefTests
     [Fact]
     public void Runner_StepResultRef_InConditionOperand_Works()
     {
-        // 项10 验收原例：步骤 2 条件引用 {1.结果} 包含 成功 → 命中执行子步骤
-        var runner = NewRunner(MakeSetVar("a", "成功"), MakeCondition("{1.结果}", ConditionOps.Contains, "成功", CompareModes.Auto, MakeSetVar("met", "1")));
+        // 项10 验收原例（字段英文化）：步骤 2 条件引用 {1.Result} 包含 成功 → 命中执行子步骤
+        var runner = NewRunner(MakeSetVar("a", "成功"), MakeCondition("{1.Result}", ConditionOps.Contains, "成功", CompareModes.Auto, MakeSetVar("met", "1")));
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Completed, snap.State);

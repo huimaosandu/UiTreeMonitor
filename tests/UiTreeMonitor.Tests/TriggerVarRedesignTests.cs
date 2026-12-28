@@ -1,8 +1,8 @@
-// 20261225 触发器"触发变量+触发条件"重构回归：
-// · StepVarCatalog：步骤产出变量目录（基础变量 结果/成功/开始时间/结束时间 + 步骤特有 + 步骤序号），供编辑器变量下拉按步骤筛选
-// · {N.成功}/{N.开始时间}/{N.结束时间} 步骤寻址同族扩展（{N.结果} 既有契约不破）
+// 20261225 触发器"触发变量+触发条件"重构回归（20261228 字段英文化后更新）：
+// · StepVarCatalog：步骤产出变量目录（基础字段 Result/Ok/StartTime/EndTime + 步骤特有 + 循环的 index/total），供编辑器级联下拉按步骤筛选
+// · {N.Ok}/{N.StartTime}/{N.EndTime} 步骤寻址同族扩展；旧中文字段名不留别名（fail-closed）
 // · 触发器新运算符：为真/为假/不包含/正则匹配（TriggerOps + TriggerCondEval.TryEvalTriggerOp）
-// · 触发器变量条件引用步骤字段（Expression="{1.成功}" Op=为真 端到端触发）
+// · 触发器变量条件引用步骤字段（Expression="{1.Ok}" Op=为真 端到端触发）
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
@@ -51,10 +51,10 @@ public class TriggerVarRedesignTests
 
         var cat = StepVarCatalog.Build(steps, stopAt: null);
 
-        Assert.Contains(cat, e => e.StepPos == "1" && e.Insert == "{1.成功}");
-        Assert.Contains(cat, e => e.StepPos == "2" && e.Insert == "{2.成功}");
-        Assert.Contains(cat, e => e.StepPos == "2.1" && e.Insert == "{2.1.成功}");
-        Assert.Contains(cat, e => e.StepPos == "3" && e.Insert == "{3.成功}");
+        Assert.Contains(cat, e => e.StepPos == "1" && e.Insert == "{1.Ok}");
+        Assert.Contains(cat, e => e.StepPos == "2" && e.Insert == "{2.Ok}");
+        Assert.Contains(cat, e => e.StepPos == "2.1" && e.Insert == "{2.1.Ok}");
+        Assert.Contains(cat, e => e.StepPos == "3" && e.Insert == "{3.Ok}");
     }
 
     [Fact]
@@ -63,26 +63,28 @@ public class TriggerVarRedesignTests
         var steps = new List<StepNode> { MakeDelay(1) };
         var cat = StepVarCatalog.Build(steps, stopAt: null);
 
-        foreach (var field in new[] { "结果", "成功", "开始时间", "结束时间" })
+        foreach (var field in new[] { "Result", "Ok", "StartTime", "EndTime" })
         {
             var e = Assert.Single(cat, x => x.StepPos == "1" && x.VarLabel == field);
             Assert.Equal($"{{1.{field}}}", e.Insert);
         }
-        Assert.Equal(StepVarKind.Text, cat.First(e => e.VarLabel == "结果").Kind);
-        Assert.Equal(StepVarKind.Bool, cat.First(e => e.VarLabel == "成功").Kind);
-        Assert.Equal(StepVarKind.Time, cat.First(e => e.VarLabel == "开始时间").Kind);
-        Assert.Equal(StepVarKind.Time, cat.First(e => e.VarLabel == "结束时间").Kind);
+        Assert.Equal(StepVarKind.Text, cat.First(e => e.VarLabel == "Result").Kind);
+        Assert.Equal(StepVarKind.Bool, cat.First(e => e.VarLabel == "Ok").Kind);
+        Assert.Equal(StepVarKind.Time, cat.First(e => e.VarLabel == "StartTime").Kind);
+        Assert.Equal(StepVarKind.Time, cat.First(e => e.VarLabel == "EndTime").Kind);
     }
 
     [Fact]
-    public void Build_LoopAddsRoundsVar()
+    public void Build_LoopAddsIndexTotalRounds_NonLoopDoesNot()
     {
-        var steps = new List<StepNode> { MakeLoop(3) };
+        // index/total 只有循环步骤才有（20261228：全局内置退场，收进循环语境）
+        var steps = new List<StepNode> { MakeLoop(3), MakeDelay(1) };
         var cat = StepVarCatalog.Build(steps, stopAt: null);
 
-        var e = Assert.Single(cat, x => x.StepPos == "1" && x.VarLabel == "结束轮次");
-        Assert.Equal(StepVarKind.Number, e.Kind);
-        Assert.Equal("{loopRounds}", e.Insert);
+        Assert.Contains(cat, e => e.StepPos == "1" && e.Insert == "{index}" && e.Kind == StepVarKind.Number);
+        Assert.Contains(cat, e => e.StepPos == "1" && e.Insert == "{total}" && e.Kind == StepVarKind.Number);
+        Assert.Contains(cat, e => e.StepPos == "1" && e.Insert == "{loopRounds}");
+        Assert.DoesNotContain(cat, e => e.StepPos == "2" && (e.Insert == "{index}" || e.Insert == "{total}"));
     }
 
     [Fact]
@@ -133,15 +135,15 @@ public class TriggerVarRedesignTests
         Assert.Contains(cat, e => e.StepPos == "2"); // 编号仍按树位置（含禁用位），后续步骤序号=2
     }
 
-    // ==== {N.字段} 步骤寻址同族扩展 ====
+    // ==== {N.字段} 步骤寻址同族扩展（20261228 英文字段，不留中文名别名） ====
 
     [Fact]
     public void StepFieldPattern_MatchesAllFourFields()
     {
         foreach (var (text, idx, field) in new[]
         {
-            ("{1.结果}", "1", "结果"), ("{2.3.成功}", "2.3", "成功"),
-            ("{10.开始时间}", "10", "开始时间"), ("{1.1.结束时间}", "1.1", "结束时间"),
+            ("{1.Result}", "1", "Result"), ("{2.3.Ok}", "2.3", "Ok"),
+            ("{10.StartTime}", "10", "StartTime"), ("{1.1.EndTime}", "1.1", "EndTime"),
         })
         {
             var m = TaskExpression.StepResultPattern.Match(text);
@@ -149,17 +151,18 @@ public class TriggerVarRedesignTests
             Assert.Equal(idx, m.Groups[1].Value);
             Assert.Equal(field, m.Groups[2].Value);
         }
-        // 非字段/非数字序号不匹配（普通 {变量} 走 VarPattern，不抢）
-        Assert.False(TaskExpression.StepResultPattern.IsMatch("{abc.结果}"));
+        // 非字段/非数字序号/旧中文字段（不留别名）不匹配（普通 {变量} 走 VarPattern，不抢）
+        Assert.False(TaskExpression.StepResultPattern.IsMatch("{abc.Result}"));
         Assert.False(TaskExpression.StepResultPattern.IsMatch("{1.轮次}"));
+        Assert.False(TaskExpression.StepResultPattern.IsMatch("{1.成功}"));
         Assert.False(TaskExpression.StepResultPattern.IsMatch("{x}"));
     }
 
     [Fact]
     public void Substitute_StepFields_EndToEnd()
     {
-        // 1) setvar 成功 → 2) setvar 引用 {1.成功} 与 {1.开始时间}
-        var echo = MakeSetVar("echo", "ok={1.成功} t={1.开始时间}");
+        // 1) setvar 成功 → 2) setvar 引用 {1.Ok} 与 {1.StartTime}
+        var echo = MakeSetVar("echo", "ok={1.Ok} t={1.StartTime}");
         var runner = NewRunner(MakeSetVar("a", "5"), echo);
         RunToTerminal(runner);
 
@@ -170,8 +173,8 @@ public class TriggerVarRedesignTests
     [Fact]
     public void Substitute_StepField_UndefinedStep_FailClosed()
     {
-        // 引用不存在序号：任务失败且报错指明序号（与 {N.结果} 同 fail-closed 口径）
-        var runner = NewRunner(MakeSetVar("a", "x={9.成功}"));
+        // 引用不存在序号：任务失败且报错指明序号（与 {N.Result} 同 fail-closed 口径）
+        var runner = NewRunner(MakeSetVar("a", "x={9.Ok}"));
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Failed, snap.State);
@@ -180,8 +183,31 @@ public class TriggerVarRedesignTests
     [Fact]
     public void Substitute_StepField_NotYetExecuted_FailClosed()
     {
-        // 自引用：执行中 {1.成功} 尚未落账 → fail-closed（绝不静默空串）
-        var runner = NewRunner(MakeSetVar("a", "self={1.成功}"));
+        // 自引用：执行中 {1.Ok} 尚未落账 → fail-closed（绝不静默空串）
+        var runner = NewRunner(MakeSetVar("a", "self={1.Ok}"));
+        var snap = RunToTerminal(runner);
+
+        Assert.Equal(RecTaskRunState.Failed, snap.State);
+    }
+
+    // ==== 循环语境 index/total（20261228：只有循环里存在，全局不再写） ====
+
+    [Fact]
+    public void Loop_IndexTotal_ResolveInsideLoop()
+    {
+        // 循环 2 轮，子步骤把 index/total 存下来：index=当前轮次、total=目标轮数（次数模式）；最后一轮覆盖写
+        var save = MakeSetVar("seen", "{index}/{total}");
+        var runner = NewRunner(MakeLoop(2, save));
+        RunToTerminal(runner);
+
+        Assert.Equal("2/2", runner.Variables["seen"]);
+    }
+
+    [Fact]
+    public void Loop_IndexOutsideLoop_FailsClosed()
+    {
+        // 循环外（全局）不再写 index → 引用即失败（fail-closed，不静默空串）
+        var runner = NewRunner(MakeSetVar("out", "{index}"));
         var snap = RunToTerminal(runner);
 
         Assert.Equal(RecTaskRunState.Failed, snap.State);
@@ -215,12 +241,12 @@ public class TriggerVarRedesignTests
     [Fact]
     public void GeneralTrigger_StepFieldCondition_Fires()
     {
-        // 1) setvar 成功 → 2) 触发器：{1.成功} 为真 → 子步骤 setvar fired=1
+        // 1) setvar 成功 → 2) 触发器：{1.Ok} 为真 → 子步骤 setvar fired=1
         var trigger = new StepNode { Kind = StepKinds.Trigger };
         trigger.GeneralTrigger = new GeneralTriggerSpec
         {
             TimeoutSec = 5, PollIntervalMs = 50,
-            Conditions = { new TriggerCondition { Source = TriggerSources.Var, Expression = "{1.成功}", Op = TriggerOps.IsTrue } },
+            Conditions = { new TriggerCondition { Source = TriggerSources.Var, Expression = "{1.Ok}", Op = TriggerOps.IsTrue } },
         };
         trigger.Children.Add(MakeSetVar("fired", "1"));
 
@@ -233,7 +259,7 @@ public class TriggerVarRedesignTests
     [Fact]
     public void JsonRoundTrip_TriggerCondition_NewOps()
     {
-        var cond = new TriggerCondition { Source = TriggerSources.Var, Expression = "{1.成功}", Op = TriggerOps.Regex, Threshold = @"^\d+$" };
+        var cond = new TriggerCondition { Source = TriggerSources.Var, Expression = "{1.Ok}", Op = TriggerOps.Regex, Threshold = @"^\d+$" };
         var json = System.Text.Json.JsonSerializer.Serialize(new RecordingTask
         {
             Name = "t",
@@ -242,7 +268,7 @@ public class TriggerVarRedesignTests
         var back = System.Text.Json.JsonSerializer.Deserialize<RecordingTask>(json)!;
         var c2 = back.Steps[0].GeneralTrigger!.Conditions[0];
         Assert.Equal(TriggerOps.Regex, c2.Op); // 存储值即 JSON 值（中文运算符与 ConditionOps.Contains="包含" 同先例）
-        Assert.Equal("{1.成功}", c2.Expression);
+        Assert.Equal("{1.Ok}", c2.Expression);
         Assert.Equal(@"^\d+$", c2.Threshold);
     }
 }

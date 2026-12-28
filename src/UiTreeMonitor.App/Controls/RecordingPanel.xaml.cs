@@ -2971,14 +2971,17 @@ public partial class RecordingPanel : UserControl
         var (list, index) = ResolveInsertPosition();
         var node = new StepNode { Kind = StepKinds.Trigger };
         node.GeneralTrigger = new GeneralTriggerSpec();
+        list.Insert(index, node); // 先挂树再查目录：stopAt=node 才能把"本步之后"的产出排除在外
+        // 预填条件（20261228 内置变量退场）：上一可用步骤的 Ok 为真；无前序步骤=留空，
+        // 编辑弹窗校验"请选择或填写触发变量"逼出级联选择（fail-closed，不静默给一个恒真/恒假条件）
+        var priorOk = StepVarCatalog.Build(_steps, node).LastOrDefault(ev => ev.VarLabel == "Ok");
         node.GeneralTrigger.Conditions.Add(new TriggerCondition
         {
             Source = TriggerSources.Var,
-            Expression = "{lastResult}",
-            Op = ConditionOps.Contains,
+            Expression = priorOk?.Insert ?? "",
+            Op = priorOk is not null ? TriggerOps.IsTrue : ConditionOps.Contains,
             Threshold = "",
         });
-        list.Insert(index, node);
         if (EditNodeDialog(node, isNew: true))
         {
             RefreshTree();
