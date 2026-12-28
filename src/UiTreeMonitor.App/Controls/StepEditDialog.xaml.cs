@@ -757,9 +757,9 @@ public partial class StepEditDialog : Window
     }
 
     // ==== 变量选择（统一级联契约，20261228）：全弹窗"插变量"下拉一律 [步骤▼][变量▼] 两级——
-    //      先选步骤，变量下拉只列该步产出（步骤字段 Result/Ok/StartTime/EndTime + 特有产出）；
-    //      「任务变量」=任务声明表。「存入变量名」类（bare）只列任务变量。全局内置变量不再进选择列表
-    //      （lastResult/lastOk 引擎仍维护供旧引用；index/total 只在循环语境由运行器写入）。====
+    //      先选步骤，变量下拉只列该步产出（步骤字段 Result/Ok/StartTime/EndTime + 特有产出）。
+    //      步骤下拉只列步骤（占位/任务变量项不进列表）；「存入变量名」类（bare）只列任务变量。
+    //      全局内置变量不再进选择列表（lastResult/lastOk 引擎仍维护供旧引用；index/total 只在循环语境由运行器写入）。====
 
     /// <summary>全部"选变量"注册表：(变量下拉, 步骤下拉, 目标输入框, bare)。
     /// StepCombo=null（bare=true，"存入变量名"字段）=只列任务变量名；其余=级联（步骤下拉选中后刷新变量下拉）。</summary>
@@ -824,34 +824,24 @@ public partial class StepEditDialog : Window
         return null;
     }
 
-    /// <summary>级联第二级：步骤下拉选中 → 变量下拉刷新（实际步骤=该步产出；「任务变量」=声明表；
-    /// 「选择步骤…」占位=清空禁用）。与触发器级联（FillGenVarCombo）同形状，互不复用（条目语义不同：插入 vs 选定）。</summary>
+    /// <summary>级联第二级：步骤下拉选中 → 变量下拉刷新出该步产出；未选/清选 → 灰字「← 先选步骤」占位。</summary>
     private void FillCascadeVarCombo(System.Windows.Controls.ComboBox varCombo, System.Windows.Controls.ComboBox stepCombo)
     {
         varCombo.Items.Clear();
         varCombo.SelectedIndex = -1;
-        if (stepCombo.SelectedItem is not System.Windows.Controls.ComboBoxItem it) { varCombo.IsEnabled = false; return; }
-        switch (it.Tag)
+        if (stepCombo.SelectedItem is not System.Windows.Controls.ComboBoxItem it || it.Tag is not string pos || _stepVars is null)
         {
-            case string pos when _stepVars is not null: // 实际步骤：只列该步产出
-                foreach (var e in _stepVars.Where(e => e.StepPos == pos))
-                    varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
-                    { Content = e.VarLabel, Tag = e.Insert, ToolTip = $"{e.Desc}，点选插入 {e.Insert}" });
-                varCombo.IsEnabled = true;
-                break;
-            case "TASKVARS": // 任务声明表
-                if (_taskVars is not null)
-                    foreach (var v in _taskVars)
-                        varCombo.Items.Add(TaskVarItem(v));
-                varCombo.IsEnabled = true;
-                break;
-            default: // 「选择步骤…」占位：变量下拉禁用 + 灰色占位文字（空下拉会渲染成白条，看着像坏了）
-                varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
-                { Content = "← 先选步骤", Foreground = System.Windows.Media.Brushes.Gray, Tag = "(PLACEHOLDER)" });
-                varCombo.SelectedIndex = 0;
-                varCombo.IsEnabled = false;
-                break;
+            // 未选步骤：禁用 + 占位文字（空下拉会渲染成白条，看着像坏了）
+            varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
+            { Content = "← 先选步骤", Foreground = System.Windows.Media.Brushes.Gray, Tag = "(PLACEHOLDER)" });
+            varCombo.SelectedIndex = 0;
+            varCombo.IsEnabled = false;
+            return;
         }
+        foreach (var e in _stepVars.Where(e => e.StepPos == pos))
+            varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
+            { Content = e.VarLabel, Tag = e.Insert, ToolTip = $"{e.Desc}，点选插入 {e.Insert}" });
+        varCombo.IsEnabled = true;
     }
 
     /// <summary>任务变量下拉条目（名字 + 类型/说明/初值 tooltip），级联「任务变量」与 bare 下拉共用。</summary>
@@ -873,13 +863,12 @@ public partial class StepEditDialog : Window
                         varCombo.Items.Add(TaskVarItem(v));
                 continue;
             }
-            stepCombo.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "选择步骤…", ToolTip = "选中后右边下拉列出该步产出的变量" });
+            // 只列之前各步骤（20261228 三改：「选择步骤…」占位与「任务变量」不再进列表——列表里重复出现是噪音；
+            // 任务变量走"存入变量名"下拉与变量列表，引用可手打 {名}）。空选态=变量下拉显示"← 先选步骤"
             foreach (var (pos, label) in StepPosLabels())
                 stepCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
                 { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后右边列出步骤{pos}产出的变量" });
-            stepCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
-            { Content = "任务变量", Tag = "TASKVARS", ToolTip = "任务声明表里的变量（初值/跨步骤传值）" });
-            stepCombo.SelectedIndex = 0; // 占位：变量下拉保持禁用，逼出"先选步骤"的动线
+            stepCombo.SelectedIndex = -1;
         }
     }
 
