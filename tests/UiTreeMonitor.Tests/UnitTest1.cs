@@ -1170,9 +1170,9 @@ public class RecordingTaskTests
         // 用户变量：calc 求值与条件子步骤内的传参引用
         Assert.Equal("5", runner.Variables["x"]);
         Assert.Equal("50", runner.Variables["y"]);
-        // 内置默认变量：total 启动即记（含条件子步骤，共 3 个启用步骤）；last/lastOk=条件子步骤（calc y=50）
+        // 内置默认变量：total 启动即记（含条件子步骤，共 3 个启用步骤）；lastResult/lastOk=条件子步骤（calc y=50）
         Assert.Equal("3", runner.Variables["total"]);
-        Assert.Equal("50", runner.Variables["last"]);
+        Assert.Equal("50", runner.Variables["lastResult"]);
         Assert.Equal("True", runner.Variables["lastOk"]);
         Assert.Equal("{y} = 50（数值）", task.Steps[1].Children[0].RunResult); // RunResult 记账（批3：结果类型一并标注）
     }
@@ -1520,14 +1520,14 @@ public class RecordingTaskTests
         Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
         Assert.Equal(RecTaskRunState.Completed, runner.Snapshot.State);
         Assert.False(runner.Variables.ContainsKey("never")); // 子步骤未执行
-        Assert.Equal("不满足", runner.Variables["last"]);
+        Assert.Equal("不满足", runner.Variables["lastResult"]);
         Assert.Equal("True", runner.Variables["lastOk"]);
     }
 
     [Fact]
     public void Runner_CalcFailure_SetsLastOkFalse_AndFailsTask()
     {
-        // 除以 0：该步失败、任务中止、lastOk=False、last=错误文本（fail-closed 记账）
+        // 除以 0：该步失败、任务中止、lastOk=False、lastResult=错误文本（fail-closed 记账）
         var task = new RecordingTask
         {
             Name = "计算失败测试",
@@ -1544,8 +1544,37 @@ public class RecordingTaskTests
         Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
         Assert.Equal(RecTaskRunState.Failed, runner.Snapshot.State);
         Assert.Equal("False", runner.Variables["lastOk"]);
-        Assert.Contains("除以 0", runner.Variables["last"]);
+        Assert.Contains("除以 0", runner.Variables["lastResult"]);
         Assert.False(runner.Variables.ContainsKey("bad")); // 失败步骤没写出变量
+    }
+
+    [Fact]
+    public void Runner_LastRenamedToLastResult_OldNameStillResolves()
+    {
+        // 20261228 内置变量 last→lastResult 改名：新名落账可读；旧任务 {last} 引用在快照层别名兼容不炸
+        var task = new RecordingTask
+        {
+            Name = "旧名别名兼容",
+            Steps =
+            {
+                new StepNode { Kind = StepKinds.Calc, VarName = "a", CalcExpression = "1 + 1" }, // lastResult="2"
+                new StepNode { Kind = StepKinds.Calc, VarName = "viaNew", CalcExpression = "'{lastResult}'" },
+                new StepNode { Kind = StepKinds.Calc, VarName = "viaOld", CalcExpression = "'{last}'" }, // 改名前旧名
+            },
+        };
+        using var runner = new RecordingTaskRunner(task, _ => null);
+        var done = new ManualResetEventSlim();
+        runner.StateChanged += s =>
+        {
+            if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed or RecTaskRunState.Cancelled)
+                done.Set();
+        };
+        runner.Start();
+        Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "任务未在 15s 内结束");
+        Assert.Equal(RecTaskRunState.Completed, runner.Snapshot.State);
+        Assert.Equal("2", runner.Variables["lastResult"]); // 新名落账
+        Assert.Equal("2", runner.Variables["viaNew"]); // 新名引用
+        Assert.Equal("2", runner.Variables["viaOld"]); // 旧名 {last} 别名仍解析到同一值
     }
 
     [Fact]

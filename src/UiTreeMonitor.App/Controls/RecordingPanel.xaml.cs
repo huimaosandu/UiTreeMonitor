@@ -2974,7 +2974,7 @@ public partial class RecordingPanel : UserControl
         node.GeneralTrigger.Conditions.Add(new TriggerCondition
         {
             Source = TriggerSources.Var,
-            Expression = "{last}",
+            Expression = "{lastResult}",
             Op = ConditionOps.Contains,
             Threshold = "",
         });

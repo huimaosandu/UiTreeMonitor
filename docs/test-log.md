@@ -483,3 +483,18 @@
     - 取消：弹窗关闭，步骤树仍 3 步（插入放弃，任务 JSON 零改动）。
   - 失败项：无。
 - **发布**：用户确认后 publish.ps1 → `Package done: Single exe 76.8 MB`（EXIT=0），dist 实例经 uamcp launch_app 启动验证。
+
+## 触发变量级联二改：先选步骤再选变量 + {last}→{lastResult} 改名（2026-12-28，用户看 dist 实机截图后三条反馈）
+
+- **反馈原文要点**：①「index/round/total 好像只对循环有意义吧」；②「last、lastOk 没必要（在触发变量里），选择对应步骤的结果不就可以了，所以应该把输入列表改成两个，一个是选择步骤，选择好步骤后下一个列表刷新出可以选择的变量，默认变量 {last} 改成 {lastResult}」；③「截图还多了步骤1的变量 value1 和 value2」（=任务变量与步骤产出同名重复列两遍）。
+- **过程留痕（分级结论）**：同上节触发器重构案——无 charter/architecture.md（既有留痕体系承载）；改动=触发器选择 UI 级联化（同一弹窗内）+ 内置变量改名（引擎写入键 + 快照层别名，读取契约向后兼容）+ 下拉去重（展示层）。不改模块对外接口、不加横切规则 → 本层（L3）做。
+- **实现落点**：
+  - App StepEditDialog：触发变量行改两级级联——`CboGenVarStep`（⏱时间 + 之前各步骤 + ✎手动表达式，默认选中 ⏱时间）→ `CboGenVar`（选中步骤后 FillGenVarCombo 刷新出**仅该步**产出条目；选中即填表达式并配运算符，选中态保留）；`index/round/total`/任务变量/`last`/`lastOk` 从触发选择中消失（级联结构天然收窄；index/round/total 引擎保留，循环内表达式照常可用）；LoadGenCondToEditor 按表达式反填两级下拉（对不上目录=手动态，表达式原样保留）；「＋新条件」复位步骤下拉到 ⏱时间；头部变量筛选行不再管触发下拉（它本身就按步骤选），tooltip 同步改；RebuildVarComboItems 去重——任务变量与步骤产出 VarLabel 同名只留步骤条目。
+  - Core：内置变量改名 `last`→`lastResult`（SetLastVars 写入键 + 全部注释）；**旧任务兼容**=VarsSnapshot 快照层别名（lastResult 存在且用户未自己声明 last 时，`{last}` 继续解析到同值）——改名不炸旧任务；ComputeVarChanges 排除表加 lastResult。
+  - RecordingPanel 插入触发器预填条件 `{last}`→`{lastResult}`；VariablesDialog/RecordingPanel.xaml/StepEditDialog.xaml 提示文案同步。
+- **测试记录**：
+  - 替换 4 处旧断言（`Variables["last"]`→`["lastResult"]`：单拍/条件不满足/计算失败/内置记账）；新增 1 用例 `Runner_LastRenamedToLastResult_OldNameStillResolves`（新名落账 + 新名引用 + **旧名 {last} 别名仍解析**）。
+  - 命令：`dotnet test tests/UiTreeMonitor.Tests/UiTreeMonitor.Tests.csproj -c Debug` → `已通过! - 失败: 0，通过: 374，已跳过: 0，总计: 374`（EXIT=0；373→374=新增别名用例；新增用例红未单独跑——实现前 `{last}` 落账不存在、旧名解析与旧实现行为一致，红由断言互斥性说明）。
+  - 构建：`dotnet build src/UiTreeMonitor.App` → `0 个错误`；改动文件（StepEditDialog/Runner/VariablesDialog/RecordingPanel）零警告，其余 12 条均既有。
+  - 未做：实机 GUI 复验（本次未 publish，dist 仍在跑 12-25 版 exe）——级联交互行为由 XAML/代码走读保证；用户下轮 publish 后实机看效果。
+- **失败项**：无。

@@ -57,7 +57,7 @@ public static class TaskExpression
     /// · 运算符：+ - * / %（仅数值，遇到文本 fail-closed 报错）与 &amp;（文本拼接，最低优先级，任意类型转文本相连）。
     /// · 函数：abs(x)、round(x[,小数位])（数值），len(x)（任意值的字符数）。
     /// · 字面量：数字、'单引号'/"双引号" 字符串、true/false（不区分大小写）、裸标识词（如 len(成功)）。
-    /// 例："({a} + 2) * 3.5"、"''{名字}' 的得分：' &amp; {分数}"、"len('{last}') &gt; 0"。</summary>
+    /// 例："({a} + 2) * 3.5"、"''{名字}' 的得分：' &amp; {分数}"、"len('{lastResult}') &gt; 0"。</summary>
     public static object EvalAny(string expression)
     {
         if (string.IsNullOrWhiteSpace(expression))

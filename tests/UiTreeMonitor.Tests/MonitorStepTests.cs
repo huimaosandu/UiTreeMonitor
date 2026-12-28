@@ -182,7 +182,7 @@ public class MonitorStepTests
 
         Assert.Equal(RecTaskRunState.Completed, snap.State);
         Assert.Equal("False", runner.Variables["depth"]); // 值1 存变量
-        Assert.Equal("False", runner.Variables["last"]);
+        Assert.Equal("False", runner.Variables["lastResult"]);
         Assert.Equal("True", runner.Variables["lastOk"]); // lastOk 以 bool.ToString() 落变量（既有惯例）
         Assert.Contains("{depth} = False", node.RunResult); // 项7：结果统一 {变量} 形态
         Assert.Contains("值1..值2", node.RunResult); // 多规则：其余值仅进步骤结果

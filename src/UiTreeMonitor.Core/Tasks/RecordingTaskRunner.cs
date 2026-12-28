@@ -259,7 +259,7 @@ public sealed class RecordingTaskRunner : IDisposable
 
     /// <summary>任务变量（readvalue/calc/prompt-input 步骤写入；动作参数与条件两侧经 {名} 引用）。
     /// 名不区分大小写；一次任务运行内共享，启动时清空。
-    /// ★ 内置默认变量（每步自动维护，用户直接 {名} 引用）：last=最近一步结果 / lastOk=最近一步是否成功
+    /// ★ 内置默认变量（每步自动维护，用户直接 {名} 引用）：lastResult=最近一步结果（旧名 last 别名兼容）/ lastOk=最近一步是否成功
     /// index=当前步骤序号(1起) / round=当前循环轮次(0=循环外) / total=启用步骤总数。
     /// ★ 并行组子线程并发读写此字典——一切访问必须持 _varsGate（读侧用 VarsSnapshot() 取快照再替换）。</summary>
     private readonly Dictionary<string, string> _vars = new(StringComparer.OrdinalIgnoreCase);
@@ -295,7 +295,14 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>变量替换用的快照：{名} 替换读一批一致值，不在锁内做正则/求值（缩短临界区）。</summary>
     private Dictionary<string, string> VarsSnapshot()
     {
-        lock (_varsGate) return new Dictionary<string, string>(_vars, _vars.Comparer);
+        lock (_varsGate)
+        {
+            var snap = new Dictionary<string, string>(_vars, _vars.Comparer);
+            // 旧任务兼容：{last} 是 lastResult 的改名前旧名（20261228），用户没自己声明 last 时别名放行
+            if (snap.TryGetValue("lastResult", out var lr) && !snap.ContainsKey("last"))
+                snap["last"] = lr;
+            return snap;
+        }
     }
 
     /// <summary>构建步骤序号表（项10）：树形递归编号——根级 1..n，子级父号.j，与步骤树 IndexText 显示同款。
@@ -587,7 +594,7 @@ public sealed class RecordingTaskRunner : IDisposable
             node.RunResult = $"失败: {ex.Message}"; // ★ 统一记账（失败分支）：各 ExecuteXxx 不再自行写结果
             RecordStepResult(node, node.RunResult); // 项10：失败结果同样入序号表（{N.结果} 可引用失败原因）
             RecordStepRun(node, runStart, DateTime.Now, ok: false); // {N.成功}=False（失败也是"执行完"）
-            SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 last（任务随即中止）
+            SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 lastResultResult（任务随即中止）
             node.LastVarChanges = ComputeVarChanges(node, varsBefore, VarsSnapshot()); // 失败步也记账（引用/改写一并呈现）
             if (ex is StepFailureException) throw; // 子步骤失败已带上下文，原样上抛（防逐层包成"步骤[循环]失败: 步骤[子]失败: …"）
             throw new StepFailureException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
@@ -595,7 +602,7 @@ public sealed class RecordingTaskRunner : IDisposable
     }
 
     /// <summary>步骤级变量 diff（项2 查看结果弹窗）：
-    /// 改写/新增 = 执行后值与执行前不同（内置 last/lastOk/index/round/total 除外——每步自动维护，列出来全是噪音）；
+    /// 改写/新增 = 执行后值与执行前不同（内置 lastResult/lastOk/index/round/total 除外——每步自动维护，列出来全是噪音）；
     /// 引用 = 步骤配置文本里 {引用} 到且执行前存在的变量（Before==After 呈现为"传入"）。
     /// 并行组内多分支并发写入时 diff 为最后写入者胜的合并结果（弹窗注明"并行期间仅供参考"）。</summary>
     private static List<VarChange> ComputeVarChanges(
@@ -604,7 +611,7 @@ public sealed class RecordingTaskRunner : IDisposable
         var changes = new List<VarChange>();
         foreach (var (name, val) in after)
         {
-            if (name is "last" or "lastOk" or "index" or "round" or "total") continue;
+            if (name is "last" or "lastResult" or "lastOk" or "index" or "round" or "total") continue;
             if (!before.TryGetValue(name, out var old) || old != val)
                 changes.Add(new VarChange(name, old ?? VarChangeTracker.MissingSentinel, val));
         }
@@ -934,7 +941,7 @@ public sealed class RecordingTaskRunner : IDisposable
         return result;
     }
 
-    /// <summary>任务变量写入唯一通道：内置变量（last/lastOk/index/round/total）与未声明变量直接放行；
+    /// <summary>任务变量写入唯一通道：内置变量（lastResult/lastOk/index/round/total）与未声明变量直接放行；
     /// 声明了类型的变量按类型 fail-closed 校验——不合法即抛（该步失败并进节点灰字），禁止静默存错值传给后续步骤。</summary>
     private void SetTaskVar(string name, string value)
     {
@@ -950,13 +957,14 @@ public sealed class RecordingTaskRunner : IDisposable
         lock (_varsGate) _vars[name] = value;
     }
 
-    /// <summary>内置默认变量记账：last=最近一步结果文本、lastOk=是否成功（True/False）。
+    /// <summary>内置默认变量记账：lastResult=最近一步结果文本、lastOk=是否成功（True/False）。
+    /// 20261228 last→lastResult 改名（语义更明确）；旧任务 {last} 由 VarsSnapshot 别名兼容，读取不受影响。
     /// 产出结果的步骤（动作/读值/计算/条件/弹窗/通知/截图）在成功路径调用；失败由 ExecuteNode catch 统一记。</summary>
     private void SetLastVars(bool ok, string resultText)
     {
         lock (_varsGate)
         {
-            _vars["last"] = resultText ?? "";
+            _vars["lastResult"] = resultText ?? "";
             _vars["lastOk"] = ok ? "True" : "False";
         }
     }
@@ -1029,7 +1037,7 @@ public sealed class RecordingTaskRunner : IDisposable
         var met = CompareOperands(node.ConditionOp, left, right, node.ConditionMode);
 
         var conditionText = $"{left} {node.ConditionOp} {right}";
-        SetLastVars(true, met ? "满足" : "不满足"); // 步骤本身执行成功；满足与否看 last
+        SetLastVars(true, met ? "满足" : "不满足"); // 步骤本身执行成功；满足与否看 lastResult
         AppLog.Write("TASK", $"Condition step: '{left}' {node.ConditionOp} '{right}' → {(met ? "MET" : "NOT met")}");
         if (!met) return $"{conditionText} → 不满足，跳过子步骤";
         foreach (var child in node.Children)
@@ -1212,7 +1220,7 @@ public sealed class RecordingTaskRunner : IDisposable
             if (ok && string.IsNullOrWhiteSpace(result))
                 result = "成功"; // 效果探测确认变化时无注记=空串——详情列要有内容（每步都有运行结果）
             node.Action = record with { Success = ok, Result = result };
-            SetLastVars(ok, result ?? ""); // 内置变量：动作结果进 last
+            SetLastVars(ok, result ?? ""); // 内置变量：动作结果进 lastResult
             AppLog.Write("TASK", $"Action step {(ok ? "OK" : "FAIL")}: {record.PatternName}.{record.MethodName} → {result}");
             if (!ok) throw new InvalidOperationException(result ?? "执行失败");
             return result ?? "";
@@ -1384,7 +1392,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 throw new InvalidOperationException($"截图失败: {reason}");
             if (dryRun) return "dry-run 预拍完成（捕获不落盘）"; // 帧丢弃：WGC 会话/取帧链已热，产物不入队
             Uia.ShotPersister.Enqueue(frame);
-            SetLastVars(true, frame.File); // 内置变量：截图文件路径进 last
+            SetLastVars(true, frame.File); // 内置变量：截图文件路径进 lastResult
             node.LastArtifacts.Add(frame.File); // 项2：产物路径供查看结果弹窗"打开所在文件夹"
             AppLog.Write("TASK", $"Screenshot step OK (fast): '{node.ScreenshotName}' → {frame.File}（编码落盘后台进行）");
             return $"已捕获 {frame.File}（后台落盘中）";
@@ -1398,7 +1406,7 @@ public sealed class RecordingTaskRunner : IDisposable
             : ScreenCapture.CaptureRegion(rect, dir, fileName: file);
         if (!shotOk)
             throw new InvalidOperationException($"截图失败: {shotFile}");
-        SetLastVars(true, shotFile); // 内置变量：截图文件路径进 last
+        SetLastVars(true, shotFile); // 内置变量：截图文件路径进 lastResult
         node.LastArtifacts.Add(shotFile); // 项2：产物路径供查看结果弹窗"打开所在文件夹"
         AppLog.Write("TASK", $"Screenshot step OK: '{node.ScreenshotName}' → {shotFile}");
         return $"已保存 {shotFile}";
@@ -1515,7 +1523,7 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>并行组步骤：子步骤各自 STA 线程并发执行，全部结束后组步骤才继续。
     /// · 失败语义：所有子步骤都跑完（不因一个失败中断其他），任一失败=组失败（聚合各子步骤错误后抛出）。
     /// · 取消语义：回放停止 → 取消令牌贯穿所有子线程（Sleep/动作前检查协作退出），组以取消收场。
-    /// · 变量：子线程写任务变量经 _varsGate 串行；last/index 等内置变量按"最后写入者胜"记账（并行无先后契约）。
+    /// · 变量：子线程写任务变量经 _varsGate 串行；lastResult/index 等内置变量按"最后写入者胜"记账（并行无先后契约）。
     /// · 快照/事件：子线程都会 Set() 更新运行快照并触发 StateChanged（引用原子换新，UI 自行调度）——
     ///   并行期间"当前步骤"显示为任一正在执行的子步骤，属预期；任一分支失败会立即 Set ⚠ 提示（不中断其余分支）。
     /// · UIA COM：每个子线程 SetApartmentState(STA)，元素解析与动作执行都在各自 apartment 内完成。</summary>
@@ -1632,7 +1640,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 if (t.Condition == "Changed" && !hasBaseline) { /* 首读作基线，不触发 */ }
                 if (met)
                 {
-                    SetLastVars(true, value); // 内置变量：触发时读到值进 last
+                    SetLastVars(true, value); // 内置变量：触发时读到值进 lastResult
                     AppLog.Write("TASK", $"Trigger MET: '{t.ElementName}' {t.Property} = '{value}' → 执行子步骤 {node.Children.Count} 个");
                     try
                     {
@@ -1767,7 +1775,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 if (fire)
                 {
                     firedCount++;
-                    SetLastVars(true, g.Summary()); // 内置变量：触发时的条件摘要进 last
+                    SetLastVars(true, g.Summary()); // 内置变量：触发时的条件摘要进 lastResult
                     AppLog.Write("TASK", $"General trigger MET（{(firedCount == 1 ? "首次" : $"第 {firedCount} 次")}）: {g.Summary()} → 执行子步骤 {node.Children.Count} 个");
                     try
                     {
@@ -1941,7 +1949,7 @@ public sealed class RecordingTaskRunner : IDisposable
                     if (debounce.Feed(over))
                     {
                         var signal = $"邻域变化 {ratio:P2}（阈值 {threshold:P2}，连续 {t.PixelsDebounce} 次去抖命中）";
-                        SetLastVars(true, signal); // 内置变量：触发时的变化信号进 last
+                        SetLastVars(true, signal); // 内置变量：触发时的变化信号进 lastResult
                         AppLog.Write("TASK", $"Pixels trigger MET: {signal} → 执行子步骤 {node.Children.Count} 个" +
                             (warnings.Count > 0 ? $"（等待期间 warning {warnings.Count} 条）" : ""));
                         try

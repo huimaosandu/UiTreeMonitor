@@ -172,7 +172,7 @@
                     <MenuItem Header="✏ 编辑…" x:Name="MenuEditStep" Click="MenuEditStep_Click"
                               ToolTip="编辑选中步骤的配置（监控步=与录制时同一弹窗；动作步骤由录制产生，无编辑项）"/>
                     <MenuItem Header="📄 变量列表…" Click="MenuVariables_Click"
-                              ToolTip="查看/新增/编辑任务变量（变量=步骤间的通用数据总线：步骤输出存进变量，步骤参数以 {变量名} 引用）；内置变量 last/lastOk/index/round/total 无需声明"/>
+                              ToolTip="查看/新增/编辑任务变量（变量=步骤间的通用数据总线：步骤输出存进变量，步骤参数以 {变量名} 引用）；内置变量 lastResult/lastOk/index/round/total 无需声明"/>
                     <MenuItem Header="🔍 查看结果…" x:Name="MenuViewResult" Click="MenuViewResult_Click"
                               ToolTip="查看该步骤最近一次执行：结果文本、变量变化（传入=引用到的值 / 传出=被它改写的值）、数据产物（截图/监控文件可打开所在文件夹）"/>
                     <Separator x:Name="SepStepA"/>

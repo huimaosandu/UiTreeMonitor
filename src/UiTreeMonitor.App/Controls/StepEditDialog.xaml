@@ -40,7 +40,7 @@
                 <TextBlock Text="变量筛选（只看某一步的产出）：" Foreground="#888888" FontSize="11" VerticalAlignment="Center"/>
                 <ComboBox x:Name="CboVarStepFilter" Width="110" Margin="4,0,0,0"
                           SelectionChanged="CboVarStepFilter_SelectionChanged"
-                          ToolTip="选步骤序号后，本弹窗所有「选变量」下拉只列该步产出的变量；「全部步骤」=全列出（含内置与任务变量）"/>
+                          ToolTip="选步骤序号后，下方各「选变量」下拉只列该步产出的变量；「全部步骤」=全列出（触发变量的级联选择不受此筛选——它本身就按步骤选）"/>
             </DockPanel>
         </StackPanel>
 
@@ -168,7 +168,7 @@
                          ToolTip="留空=默认 img-年月日_时分秒毫秒.png；可 {变量}（如 {label}_结果.png，无扩展名自动补 .png）"/>
             </DockPanel>
             <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Hint}"
-                       Text="运行到此步按目标元素定位实时截图（元素移位自动跟随）；目录/文件名可 {变量}，未定义变量=该步失败；完整路径存入 {last}"/>
+                       Text="运行到此步按目标元素定位实时截图（元素移位自动跟随）；目录/文件名可 {变量}，未定义变量=该步失败；完整路径存入 {lastResult}"/>
 
             <!-- 项3：并行/快速捕获模式（移入并行组时自动勾上，可改） -->
             <CheckBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" x:Name="ChkShotFastMode"
@@ -274,8 +274,8 @@
             </StackPanel>
         </Grid>
 
-        <!-- 触发器（20261225 触发变量重构）：单表动线=触发变量 + 条件 + 值，一幕了然；
-             变量下拉列之前每步产出（结果/成功/开始时间/结束时间 + 读值/计算等存入变量），可按步骤序号筛选；
+        <!-- 触发器（20261225 单表重构 + 20261228 级联改版）：单表动线=触发变量 + 条件 + 值，一幕了然；
+             触发变量=先选步骤再选该步产出（结果/成功/开始时间/结束时间 + 读值/计算等存入变量），或 ⏱时间；
              运算符随变量类型级联（数值=大小比较 / 布尔=为真·为假 / 文本=包含·正则等）；
              多条件 AND/OR/NOT 组合；边沿/防抖/冷却/超时/轮询收进"高级"折叠。
              元素触发请用「元素监控采样 + 条件判断」组合——编辑器不提供元素触发源（旧任务仍兼容运行） -->
@@ -286,16 +286,18 @@
                     <ListBox x:Name="LstGenConds" Height="96" Margin="0,0,0,8" SelectionChanged="LstGenConds_SelectionChanged"
                              ToolTip="点选行载入下方编辑区就地修改；「＋ 新条件」清空编辑区追加"/>
 
-                    <!-- 触发变量行：下拉选变量 → 自动填入并按类型配好运算符与比较类型（按步骤筛选用头部"变量筛选"行） -->
+                    <!-- 触发变量行（20261228 级联改版）：先选步骤 → 变量下拉刷新出该步产出 → 选中自动填入并配好运算符与比较类型 -->
                     <DockPanel Margin="0,0,0,2">
                         <TextBlock Text="触发变量：" Style="{StaticResource FieldLabel}"/>
-                        <ComboBox x:Name="CboGenVar" MinWidth="230" DockPanel.Dock="Right" SelectionChanged="CboGenVar_SelectionChanged"
-                                  ToolTip="选变量：之前每步都有 结果/成功/开始时间/结束时间；循环有 结束轮次；另有 ⏱时间 与任务变量"/>
-                        <TextBox x:Name="TxtGenExpr" Style="{StaticResource Input}" Margin="0,0,6,0"
+                        <ComboBox x:Name="CboGenVarStep" Width="170" SelectionChanged="CboGenVarStep_SelectionChanged"
+                                  ToolTip="先选步骤：「⏱ 时间」=不以步骤为条件（等间隔/到时刻）；其余步骤选中后，右边下拉列出该步产出的变量"/>
+                        <ComboBox x:Name="CboGenVar" MinWidth="150" Margin="6,0,0,0" IsEnabled="False" SelectionChanged="CboGenVar_SelectionChanged"
+                                  ToolTip="所选步骤产出的变量：基础 结果/成功/开始时间/结束时间 + 该步特有产出（读值/计算存入变量、循环结束轮次等）"/>
+                        <TextBox x:Name="TxtGenExpr" Style="{StaticResource Input}" Margin="6,0,6,0"
                                  ToolTip="触发变量引用（下拉选中自动整替填入；也可手改：{变量}、{1.2.成功} 等步骤字段、算式）"/>
                     </DockPanel>
                     <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,6"
-                               Text="下拉选变量 → 自动填入并配好条件与比较类型；选「⏱ 时间」=等够间隔或到指定时刻"/>
+                               Text="先选步骤再选变量 → 自动填入并配好条件与比较类型；选「⏱ 时间」=等够间隔或到指定时刻"/>
 
                     <!-- ⏰ 时间条件（触发变量=「⏱ 时间」时显示；内部控件与旧版一致） -->
                     <StackPanel x:Name="PnlGenTime" Visibility="Collapsed">
@@ -558,7 +560,7 @@
                 <ComboBox x:Name="CboInsCalcExpr" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
                           ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
                 <TextBox x:Name="TxtCalcExpression" Style="{StaticResource Input}"
-                         ToolTip="算术：({a} + {b}) * 2 ；拼接：'得分：' &amp; {score} ；函数：abs({x}) / round({x}, 2) / len('{last}') ；布尔：true"/>
+                         ToolTip="算术：({a} + {b}) * 2 ；拼接：'得分：' &amp; {score} ；函数：abs({x}) / round({x}, 2) / len('{lastResult}') ；布尔：true"/>
             </DockPanel>
             <TextBlock Style="{StaticResource Hint}"
                        Text="算术 + - * / % 和括号；&amp; 拼接文本；abs / round(值,小数位) / len(文本) 函数；true/false 布尔字面量；可引用 {变量} 与 {N.结果}（N=步骤序号，取该步运行结果）。运行时先替换变量再求值（除以 0=该步失败）；结果类型随表达式（数值/文本/布尔）存入变量"/>
@@ -618,7 +620,7 @@
                 <TextBlock Text="值：" Style="{StaticResource FieldLabel}"/>
                 <ComboBox x:Name="CboInsSetValue" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
                           ToolTip="任务变量列表：点选即插入到左侧输入框光标处"/>
-                <TextBox x:Name="TxtSetValue" Style="{StaticResource Input}" ToolTip="例：待机  或  {last}  或  2026-12-31"/>
+                <TextBox x:Name="TxtSetValue" Style="{StaticResource Input}" ToolTip="例：待机  或  {lastResult}  或  2026-12-31"/>
             </DockPanel>
             <TextBlock Style="{StaticResource Hint}"
                        Text="按字面文本存入变量（先替换 {变量}，未定义变量=该步失败），供后续步骤引用；算术求值请用计算步骤；留空=存空字符串"/>

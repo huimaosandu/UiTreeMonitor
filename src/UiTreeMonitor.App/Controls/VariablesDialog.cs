@@ -178,10 +178,10 @@ public static class VariablesDialog
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 0),
-            Text = "变量是步骤间的通用数据总线：输出侧（读值/计算/弹窗输入/截图路径存进 {last}）写进变量；" +
+            Text = "变量是步骤间的通用数据总线：输出侧（读值/计算/弹窗输入/截图路径存进 {lastResult}）写进变量；" +
                    "输入侧（动作参数、通知文案、计算表达式、条件两侧、截图目录/文件名）以 {变量名} 引用。" +
                    "声明了类型的变量按类型校验：数值变量被步骤写入文本、布尔变量被写入非 True/False 时，写入那一步立即失败" +
-                   "（错误会显示在该步骤灰字与日志里），避免静默存错值一路传到后面才炸。内置变量 last / lastOk / index / round / total 无需声明，直接可用。",
+                   "（错误会显示在该步骤灰字与日志里），避免静默存错值一路传到后面才炸。内置变量 lastResult / lastOk / index / round / total 无需声明，直接可用（旧任务的 {last} 仍可读，等于 lastResult）。",
         };
 
         dlg.Content = new StackPanel { Margin = new Thickness(14) };
