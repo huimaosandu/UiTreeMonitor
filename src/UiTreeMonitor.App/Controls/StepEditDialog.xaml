@@ -273,97 +273,106 @@
             </StackPanel>
         </Grid>
 
-        <!-- 触发器（20261229 表达式改版②，用户草图）：触发条件=多行表达式输入（默认空、不预写变量），
-             下方两行同构 Grid：触发变量=步骤级联选变量、计算符号=类型筛选符号——点选下拉只选中，
+        <!-- 触发器（20261229 表达式改版③，用户草图+页签指令）：触发条件=多行表达式输入（默认空、不预写变量），
+             下方两行同构 Grid（星号列等宽）：触发变量=步骤级联选变量、计算符号=类型筛选符号——点选下拉只选中，
              「插入」按钮把选中项插到表达式光标处；保存时 dry_run 校验语法（错误带位置）。
-             ⏱时间=纯时间触发（等间隔/到时刻，存旧版 Time 条件）。
+             「定时器」页签=纯时间触发（等间隔/到时刻，存旧版 Time 条件）——定时器是特殊触发器，收进本弹窗页签。
              高级（边沿/防抖/冷却/超时/轮询）编辑区按草图删除——沿用 spec 默认值（Rise/0/0/60s/300ms），
              编辑旧任务时保留其已存值不覆盖。元素触发请用「元素监控采样 + 条件判断」组合 -->
         <StackPanel Grid.Row="1" x:Name="PnlGenTrigger" Visibility="Collapsed">
 
             <GroupBox Header="触发条件（满足后执行子步骤）" Margin="0,0,0,8">
-                <StackPanel>
-                    <TextBox x:Name="TxtGenExpr" AcceptsReturn="True" TextWrapping="Wrap" Height="92"
-                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                             FontFamily="Consolas" Style="{StaticResource Input}"
-                             ToolTip="触发条件表达式：({变量}) &amp;&amp; ({变量} 包含 '成功') 等；逻辑 &amp;&amp; 且（∩ 同义）/|| 或（∪ 同义）/! 非/( ) 括号；比较 == != > >= &lt; &lt;= 包含 不包含 正则匹配；保存时自动校验语法并提示错误位置"/>
+                <TabControl x:Name="TabGenMode">
+                    <TabItem Header="条件触发">
+                        <StackPanel>
+                            <TextBox x:Name="TxtGenExpr" AcceptsReturn="True" TextWrapping="Wrap" Height="92"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                     FontFamily="Consolas" Style="{StaticResource Input}"
+                                     ToolTip="触发条件表达式：({变量}) &amp;&amp; ({变量} 包含 '成功') 等；逻辑 &amp;&amp; 且（∩ 同义）/|| 或（∪ 同义）/! 非/( ) 括号；比较 == != > >= &lt; &lt;= 包含 不包含 正则匹配；保存时自动校验语法并提示错误位置"/>
 
-                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,6" TextWrapping="Wrap"
-                               Text="示例：({1.Ok}) &amp;&amp; ({2.Result} 包含 '成功')；&amp;&amp; 且（∩ 同义）、|| 或（∪ 同义）、! 非、( ) 分组；独立条件建议用 ( ) 涵括；裸写 {N.Ok}=为真；保存时校验格式并提示错误位置"/>
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,6" TextWrapping="Wrap"
+                                       Text="示例：({1.Ok}) &amp;&amp; ({2.Result} 包含 '成功')；&amp;&amp; 且（∩ 同义）、|| 或（∪ 同义）、! 非、( ) 分组；独立条件建议用 ( ) 涵括；裸写 {N.Ok}=为真；保存时校验格式并提示错误位置"/>
 
-                    <!-- 插入行（用户草图）：两行同构 Grid 列宽共享、上下对齐；点选下拉只选中，「插入」按钮落 -->
-                    <Grid Margin="0,2,0,2">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="200"/>
-                            <ColumnDefinition Width="200"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition/>
-                            <RowDefinition/>
-                        </Grid.RowDefinitions>
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="触发变量：" Style="{StaticResource FieldLabel}"/>
-                        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CboGenVarStep" Margin="0,0,8,4" SelectionChanged="CboGenVarStep_SelectionChanged"
-                                  ToolTip="「⏱ 时间」=不以变量为条件的纯时间触发（下方展开时间设置）；步骤=级联列出该步产出的变量；✎=直接手写表达式"/>
-                        <ComboBox Grid.Row="0" Grid.Column="2" x:Name="CboGenVar" Margin="0,0,8,4" IsEnabled="False"
-                                  ToolTip="所选步骤产出的变量：选中后点「插入」填入表达式光标处（基础 Result/Ok/StartTime/EndTime + 该步特有产出）"/>
-                        <Button Grid.Row="0" Grid.Column="3" x:Name="BtnGenVarInsert" Content="插入" Padding="14,3" Margin="0,0,0,4"
-                                VerticalAlignment="Center" Click="BtnGenVarInsert_Click" ToolTip="把选中的变量插入上方表达式光标处"/>
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="计算符号：" Style="{StaticResource FieldLabel}"/>
-                        <ComboBox Grid.Row="1" Grid.Column="1" x:Name="CboGenOpClass" Margin="0,0,8,0" SelectionChanged="CboGenOpClass_SelectionChanged"
-                                  ToolTip="按操作数类型筛选符号：字符串（比较与包含类）、数字（大小比较）、布尔（非）、集合（条件间的且/或/非/括号）"/>
-                        <ComboBox Grid.Row="1" Grid.Column="2" x:Name="CboGenOpSym" Margin="0,0,8,0"
-                                  ToolTip="选中符号后点「插入」填入表达式光标处（二元符两侧带空格）"/>
-                        <Button Grid.Row="1" Grid.Column="3" x:Name="BtnGenOpInsert" Content="插入" Padding="14,3"
-                                VerticalAlignment="Center" Click="BtnGenOpInsert_Click" ToolTip="把选中的符号插入上方表达式光标处"/>
-                    </Grid>
+                            <!-- 插入行（用户草图）：两行同构 Grid，星号列=两下拉等宽且「插入」按钮恒可见（20261229 上一版
+                                 200 固定列超弹窗宽，按钮被裁出可视区） -->
+                            <Grid Margin="0,2,0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="1*"/>
+                                    <ColumnDefinition Width="1*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition/>
+                                    <RowDefinition/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="触发变量：" Style="{StaticResource FieldLabel}"/>
+                                <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CboGenVarStep" Margin="0,0,8,4" SelectionChanged="CboGenVarStep_SelectionChanged"
+                                          ToolTip="步骤=级联列出该步产出的变量；✎=直接手写表达式；纯时间触发请切「定时器」页签"/>
+                                <ComboBox Grid.Row="0" Grid.Column="2" x:Name="CboGenVar" Margin="0,0,8,4" IsEnabled="False"
+                                          ToolTip="所选步骤产出的变量：选中后点「插入」填入表达式光标处（基础 Result/Ok/StartTime/EndTime + 该步特有产出）"/>
+                                <Button Grid.Row="0" Grid.Column="3" x:Name="BtnGenVarInsert" Content="插入" Padding="14,3" Margin="0,0,0,4"
+                                        VerticalAlignment="Center" Click="BtnGenVarInsert_Click" ToolTip="把选中的变量插入上方表达式光标处"/>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="计算符号：" Style="{StaticResource FieldLabel}"/>
+                                <ComboBox Grid.Row="1" Grid.Column="1" x:Name="CboGenOpClass" Margin="0,0,8,0" SelectionChanged="CboGenOpClass_SelectionChanged"
+                                          ToolTip="按操作数类型筛选符号：字符串（比较与包含类）、数字（大小比较）、布尔（非）、集合（条件间的且/或/非/括号）"/>
+                                <ComboBox Grid.Row="1" Grid.Column="2" x:Name="CboGenOpSym" Margin="0,0,8,0"
+                                          ToolTip="选中符号后点「插入」填入表达式光标处（二元符两侧带空格）"/>
+                                <Button Grid.Row="1" Grid.Column="3" x:Name="BtnGenOpInsert" Content="插入" Padding="14,3"
+                                        VerticalAlignment="Center" Click="BtnGenOpInsert_Click" ToolTip="把选中的符号插入上方表达式光标处"/>
+                            </Grid>
 
-                    <!-- 旧任务兼容提示：含旧版元素/时间条件随表达式生效而移除 -->
-                    <TextBlock x:Name="TxtGenLegacyWarn" Style="{StaticResource Hint}" Foreground="#B26A00" Margin="0,2,0,4"
-                               Visibility="Collapsed" TextWrapping="Wrap"
-                               Text="此触发器含旧版结构化条件——保存后未并入表达式的条件（旧版元素事件等）将移除（运行引擎仍兼容旧任务）。需要元素触发时，请改用「元素监控采样 + 条件判断」组合。"/>
+                            <!-- 旧任务兼容提示：含旧版元素/时间条件随表达式生效而移除 -->
+                            <TextBlock x:Name="TxtGenLegacyWarn" Style="{StaticResource Hint}" Foreground="#B26A00" Margin="0,2,0,4"
+                                       Visibility="Collapsed" TextWrapping="Wrap"
+                                       Text="此触发器含旧版结构化条件——保存后未并入表达式的条件（旧版元素事件等）将移除（运行引擎仍兼容旧任务）。需要元素触发时，请改用「元素监控采样 + 条件判断」组合。"/>
+                        </StackPanel>
+                    </TabItem>
 
-                    <!-- ⏰ 纯时间触发（插入变量=「⏱ 时间」时显示；内部控件与旧版一致） -->
-                    <StackPanel x:Name="PnlGenTime" Visibility="Collapsed">
-                        <DockPanel Margin="0,0,0,6">
-                            <TextBlock Text="时间方式：" Style="{StaticResource FieldLabel}"/>
-                            <ComboBox x:Name="CboGenTimeMode" Width="160" HorizontalAlignment="Left" SelectedIndex="0"
-                                      SelectionChanged="CboGenTimeMode_SelectionChanged">
-                                <ComboBoxItem Content="等待间隔"/>
-                                <ComboBoxItem Content="绝对时刻"/>
-                            </ComboBox>
-                        </DockPanel>
-                        <StackPanel x:Name="PnlGenTimeInterval">
-                            <DockPanel Margin="0,0,0,4">
-                                <TextBlock Text="间隔：" Style="{StaticResource FieldLabel}"/>
-                                <ComboBox x:Name="CboGenIntervalUnit" Width="80" DockPanel.Dock="Right" SelectedIndex="1">
-                                    <ComboBoxItem Content="毫秒(ms)"/>
-                                    <ComboBoxItem Content="秒(s)"/>
-                                    <ComboBoxItem Content="分(min)"/>
+                    <!-- ⏰ 定时器页签：定时器是特殊触发器（用户指令 20261229）——纯时间触发（等间隔/到时刻，存 Time 条件） -->
+                    <TabItem Header="定时器">
+                        <StackPanel x:Name="PnlGenTime" Margin="4,8,4,4">
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="时间方式：" Style="{StaticResource FieldLabel}"/>
+                                <ComboBox x:Name="CboGenTimeMode" Width="160" HorizontalAlignment="Left" SelectedIndex="0"
+                                          SelectionChanged="CboGenTimeMode_SelectionChanged">
+                                    <ComboBoxItem Content="等待间隔"/>
+                                    <ComboBoxItem Content="绝对时刻"/>
                                 </ComboBox>
-                                <TextBox x:Name="TxtGenInterval" Text="5" Style="{StaticResource Input}" Margin="0,0,6,0"/>
                             </DockPanel>
-                            <TextBlock Style="{StaticResource Hint}" Text="自触发器开始等待起，经过该时长即满足（如 5 秒）"/>
-                        </StackPanel>
-                        <StackPanel x:Name="PnlGenTimeAbs" Visibility="Collapsed">
-                            <DockPanel Margin="0,0,0,4">
-                                <TextBlock Text="日期：" Style="{StaticResource FieldLabel}"/>
-                                <DatePicker x:Name="DpGenAtDate" ToolTip="日历选择日期"/>
-                            </DockPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                <TextBlock Text="时刻：" Style="{StaticResource FieldLabel}"/>
-                                <ComboBox x:Name="CboGenHour" Width="62" ToolTip="时（0-23）"/>
-                                <TextBlock Text="时" Style="{StaticResource FieldLabel}" Margin="4,0,0,0"/>
-                                <ComboBox x:Name="CboGenMinute" Width="62" Margin="10,0,0,0" ToolTip="分（0-59）"/>
-                                <TextBlock Text="分" Style="{StaticResource FieldLabel}" Margin="4,0,0,0"/>
-                                <ComboBox x:Name="CboGenSecond" Width="62" Margin="10,0,0,0" ToolTip="秒（0-59）"/>
-                                <TextBlock Text="秒" Style="{StaticResource FieldLabel}" Margin="4,0,0,0"/>
+                            <StackPanel x:Name="PnlGenTimeInterval">
+                                <DockPanel Margin="0,0,0,4">
+                                    <TextBlock Text="间隔：" Style="{StaticResource FieldLabel}"/>
+                                    <ComboBox x:Name="CboGenIntervalUnit" Width="80" DockPanel.Dock="Right" SelectedIndex="1">
+                                        <ComboBoxItem Content="毫秒(ms)"/>
+                                        <ComboBoxItem Content="秒(s)"/>
+                                        <ComboBoxItem Content="分(min)"/>
+                                    </ComboBox>
+                                    <TextBox x:Name="TxtGenInterval" Text="5" Style="{StaticResource Input}" Margin="0,0,6,0"/>
+                                </DockPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="自触发器开始等待起，经过该时长即满足（如 5 秒）"/>
                             </StackPanel>
-                            <TextBlock Style="{StaticResource Hint}" Text="到达该时刻即满足；等待开始时已过=立即满足"/>
+                            <StackPanel x:Name="PnlGenTimeAbs" Visibility="Collapsed">
+                                <DockPanel Margin="0,0,0,4">
+                                    <TextBlock Text="日期：" Style="{StaticResource FieldLabel}"/>
+                                    <DatePicker x:Name="DpGenAtDate" ToolTip="日历选择日期"/>
+                                </DockPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <TextBlock Text="时刻：" Style="{StaticResource FieldLabel}"/>
+                                    <ComboBox x:Name="CboGenHour" Width="62" ToolTip="时（0-23）"/>
+                                    <TextBlock Text="时" Style="{StaticResource FieldLabel}" Margin="4,0,0,0"/>
+                                    <ComboBox x:Name="CboGenMinute" Width="62" Margin="10,0,0,0" ToolTip="分（0-59）"/>
+                                    <TextBlock Text="分" Style="{StaticResource FieldLabel}" Margin="4,0,0,0"/>
+                                    <ComboBox x:Name="CboGenSecond" Width="62" Margin="10,0,0,0" ToolTip="秒（0-59）"/>
+                                    <TextBlock Text="秒" Style="{StaticResource FieldLabel}" Margin="4,0,0,0"/>
+                                </StackPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="到达该时刻即满足；等待开始时已过=立即满足"/>
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
+                                       Text="定时器=特殊触发器：时间到即满足并执行其子步骤；条件触发请切「条件触发」页签（二者二选一，保存按当前页签生效）"/>
                         </StackPanel>
-                    </StackPanel>
-                </StackPanel>
+                    </TabItem>
+                </TabControl>
             </GroupBox>
         </StackPanel>
 

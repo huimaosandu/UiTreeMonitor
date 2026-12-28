@@ -42,7 +42,7 @@ public partial class StepEditDialog : Window
 
         WireVarCombos();
         RebuildVarPickers();      // 统一级联：步骤下拉条目（"选择步骤…"占位 + 各步 + 任务变量）+ bare 下拉任务变量
-        RebuildGenStepCombo();    // 触发变量下拉（占位 + ⏱时间 + 之前各步 + 手写表达式；选中后再级联该步变量）
+        RebuildGenStepCombo();    // 触发变量下拉（占位 + 之前各步 + 手写表达式；选中后再级联该步变量）
         FillGenOpClass();         // 计算符号分类下拉（XAML 无条目；构造期 SelectedIndex 事件里符号下拉未建，须显式填）
 
         // ★ 标题必须标识"编辑的是哪一步"：头部=种类 + 序号 + 显示名全文；
@@ -75,7 +75,7 @@ public partial class StepEditDialog : Window
             StepKinds.Loop => "运行到此步重复执行子步骤，直到结束条件满足；每轮间隔可调",
             StepKinds.Delay => "运行到此步暂停指定时长后继续",
             StepKinds.Timer => "运行到此步等待到指定时刻再继续；时刻已过=立即继续",
-            StepKinds.Trigger when node.GeneralTrigger is not null => "轮询求值触发条件（表达式：插入变量与计算符号组合，可手编辑；或 ⏱时间），成立后执行其子步骤；保存时校验语法并提示错误位置；超时=该步失败并中止任务。元素触发请用「元素监控采样 + 条件判断」组合",
+            StepKinds.Trigger when node.GeneralTrigger is not null => "轮询求值触发条件（「条件触发」页签：插入变量与计算符号组合表达式，可手编辑；「定时器」页签：等间隔/到时刻的纯时间触发），成立后执行其子步骤；保存时校验语法并提示错误位置；超时=该步失败并中止任务。元素触发请用「元素监控采样 + 条件判断」组合",
             StepKinds.Trigger => "轮询监控目标（元素属性 / pixels 帧差），条件满足后执行其子步骤；超时=该步失败并中止任务（旧版触发器，仍兼容运行）",
             StepKinds.Monitor => "运行到此步读一次目标属性，按提取规则出值（默认不存变量；哪条规则需要引用就在哪条填存入变量名；旧任务按 {首名}/{首名.序} 回落）；重复采样用外层 循环/定时器 控制（单拍语义）",
             StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {lastResult}，后续步骤可在步骤下拉选 Result 引用",
@@ -464,47 +464,32 @@ public partial class StepEditDialog : Window
         CboGenSecond.SelectedIndex = Math.Min(tod.Seconds, 59);
     }
 
-    /// <summary>触发变量下拉选中（级联第一级）：占位=中性态（表达式框可编辑、时间面板隐藏）；
-    /// ⏱时间=纯时间触发（时间面板显示、表达式框禁用——时间条件与表达式二选一）；
-    /// 实际步骤=隐藏时间面板、启用变量下拉刷新出该步产出的变量（「插入」按钮填入光标处）；
-    /// ✎手写表达式=不动输入框现有内容，用户直接改。</summary>
+    /// <summary>触发变量下拉选中（级联第一级）：占位=中性态（变量下拉禁用）；
+    /// 实际步骤=启用变量下拉刷新出该步产出的变量（「插入」按钮填入光标处）；
+    /// ✎手写表达式=不动输入框现有内容，用户直接改。纯时间触发走「定时器」页签，与本下拉无关。</summary>
     private void CboGenVarStep_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         // 构造期（后续面板未创建）放行（同 CboLoopEnd 模式）
-        if (PnlGenTime is null) return;
+        if (CboGenVar is null || TxtGenExpr is null) return;
         if (CboGenVarStep.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
         var tag = it.Tag as string;
-        if (tag is "TIME")
-        {
-            // ⏱ 时间：等间隔 / 到时刻（纯时间触发；表达式不参与判定，输入框禁用防误导）
-            CboGenVar.IsEnabled = false;
-            CboGenVar.SelectedIndex = -1;
-            TxtGenExpr.IsEnabled = false;
-            PnlGenTime.Visibility = Visibility.Visible;
-        }
-        else if (tag is "MANUAL")
+        if (tag is "MANUAL")
         {
             // ✎ 手写表达式：不动输入框现有内容（新建=空、载入=已转换的旧条件），用户直接改
             CboGenVar.IsEnabled = false;
             CboGenVar.SelectedIndex = -1;
-            TxtGenExpr.IsEnabled = true;
-            PnlGenTime.Visibility = Visibility.Collapsed;
             TxtGenExpr.Focus();
         }
         else if (!string.IsNullOrEmpty(tag))
         {
             CboGenVar.IsEnabled = true;
             FillGenVarCombo(tag);
-            TxtGenExpr.IsEnabled = true;
-            PnlGenTime.Visibility = Visibility.Collapsed;
         }
         else
         {
             // 「时间 / 步骤」占位：中性态（新建默认落在这里——表达式框空且可编辑，不预写变量）
             CboGenVar.IsEnabled = false;
             CboGenVar.SelectedIndex = -1;
-            TxtGenExpr.IsEnabled = true;
-            PnlGenTime.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -526,20 +511,21 @@ public partial class StepEditDialog : Window
         {
             TxtGenExpr.Text = g.Expression.Length > 0 ? g.Expression : GenExpressionFromConditions(g);
             CboGenVarStep.SelectedIndex = CboGenVarStep.Items.Count - 1; // ✎手写表达式（下拉如实显示当前编辑方式）
-            TxtGenExpr.IsEnabled = true;
-            PnlGenTime.Visibility = Visibility.Collapsed;
+            TabGenMode.SelectedIndex = 0; // 条件触发页签
             warn = g.Conditions.Any(c => c.Source is TriggerSources.Time or TriggerSources.Element);
         }
         else if (g.Conditions.FirstOrDefault(c => c.Source == TriggerSources.Time) is { } tc)
         {
-            // 纯时间条件 → 反填时间面板（多条时间条件只取第一条进面板，其余保存时丢弃——表达式改版后时间条件单条）
+            // 纯时间条件 → 反填定时器页签（多条时间条件只取第一条进面板，其余保存时丢弃——时间条件单条）
             LoadTimeCondToEditor(tc);
-            CboGenVarStep.SelectedIndex = 1; // ⏱时间（级联：时间面板显示、表达式框禁用）
+            CboGenVarStep.SelectedIndex = 0;
+            TabGenMode.SelectedIndex = 1; // 定时器页签
             warn = g.Conditions.Any(c => c.Source == TriggerSources.Element);
         }
         else
         {
-            CboGenVarStep.SelectedIndex = 0; // 占位（中性态：表达式框空且可编辑、时间面板隐藏）
+            CboGenVarStep.SelectedIndex = 0; // 占位（中性态：表达式框空且可编辑，不预写变量）
+            TabGenMode.SelectedIndex = 0;    // 条件触发页签
         }
         TxtGenLegacyWarn.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -771,17 +757,16 @@ public partial class StepEditDialog : Window
             yield return (g.Key, g.First().StepLabel);
     }
 
-    /// <summary>触发变量下拉（级联第一级）条目重建（用户草图）：「时间 / 步骤」占位 + ⏱时间 + 之前各步骤
-    /// （序号·短标签）+ ✎手写表达式；默认停在占位——表达式框空且可编辑、时间面板隐藏（新建不预写变量）。
+    /// <summary>触发变量下拉（级联第一级）条目重建（用户草图）：「时间 / 步骤」占位 + 之前各步骤（序号·短标签）
+    /// + ✎手写表达式；默认停在占位——表达式框空且可编辑（新建不预写变量）。
+    /// 纯时间触发在「定时器」页签（定时器=特殊触发器），不占本下拉条目。
     /// 选中实际步骤后由 FillGenVarCombo 级联填充第二级（该步产出变量，「插入」按钮填入表达式光标处）。</summary>
     private void RebuildGenStepCombo()
     {
         if (CboGenVarStep is null) return; // 构造期放行
         CboGenVarStep.Items.Clear();
         CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
-        { Content = "时间 / 步骤", Tag = "", ToolTip = "选「⏱ 时间」=纯时间触发；选步骤=级联列出该步产出变量；✎=直接手写表达式" });
-        CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
-        { Content = "⏱ 时间（等间隔 / 到时刻）", Tag = "TIME", ToolTip = "不以步骤变量为条件：等待够间隔或到达指定时刻即满足" });
+        { Content = "时间 / 步骤", Tag = "", ToolTip = "选步骤=级联列出该步产出变量；✎=直接手写表达式；纯时间触发请切「定时器」页签" });
         foreach (var (pos, label) in StepPosLabels())
             CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
             { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后中间下拉列出步骤{pos}产出的变量" });
@@ -898,11 +883,11 @@ public partial class StepEditDialog : Window
                 break;
 
             case StepKinds.Trigger when _node.GeneralTrigger is not null:
-                // 20261229 表达式改版②：高级（边沿/防抖/冷却/超时/轮询）编辑区已删——沿用载入值/默认值不覆盖；
-                // ⏱时间面板可见=纯时间触发（存 Time 条件、清表达式）；否则=表达式单源——DryRun 校验语法
-                //（错误带位置，留在弹窗不关闭），过关写 Expression 清条件
+                // 20261229 表达式改版③：定时器=特殊触发器收进「定时器」页签——页签=1 时纯时间触发（存 Time 条件、
+                // 清表达式），页签=0=表达式单源——DryRun 校验语法（错误带位置，留在弹窗不关闭），过关写 Expression 清条件；
+                // 高级（边沿/防抖/冷却/超时/轮询）编辑区已删——沿用载入值/默认值不覆盖
                 TriggerCondition? timeCond = null;
-                if (PnlGenTime.Visibility == Visibility.Visible)
+                if (TabGenMode.SelectedIndex == 1)
                 {
                     timeCond = BuildTimeCondFromEditor(out var terr);
                     if (timeCond is null) { TxtError.Text = terr; return; }
