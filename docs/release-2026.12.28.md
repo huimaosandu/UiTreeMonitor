@@ -31,6 +31,8 @@
 - `publish.ps1` exit 0（日志 `_publish_release_20261228.log`）：`Package done: Single exe : dist\UiTreeMonitor.exe (76.8 MB)`；`Dist zip : dist\UiTreeMonitor_win-x64_20261228_1706.zip`
 - 构建仅 1 条既有警告（MainWindow.xaml.cs:1353 CS8604，非本次引入）；按 memory 规则顺序执行：杀实例→publish→完成回执→启动 `dist\UiTreeMonitor.exe`
 - 启动回执：uamcp launch_app pid=25824，hwnd=0x9B0F78「UI 结构树监控平台」，probe 141 节点 / action_count=32 / route=structure——主窗口结构健康
+- GitHub：源码 push 成功（c17fc9b..908c21b main→main）；Release v2026.12.28 创建（id=500607558）+ 资产上传成功：UiTreeMonitor.exe 76.8 MB、UiTreeMonitor_win-x64_20261228_1706.zip 71.2 MB；`releases/latest` 校验=`v2026.12.28`；URL=https://github.com/huimaosandu/UiTreeMonitor/releases/tag/v2026.12.28
+- 发布脚本注意（下次复用）：PS5.1 管道喂 `git credential fill` 会因编码报 invalid credential line——改临时文件 ASCII 重定向；上传 dist\UiTreeMonitor.exe 前先复制到 %TEMP%（运行中的单文件 exe 自锁）
 
 ## 回滚清单（本地桌面工具形态）
 
@@ -53,7 +55,7 @@
 ## 跳过的层与偏差
 
 - `docs/charter.md`、`docs/architecture.md` 本仓库不存在（四层文档体系未在此仓库落地）——验收基准改用：发布说明四要素 + 396 全量测试 + 实机五轮迭代证据（test-log.md）。此偏差如实记录，不补写 charter
-- GitHub Release（_release.ps1，v1.0.7 口径）本次未执行——用户指令"发布最新软件"按既有本地 publish 链路落地；若需推 GitHub Release 待用户确认版本号后另行执行
+- GitHub Release 最初标记"待确认"，用户后指令"发布源码和release到远程仓库"→ 已执行（回执见「发布回执」节）；release 说明文案取自本文档四要素精简版
 
 ## 自检留痕
 
