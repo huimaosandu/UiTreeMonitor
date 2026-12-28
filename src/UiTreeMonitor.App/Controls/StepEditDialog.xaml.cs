@@ -800,6 +800,7 @@ public partial class StepEditDialog : Window
             varCombo.SelectionChanged += (_, _) =>
             {
                 if (varCombo.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
+                if (it.Tag as string == "(PLACEHOLDER)") return; // 禁用态占位条目：不插入、不复位（保持占位可见）
                 // 步骤产出条目（Tag=含花括号的插入文本）字面插入；普通变量按 bare 决定是否包 {}
                 var text = it.Tag as string
                     ?? (it.Content as string is string name ? (bare ? name : "{" + name + "}") : null);
@@ -844,7 +845,10 @@ public partial class StepEditDialog : Window
                         varCombo.Items.Add(TaskVarItem(v));
                 varCombo.IsEnabled = true;
                 break;
-            default: // 「选择步骤…」占位
+            default: // 「选择步骤…」占位：变量下拉禁用 + 灰色占位文字（空下拉会渲染成白条，看着像坏了）
+                varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
+                { Content = "← 先选步骤", Foreground = System.Windows.Media.Brushes.Gray, Tag = "(PLACEHOLDER)" });
+                varCombo.SelectedIndex = 0;
                 varCombo.IsEnabled = false;
                 break;
         }
