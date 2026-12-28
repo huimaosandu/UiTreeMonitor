@@ -308,7 +308,7 @@
                                 </Grid.RowDefinitions>
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="触发变量：" Style="{StaticResource FieldLabel}"/>
                                 <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CboGenVarStep" Margin="0,0,8,4" SelectionChanged="CboGenVarStep_SelectionChanged"
-                                          ToolTip="步骤=级联列出该步产出的变量；✎=直接手写表达式；纯时间触发请切「定时器」页签"/>
+                                          ToolTip="步骤=级联列出该步产出的变量；表达式框可直接手编；纯时间触发请切「定时器」页签"/>
                                 <ComboBox Grid.Row="0" Grid.Column="2" x:Name="CboGenVar" Margin="0,0,8,4" IsEnabled="False"
                                           ToolTip="所选步骤产出的变量：选中后点「插入」填入表达式光标处（基础 Result/Ok/StartTime/EndTime + 该步特有产出）"/>
                                 <Button Grid.Row="0" Grid.Column="3" x:Name="BtnGenVarInsert" Content="插入" Padding="14,3" Margin="0,0,0,4"

@@ -42,7 +42,7 @@ public partial class StepEditDialog : Window
 
         WireVarCombos();
         RebuildVarPickers();      // 统一级联：步骤下拉条目（"选择步骤…"占位 + 各步 + 任务变量）+ bare 下拉任务变量
-        RebuildGenStepCombo();    // 触发变量下拉（占位 + 之前各步 + 手写表达式；选中后再级联该步变量）
+        RebuildGenStepCombo();    // 触发变量下拉（占位 + 之前各步；选中后再级联该步变量）
         FillGenOpClass();         // 计算符号分类下拉（XAML 无条目；构造期 SelectedIndex 事件里符号下拉未建，须显式填）
 
         // ★ 标题必须标识"编辑的是哪一步"：头部=种类 + 序号 + 显示名全文；
@@ -466,23 +466,16 @@ public partial class StepEditDialog : Window
         CboGenSecond.SelectedIndex = Math.Min(tod.Seconds, 59);
     }
 
-    /// <summary>触发变量下拉选中（级联第一级）：占位=中性态（变量下拉禁用）；
-    /// 实际步骤=启用变量下拉刷新出该步产出的变量（「插入」按钮填入光标处）；
-    /// ✎手写表达式=不动输入框现有内容，用户直接改。纯时间触发走「定时器」页签，与本下拉无关。</summary>
+    /// <summary>触发变量下拉选中（级联第一级）：占位=中性态（变量下拉禁用，表达式框恒可直接编辑）；
+    /// 实际步骤=启用变量下拉刷新出该步产出的变量（「插入」按钮填入光标处）。
+    /// 纯时间触发走「定时器」页签，与本下拉无关。</summary>
     private void CboGenVarStep_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         // 构造期（后续面板未创建）放行（同 CboLoopEnd 模式）
         if (CboGenVar is null || TxtGenExpr is null) return;
         if (CboGenVarStep.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
         var tag = it.Tag as string;
-        if (tag is "MANUAL")
-        {
-            // ✎ 手写表达式：不动输入框现有内容（新建=空、载入=已转换的旧条件），用户直接改
-            CboGenVar.IsEnabled = false;
-            CboGenVar.SelectedIndex = -1;
-            TxtGenExpr.Focus();
-        }
-        else if (!string.IsNullOrEmpty(tag))
+        if (!string.IsNullOrEmpty(tag))
         {
             CboGenVar.IsEnabled = true;
             FillGenVarCombo(tag);
@@ -512,7 +505,7 @@ public partial class StepEditDialog : Window
         if (g.Expression.Length > 0 || varConds.Count > 0)
         {
             TxtGenExpr.Text = g.Expression.Length > 0 ? g.Expression : GenExpressionFromConditions(g);
-            CboGenVarStep.SelectedIndex = CboGenVarStep.Items.Count - 1; // ✎手写表达式（下拉如实显示当前编辑方式）
+            CboGenVarStep.SelectedIndex = 0; // 占位中性态（表达式框恒可直接编辑，无「手写」条目）
             TabGenMode.SelectedIndex = 0; // 条件触发页签
             warn = g.Conditions.Any(c => c.Source is TriggerSources.Time or TriggerSources.Element);
         }
@@ -759,8 +752,8 @@ public partial class StepEditDialog : Window
             yield return (g.Key, g.First().StepLabel);
     }
 
-    /// <summary>触发变量下拉（级联第一级）条目重建（用户草图）：「步骤」占位 + 之前各步骤（序号·短标签）
-    /// + ✎手写表达式；默认停在占位——表达式框空且可编辑（新建不预写变量）。
+    /// <summary>触发变量下拉（级联第一级）条目重建（用户草图）：「步骤」占位 + 之前各步骤（序号·短标签）；
+    /// 默认停在占位——表达式框空且可编辑（新建不预写变量）。表达式框恒可直接手编，不设「手写」条目（用户指令）。
     /// 纯时间触发在「定时器」页签（定时器=特殊触发器），不占本下拉条目。
     /// 选中实际步骤后由 FillGenVarCombo 级联填充第二级（该步产出变量，「插入」按钮填入表达式光标处）。</summary>
     private void RebuildGenStepCombo()
@@ -768,12 +761,10 @@ public partial class StepEditDialog : Window
         if (CboGenVarStep is null) return; // 构造期放行
         CboGenVarStep.Items.Clear();
         CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
-        { Content = "步骤", Tag = "", ToolTip = "选步骤=级联列出该步产出变量；✎=直接手写表达式；纯时间触发请切「定时器」页签" });
+        { Content = "步骤", Tag = "", ToolTip = "选步骤=级联列出该步产出变量；表达式框可直接手编；纯时间触发请切「定时器」页签" });
         foreach (var (pos, label) in StepPosLabels())
             CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
             { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后中间下拉列出步骤{pos}产出的变量" });
-        CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
-        { Content = "✎ 手写表达式…", Tag = "MANUAL", ToolTip = "不用下拉：直接在上方表达式框手写/修改" });
         CboGenVarStep.SelectedIndex = 0; // 默认占位：表达式框空且可编辑（新建不预写变量，用户草图）
     }
 
