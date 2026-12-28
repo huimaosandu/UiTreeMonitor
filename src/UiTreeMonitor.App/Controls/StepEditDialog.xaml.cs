@@ -376,27 +376,28 @@ public partial class StepEditDialog : Window
     // 触发条件=表达式单源（TriggerExpression 语法：&& || ! ( )、== != > >= < <=、包含/不包含/正则匹配）；
     // ⏱时间=纯时间触发（存旧版 Time 条件）；保存时 TriggerExpression.DryRun 校验语法（错误带位置）。
 
-    /// <summary>计算符号分类下拉填充：字符串/数字/布尔/集合（XAML 无条目——构造期 SelectedIndex 事件触发时
-    /// 符号下拉尚未创建被放行，事后无人补填 → 上一版两个下拉全空的根因，这里显式填一次并置 0 级联）。</summary>
+    /// <summary>计算符号分类下拉填充：比较/计算/布尔/集合（XAML 无条目——构造期显式填一次并置 0 级联）。</summary>
     private void FillGenOpClass()
     {
         if (CboGenOpClass is null || CboGenOpSym is null) return;
-        CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "字符串" });
-        CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "数字" });
+        CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "比较" });
+        CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "计算" });
         CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "布尔" });
         CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "集合" });
         CboGenOpClass.SelectedIndex = 0; // 触发级联填符号下拉
     }
 
-    /// <summary>计算符号集（按操作数类型筛选；20261229 用户明示"使用符号不要使用文字"——
-    /// 仅 包含/不包含/正则匹配 是无通用符号的保留短词）。二元符插入时两侧带空格，! 与括号原样。</summary>
-    private static readonly (string Label, string Sym)[] GenSymsText =
-    {
-        ("== 等于", "=="), ("!= 不等于", "!="), ("包含", "包含"), ("不包含", "不包含"), ("正则匹配", "正则匹配"),
-    };
-    private static readonly (string Label, string Sym)[] GenSymsNumber =
+    /// <summary>计算符号集（20261229 用户指令二改：比较符号归「比较」；「计算」=加减乘除取余等常用算术；
+    /// 布尔/集合保留。20261229 用户明示"使用符号不要使用文字"——仅 包含/不包含/正则匹配 是无通用符号的保留短词）。
+    /// 二元符插入时两侧带空格，! 与括号原样。</summary>
+    private static readonly (string Label, string Sym)[] GenSymsCmp =
     {
         ("== 等于", "=="), ("!= 不等于", "!="), ("> 大于", ">"), (">= 大于等于", ">="), ("< 小于", "<"), ("<= 小于等于", "<="),
+        ("包含", "包含"), ("不包含", "不包含"), ("正则匹配", "正则匹配"),
+    };
+    private static readonly (string Label, string Sym)[] GenSymsCalc =
+    {
+        ("+ 加", "+"), ("- 减", "-"), ("* 乘", "*"), ("/ 除", "/"), ("% 取余", "%"), ("( 括号开", "("), (") 括号闭", ")"),
     };
     private static readonly (string Label, string Sym)[] GenSymsBool =
     {
@@ -413,7 +414,7 @@ public partial class StepEditDialog : Window
         if (CboGenOpSym is null) return;
         var set = CboGenOpClass.SelectedIndex switch
         {
-            1 => GenSymsNumber, 2 => GenSymsBool, 3 => GenSymsSet, _ => GenSymsText,
+            1 => GenSymsCalc, 2 => GenSymsBool, 3 => GenSymsSet, _ => GenSymsCmp,
         };
         CboGenOpSym.Items.Clear();
         foreach (var (label, sym) in set)
@@ -429,6 +430,7 @@ public partial class StepEditDialog : Window
         if (CboGenOpSym.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
         if (it.Tag is not string sym || sym.Length == 0) { CboGenOpSym.SelectedIndex = -1; return; }
         var padded = sym is "&&" or "||" or "==" or "!=" or ">" or ">=" or "<" or "<="
+            or "+" or "-" or "*" or "/" or "%"
             or "包含" or "不包含" or "正则匹配" ? $" {sym} " : sym;
         InsertText(TxtGenExpr, padded);
         CboGenOpSym.SelectedIndex = -1; // 复位：同一符号可反复插入
@@ -487,7 +489,7 @@ public partial class StepEditDialog : Window
         }
         else
         {
-            // 「时间 / 步骤」占位：中性态（新建默认落在这里——表达式框空且可编辑，不预写变量）
+            // 「步骤」占位：中性态（新建默认落在这里——表达式框空且可编辑，不预写变量）
             CboGenVar.IsEnabled = false;
             CboGenVar.SelectedIndex = -1;
         }
@@ -757,7 +759,7 @@ public partial class StepEditDialog : Window
             yield return (g.Key, g.First().StepLabel);
     }
 
-    /// <summary>触发变量下拉（级联第一级）条目重建（用户草图）：「时间 / 步骤」占位 + 之前各步骤（序号·短标签）
+    /// <summary>触发变量下拉（级联第一级）条目重建（用户草图）：「步骤」占位 + 之前各步骤（序号·短标签）
     /// + ✎手写表达式；默认停在占位——表达式框空且可编辑（新建不预写变量）。
     /// 纯时间触发在「定时器」页签（定时器=特殊触发器），不占本下拉条目。
     /// 选中实际步骤后由 FillGenVarCombo 级联填充第二级（该步产出变量，「插入」按钮填入表达式光标处）。</summary>
@@ -766,7 +768,7 @@ public partial class StepEditDialog : Window
         if (CboGenVarStep is null) return; // 构造期放行
         CboGenVarStep.Items.Clear();
         CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
-        { Content = "时间 / 步骤", Tag = "", ToolTip = "选步骤=级联列出该步产出变量；✎=直接手写表达式；纯时间触发请切「定时器」页签" });
+        { Content = "步骤", Tag = "", ToolTip = "选步骤=级联列出该步产出变量；✎=直接手写表达式；纯时间触发请切「定时器」页签" });
         foreach (var (pos, label) in StepPosLabels())
             CboGenVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
             { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后中间下拉列出步骤{pos}产出的变量" });

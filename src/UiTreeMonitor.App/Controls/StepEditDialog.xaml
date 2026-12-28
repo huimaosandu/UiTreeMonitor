@@ -315,7 +315,7 @@
                                         VerticalAlignment="Center" Click="BtnGenVarInsert_Click" ToolTip="把选中的变量插入上方表达式光标处"/>
                                 <TextBlock Grid.Row="1" Grid.Column="0" Text="计算符号：" Style="{StaticResource FieldLabel}"/>
                                 <ComboBox Grid.Row="1" Grid.Column="1" x:Name="CboGenOpClass" Margin="0,0,8,0" SelectionChanged="CboGenOpClass_SelectionChanged"
-                                          ToolTip="按操作数类型筛选符号：字符串（比较与包含类）、数字（大小比较）、布尔（非）、集合（条件间的且/或/非/括号）"/>
+                                          ToolTip="按类型筛选符号：比较（等于/大小/包含类）、计算（加减乘除取余）、布尔（非）、集合（条件间且/或/非/括号）"/>
                                 <ComboBox Grid.Row="1" Grid.Column="2" x:Name="CboGenOpSym" Margin="0,0,8,0"
                                           ToolTip="选中符号后点「插入」填入表达式光标处（二元符两侧带空格）"/>
                                 <Button Grid.Row="1" Grid.Column="3" x:Name="BtnGenOpInsert" Content="插入" Padding="14,3"
