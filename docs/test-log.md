@@ -516,3 +516,22 @@
   - 未做：实机 GUI 验收（用户明言"停止，我自己测试"，不再启动/操作实例）——级联形状与英文字段由 XAML/代码走读 + 目录/引擎单测保证；等用户下次构建后实机看效果。
 - **失败项**：无（上述 2 处首跑红均为测试断言错位，引擎行为经核对为既有正确口径）。
 - **残留与未覆盖**：旧任务里的中文步骤字段引用（{N.结果} 等）升级后会变成字面量不报错——用户明示不兼容旧任务，接受；旧任务若引用 {last}/{round}/{total}/{index}（循环外）会在运行期 fail-closed 报"变量不存在"，错误文案可定位。
+
+## 默认态聚合变量 {ok}/{startTime}/{endTime}（2026-12-28，用户指令：默认不特意选择步骤=前面运行结果聚合 + 三轮确认定口径）
+
+- **反馈原文要点**：①「默认不特意选择步骤，则右侧结果变量为前面运行所有结果交集，时间为第一步骤的开始时间和上一步骤的结束时间」；②选项确认回复：「每个步骤都要OK \ STARTTIME \ ENDTIME，OK是每个步骤都OK才算OK（截图步骤需要保证截图数据保存完成才算ok），STARTTIME \ ENDTIME 第一步骤开始时间，上一步骤结束时间」。
+- **过程留痕（分级结论）**：同前案——无 charter/architecture.md（既有留痕体系承载）；改动=引擎替换入口新增三个保留名（功能级契约，落在 TaskExpression.AggregateVarPattern 单源）+ ShotPersister 逐帧落盘结果记账（内部状态，不改对外接口）+ UI 默认态列表（展示层消费目录）。不改模块对外接口、不加横切规则 → 本层（L3）做。
+- **实现落点**：
+  - **Core TaskExpression**：`AggregateVarPattern`（`\{(ok|startTime|endTime)\}` IgnoreCase）——保留名求值在 Runner，求值前于普通 {变量} 之前拦截（否则 {ok} 先被通用替换当未定义变量抛错）；用户自建变量占这三个名会被保留名遮蔽（注释已标明）。
+  - **Core RecordingTaskRunner**：SubstituteText 首段聚合替换——`EvalAggregateOk`（等待本运行全部 ShotPersister 后台帧出结果（上限 10s，等待在 _varsGate 外）→ 全部落盘成功再 AND `_stepRuns` 全部 Ok；超时 fail-closed 抛错、有帧保存失败=False；尚无已执行完步骤=抛错"尚无已执行完的步骤"）+ `EvalAggregateTime`（{startTime}=已执行集 min(Start)、{endTime}=max(End)，并行组下=最早开工/最晚收工；空集 fail-closed）。快速截图路径入队时 `_persisterShotFiles.Add(frame.File)`（Run 启动清空）；慢速同步路线不入清单（保存已随步骤完成）。
+  - **Core ShotPersister**：逐帧落盘结果表 `_results[file]=ok`（先记账再减 pending：等待方见条目=终态）+ `WaitForFiles(files, timeout)` → (Persisted, Ok)。
+  - **Core StepVarCatalog**：聚合三件套条目 StepPos=""（不属于任何一步——步骤下拉按 StepPos 分组天然不列出；tooltip 带口径说明）。
+  - **App StepEditDialog**：FillCascadeVarCombo 默认态（步骤下拉未选）改调 FillAggregateVarCombo——列聚合三件套（前面有步骤时）/灰字「← 前面没有步骤」占位（编辑第一步时，聚合无从取数）；RebuildVarPickers 初始即填默认态（不等首次选择）；StepPosLabels 过滤 StepPos=""（触发步骤下拉不受聚合条目污染）；XAML 12 处步骤下拉 tooltip 补「不选（默认）=全部聚合」。
+- **测试记录**：
+  - 新增 AggregateStepVarsTests ×6：聚合三件套端到端替换（`^True\|HH:mm:ss\|HH:mm:ss$`）、大小写不敏感（{OK}=True）、第一步执行前引用 {ok}=任务失败含"尚无已执行完的步骤"、startTime/endTime 跨秒差 ≥200ms（1200ms 延时；首版 200ms 延时因 HH:mm:ss 秒级截断假红——断言口径错非引擎错，拉大延时修正）、目录聚合条目 StepPos=""、AggregateVarPattern 正负例（{oks}/{1.Ok} 不抢）。
+  - 红绿过程：实现前编译红（CS0117 AggregateVarPattern 不存在）确认测试有效；首跑 1 红=span 断言秒级截断错位（测试口径，非引擎）。
+  - 命令：`dotnet test tests/UiTreeMonitor.Tests/UiTreeMonitor.Tests.csproj -o _buildtmp_test2` → `已通过! - 失败: 0，通过: 383，已跳过: 0，总计: 383`（377→383=+6）。
+  - 构建：`dotnet build src/UiTreeMonitor.App -o _buildtmp_verify` → `0 个错误`（7 警告均既有；运行实例锁 bin 的既有绕法）。
+  - 实机：杀旧实例（pid 31296）→ uamcp launch_app 重启（新 pid 28968）——聚合列表形态（默认态三件套）待用户实机看效果。
+- **失败项**：无。
+- **残留与未覆盖**：①{ok} 的"保存完成"等待上限 10s——串行编码 30-45ms/帧，一次引用前积压 >200 帧的极端场景会 fail-closed 报"10 秒内未确认保存完成"（当前任务形态不产生该量级；真到了该调上限再调）；②保存失败的帧→聚合=False 但步骤自身 {N.Ok} 仍为 True（步骤寻址口径未动——改它影响既有引用语义，本次指令只针对聚合）；③用户自建变量名 ok/startTime/endTime 会被保留名遮蔽（与 lastResult 同先例，tooltip/注释已标明）。

@@ -4,6 +4,7 @@
 // 继续解析=别名兼容）；步骤特有：循环=index/total（当前轮次/目标轮数——只在循环体语境可解析）+ {loopRounds}
 // （结束后实际轮次，项11 既有变量）、读值/监控/计算/变量/弹窗=各自存入的 {变量名}。
 // 全局内置变量（lastResult/lastOk/round 等）不再进目录——步骤的 Result/Ok 已覆盖其用途；引擎仍维护（旧任务兼容）。
+// 聚合条目（StepPos=""，20261228）：{ok}/{startTime}/{endTime}——默认不选步骤时的引用目标，见 Build 头部注释。
 using System;
 using System.Collections.Generic;
 
@@ -23,6 +24,12 @@ public static class StepVarCatalog
     public static List<StepVarEntry> Build(List<StepNode> steps, StepNode? stopAt)
     {
         var result = new List<StepVarEntry>();
+        // 聚合条目（StepPos=""，不属于任何一步——步骤下拉按 StepPos 分组不会列出；默认态=不选步骤时的变量列表，
+        // 20261228 用户定口径）：{ok}=前面已执行步骤全部成功（截图以保存完成为准）/ {startTime}=第一步骤开始 /
+        // {endTime}=上一步骤（最近完成步骤）结束。取数在 RecordingTaskRunner（求值时点决定"前面"范围）。
+        result.Add(new("{ok}", StepVarKind.Bool, "", "全部（聚合）", "ok", "前面已执行步骤全部成功才为 True（截图步骤以保存完成为准）"));
+        result.Add(new("{startTime}", StepVarKind.Time, "", "全部（聚合）", "startTime", "第一步骤的开始时刻（HH:mm:ss）"));
+        result.Add(new("{endTime}", StepVarKind.Time, "", "全部（聚合）", "endTime", "上一步骤（最近完成步骤）的结束时刻（HH:mm:ss）"));
         void Walk(List<StepNode> list, string prefix)
         {
             for (var i = 0; i < list.Count; i++)

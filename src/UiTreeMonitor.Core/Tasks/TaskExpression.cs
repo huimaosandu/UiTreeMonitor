@@ -24,6 +24,13 @@ public static class TaskExpression
     public static readonly Regex StepResultPattern = new(
         @"\{([0-9]+(?:\.[0-9]+)*)\.(Result|Ok|StartTime|EndTime)\}", RegexOptions.Compiled);
 
+    /// <summary>聚合步骤变量 {ok}/{startTime}/{endTime}（20261228 用户定口径："默认不特意选步骤"的引用目标）：
+    /// ok=前面已执行步骤全部成功才 True（截图步骤以保存完成为准）、startTime=第一步骤开始、endTime=最近完成步骤结束。
+    /// 保留名替换不在本类做——取数源（已执行步骤记账 + 截图落盘确认）在 RecordingTaskRunner；求值前于普通 {变量}
+    /// 之前拦截（否则 {ok} 会先被通用替换当未定义变量抛错）。用户自建变量占用这三个名字会被保留名遮蔽。</summary>
+    public static readonly Regex AggregateVarPattern = new(
+        @"\{(ok|startTime|endTime)\}", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     /// <summary>变量名是否合法（编辑器校验用）。</summary>
     public static bool IsValidVarName(string name) => VarNamePattern.IsMatch(name ?? "");
 

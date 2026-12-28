@@ -284,6 +284,9 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>已执行步骤的基础字段记账（序号 → 开始/结束时刻与成败）：{N.Ok}/{N.StartTime}/{N.EndTime} 的取数源
     /// （20261225 触发变量重构，20261228 字段英文化）。整步执行完才落账（执行中自引用=fail-closed，与 {N.Result} 同口径）。</summary>
     private readonly Dictionary<string, (DateTime Start, DateTime End, bool Ok)> _stepRuns = new(StringComparer.Ordinal);
+    /// <summary>本次运行经 ShotPersister 后台落盘的截图文件（快速路径入队时记，持 _varsGate 写）：
+    /// 聚合 {ok} 引用侧的"保存完成"等待清单（20261228——慢速同步路线不走此清单，保存已随步骤完成）。</summary>
+    private readonly List<string> _persisterShotFiles = new();
 
     /// <summary>任务变量只读视图（测试/UI 展示用）。每次取快照副本——并行组运行期间后台线程仍在写入，
     /// 直接暴露活字典会与 _varsGate 的加锁纪律打架。</summary>
@@ -334,14 +337,20 @@ public sealed class RecordingTaskRunner : IDisposable
         lock (_varsGate) _stepRuns[idx] = (start, end, ok);
     }
 
-    /// <summary>变量替换（全任务统一入口）：{变量} + 项10 {N.字段} 步骤寻址（Result/Ok/StartTime/EndTime，20261228 英文化，
-    /// 不留旧中文名别名）。顺序：先普通 {变量} 再 {N.字段}（步骤结果文本可能含花括号如 "{a} = OK"，后替换避免被二次展开）。
+    /// <summary>变量替换（全任务统一入口）：聚合 {ok}/{startTime}/{endTime}（20261228，须先于普通 {变量}——
+    /// 保留名不在 _vars 里，后替换会被通用通道当未定义变量抛错）+ {变量} + 项10 {N.字段} 步骤寻址
+    /// （Result/Ok/StartTime/EndTime，20261228 英文化，不留旧中文名别名）。
     /// {N.字段} fail-closed——序号不存在 / 序号存在但该步尚未执行完（被禁用、条件跳过、正在执行或排在引用点之后）
     /// 都抛出并说明原因，绝不静默替换为空串（引用错步比报错更坏）。</summary>
     private string SubstituteText(string? raw)
     {
         if (string.IsNullOrEmpty(raw) || !raw.Contains('{')) return raw ?? "";
-        var text = TaskExpression.Substitute(raw, VarsSnapshot());
+        var text = TaskExpression.AggregateVarPattern.Replace(raw, m =>
+        {
+            var name = m.Groups[1].Value.ToLowerInvariant();
+            return name == "ok" ? EvalAggregateOk() : EvalAggregateTime(name == "starttime");
+        });
+        text = TaskExpression.Substitute(text, VarsSnapshot());
         return TaskExpression.StepResultPattern.Replace(text, m =>
         {
             var idx = m.Groups[1].Value;
@@ -366,6 +375,44 @@ public sealed class RecordingTaskRunner : IDisposable
                     : run.End.ToString("HH:mm:ss");
             }
         });
+    }
+
+    /// <summary>聚合 {ok}（20261228 用户定口径）：前面已执行步骤全部成功才 True；截图步骤以**保存完成**为准——
+    /// 等待本运行全部后台落盘帧出结果（上限 10s：编码 30-45ms/帧，串行清队列的正常余量），超时/失败都按 False。
+    /// 等待在 _varsGate 外做（最长秒级，不能锁着并发读侧干等）；尚无已执行完步骤=fail-closed。</summary>
+    private string EvalAggregateOk()
+    {
+        List<string> files;
+        lock (_varsGate) files = new List<string>(_persisterShotFiles);
+        if (files.Count > 0)
+        {
+            var (persisted, saved) = Uia.ShotPersister.WaitForFiles(files, TimeSpan.FromSeconds(10));
+            if (!persisted)
+                throw new InvalidOperationException("{ok} 不可用：有截图在 10 秒内未确认保存完成（聚合 Ok 以落盘完成为准）");
+            if (!saved) return "False"; // 有帧落盘失败 → 聚合=False（保存没完成就不算成功）
+        }
+        lock (_varsGate)
+        {
+            if (_stepRuns.Count == 0)
+                throw new InvalidOperationException("{ok} 不可用：尚无已执行完的步骤（第一步骤执行前没有聚合结果）");
+            return _stepRuns.Values.All(r => r.Ok) ? "True" : "False";
+        }
+    }
+
+    /// <summary>聚合 {startTime}=第一步骤开始时刻 / {endTime}=上一步骤（最近完成步骤）结束时刻。
+    /// min/max 对已执行集取——并行组下取"最早开工/最晚收工"，与"整体跨度"口径一致。尚无已执行完步骤=fail-closed。</summary>
+    private string EvalAggregateTime(bool first)
+    {
+        lock (_varsGate)
+        {
+            if (_stepRuns.Count == 0)
+                throw new InvalidOperationException(first
+                    ? "{startTime} 不可用：尚无已执行完的步骤（第一步骤执行前没有开始时刻）"
+                    : "{endTime} 不可用：尚无已执行完的步骤（上一步骤收工前没有结束时刻）");
+            return first
+                ? _stepRuns.Values.Min(r => r.Start).ToString("HH:mm:ss")
+                : _stepRuns.Values.Max(r => r.End).ToString("HH:mm:ss");
+        }
     }
 
     public RecordingTask Task { get; }
@@ -414,7 +461,7 @@ public sealed class RecordingTaskRunner : IDisposable
     private void Run()
     {
         Set(RecTaskRunState.Running, "启动");
-        lock (_varsGate) { _vars.Clear(); _stepResults.Clear(); _stepRuns.Clear(); }
+        lock (_varsGate) { _vars.Clear(); _stepResults.Clear(); _stepRuns.Clear(); _persisterShotFiles.Clear(); }
         Uia.ProfileProbe.Reset(); // E5 埋点：每个任务独立样本窗口
         BuildStepNumbering(); // 项10：步骤序号表（{N.Result} 取数与 fail-closed 校验的依据）
         var index = 0;
@@ -1393,6 +1440,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 throw new InvalidOperationException($"截图失败: {reason}");
             if (dryRun) return "dry-run 预拍完成（捕获不落盘）"; // 帧丢弃：WGC 会话/取帧链已热，产物不入队
             Uia.ShotPersister.Enqueue(frame);
+            lock (_varsGate) _persisterShotFiles.Add(frame.File); // 聚合 {ok} 的"保存完成"等待清单
             SetLastVars(true, frame.File); // 内置变量：截图文件路径进 lastResult
             node.LastArtifacts.Add(frame.File); // 项2：产物路径供查看结果弹窗"打开所在文件夹"
             AppLog.Write("TASK", $"Screenshot step OK (fast): '{node.ScreenshotName}' → {frame.File}（编码落盘后台进行）");

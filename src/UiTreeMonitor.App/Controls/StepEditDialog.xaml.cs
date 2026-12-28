@@ -758,6 +758,7 @@ public partial class StepEditDialog : Window
 
     // ==== 变量选择（统一级联契约，20261228）：全弹窗"插变量"下拉一律 [步骤▼][变量▼] 两级——
     //      先选步骤，变量下拉只列该步产出（步骤字段 Result/Ok/StartTime/EndTime + 特有产出）。
+    //      默认不特意选步骤=聚合三件套 {ok}/{startTime}/{endTime}（20261228 用户定口径）；编辑第一步（前面无步骤）=灰字占位。
     //      步骤下拉只列步骤（占位/任务变量项不进列表）；「存入变量名」类（bare）只列任务变量。
     //      全局内置变量不再进选择列表（lastResult/lastOk 引擎仍维护供旧引用；index/total 只在循环语境由运行器写入）。====
 
@@ -824,21 +825,38 @@ public partial class StepEditDialog : Window
         return null;
     }
 
-    /// <summary>级联第二级：步骤下拉选中 → 变量下拉刷新出该步产出；未选/清选 → 灰字「← 先选步骤」占位。</summary>
+    /// <summary>级联第二级：步骤下拉选中 → 变量下拉刷新出该步产出；未选（默认态，20261228 用户定口径）→
+    /// 列聚合三件套（见 FillAggregateVarCombo）。</summary>
     private void FillCascadeVarCombo(System.Windows.Controls.ComboBox varCombo, System.Windows.Controls.ComboBox stepCombo)
     {
         varCombo.Items.Clear();
         varCombo.SelectedIndex = -1;
         if (stepCombo.SelectedItem is not System.Windows.Controls.ComboBoxItem it || it.Tag is not string pos || _stepVars is null)
         {
-            // 未选步骤：禁用 + 占位文字（空下拉会渲染成白条，看着像坏了）
+            FillAggregateVarCombo(varCombo); // 默认态：不特意选步骤=聚合结果变量
+            return;
+        }
+        foreach (var e in _stepVars.Where(e => e.StepPos == pos))
             varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
-            { Content = "← 先选步骤", Foreground = System.Windows.Media.Brushes.Gray, Tag = "(PLACEHOLDER)" });
+            { Content = e.VarLabel, Tag = e.Insert, ToolTip = $"{e.Desc}，点选插入 {e.Insert}" });
+        varCombo.IsEnabled = true;
+    }
+
+    /// <summary>默认态（未特意选步骤）变量下拉：聚合三件套 {ok}=前面已执行步骤全部成功（截图以保存完成为准）、
+    /// {startTime}=第一步骤开始、{endTime}=上一步骤（最近完成步骤）结束（20261228 用户定口径）。
+    /// 前面没有任何步骤时（编辑第一步）聚合引用无从取数，保持灰字占位（空下拉会渲染成白条，看着像坏了）。</summary>
+    private void FillAggregateVarCombo(System.Windows.Controls.ComboBox varCombo)
+    {
+        var hasPrior = _stepVars?.Any(e => e.StepPos.Length > 0) == true;
+        if (!hasPrior)
+        {
+            varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
+            { Content = "← 前面没有步骤", Foreground = System.Windows.Media.Brushes.Gray, Tag = "(PLACEHOLDER)" });
             varCombo.SelectedIndex = 0;
             varCombo.IsEnabled = false;
             return;
         }
-        foreach (var e in _stepVars.Where(e => e.StepPos == pos))
+        foreach (var e in _stepVars!.Where(e => e.StepPos.Length == 0))
             varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
             { Content = e.VarLabel, Tag = e.Insert, ToolTip = $"{e.Desc}，点选插入 {e.Insert}" });
         varCombo.IsEnabled = true;
@@ -864,19 +882,21 @@ public partial class StepEditDialog : Window
                 continue;
             }
             // 只列之前各步骤（20261228 三改：「选择步骤…」占位与「任务变量」不再进列表——列表里重复出现是噪音；
-            // 任务变量走"存入变量名"下拉与变量列表，引用可手打 {名}）。空选态=变量下拉显示"← 先选步骤"
+            // 任务变量走"存入变量名"下拉与变量列表，引用可手打 {名}）。默认态（不选步骤）=聚合 ok/startTime/endTime
             foreach (var (pos, label) in StepPosLabels())
                 stepCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
-                { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后右边列出步骤{pos}产出的变量" });
+                { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后右边列出步骤{pos}产出的变量；不选（默认）=全部聚合：ok / startTime / endTime" });
             stepCombo.SelectedIndex = -1;
+            FillCascadeVarCombo(varCombo, stepCombo); // 初始即填默认态（聚合条目/占位），不等首次选择
         }
     }
 
-    /// <summary>之前步骤去重清单（序号·短标签），触发步骤下拉与各插入级联的步骤下拉共用。</summary>
+    /// <summary>之前步骤去重清单（序号·短标签），触发步骤下拉与各插入级联的步骤下拉共用。
+    /// StepPos=""（聚合 {ok}/{startTime}/{endTime}）不是步骤，不进此清单。</summary>
     private IEnumerable<(string Pos, string Label)> StepPosLabels()
     {
         if (_stepVars is null) yield break;
-        foreach (var g in _stepVars.GroupBy(e => e.StepPos))
+        foreach (var g in _stepVars.Where(e => e.StepPos.Length > 0).GroupBy(e => e.StepPos))
             yield return (g.Key, g.First().StepLabel);
     }
 
