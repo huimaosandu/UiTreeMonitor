@@ -1082,7 +1082,7 @@ public sealed class RecordingTaskRunner : IDisposable
     {
         var left = ResolveOperand(node.ConditionLeft);
         var right = ResolveOperand(node.ConditionRight);
-        var met = CompareOperands(node.ConditionOp, left, right, node.ConditionMode);
+        var met = TriggerCondEval.Compare(node.ConditionOp, left, right, node.ConditionMode);
 
         var conditionText = $"{left} {node.ConditionOp} {right}";
         SetLastVars(true, met ? "满足" : "不满足"); // 步骤本身执行成功；满足与否看 lastResult
@@ -1091,96 +1091,6 @@ public sealed class RecordingTaskRunner : IDisposable
         foreach (var child in node.Children)
             ExecuteNode(child, flat, ref index, round);
         return $"{conditionText} → 满足，子步骤 {node.Children.Count} 个已执行";
-    }
-
-    /// <summary>条件比较符求值（条件步骤与通用触发器变量条件共用，批2 重构收口）：
-    /// mode=Auto（默认，旧行为）——Contains 文本包含；Equal/NotEqual 双侧可解析数值按数值比否则文本比；
-    /// > ≥ < ≤ fail-closed 要求双侧数值。显式类型（项6 批3）优先：数值/文本/文本忽略大小写/布尔按类型比，
-    /// 不满足类型前提即抛错（fail-closed，不静默回退）。</summary>
-    private static bool CompareOperands(string op, string left, string right, string mode = CompareModes.Auto)
-    {
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
-        switch (mode)
-        {
-            case CompareModes.Number:
-            {
-                if (!double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out var nl)
-                    || !double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out var nr))
-                    throw new InvalidOperationException($"数值比较要求两侧都是数值（左='{left}' 右='{right}'）");
-                return op switch
-                {
-                    ConditionOps.Contains => throw new InvalidOperationException("「包含」只适用于文本比较（当前比较类型=数值）"),
-                    ConditionOps.Equal => nl == nr,
-                    ConditionOps.NotEqual => nl != nr,
-                    ConditionOps.GreaterOrEqual => nl >= nr,
-                    ConditionOps.Less => nl < nr,
-                    ConditionOps.LessOrEqual => nl <= nr,
-                    _ => nl > nr,
-                };
-            }
-            case CompareModes.Text:
-            case CompareModes.TextIgnoreCase:
-            {
-                var ignore = mode == CompareModes.TextIgnoreCase;
-                var cmpType = ignore ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-                return op switch
-                {
-                    ConditionOps.Equal => string.Equals(left, right, cmpType),
-                    ConditionOps.NotEqual => !string.Equals(left, right, cmpType),
-                    ConditionOps.Contains => left.Contains(right, cmpType),
-                    // 文本排序按当前比较口径（字典序；忽略大小写变体同口径）
-                    ConditionOps.GreaterOrEqual => string.Compare(left, right, cmpType) >= 0,
-                    ConditionOps.Less => string.Compare(left, right, cmpType) < 0,
-                    ConditionOps.LessOrEqual => string.Compare(left, right, cmpType) <= 0,
-                    _ => string.Compare(left, right, cmpType) > 0,
-                };
-            }
-            case CompareModes.Bool:
-            {
-                if (!bool.TryParse(left, out var bl) || !bool.TryParse(right, out var br))
-                    throw new InvalidOperationException($"布尔比较要求两侧都是 True/False（左='{left}' 右='{right}'）");
-                var il = bl ? 1 : 0; var ir = br ? 1 : 0; // 排序口径：false < true
-                return op switch
-                {
-                    ConditionOps.Equal => bl == br,
-                    ConditionOps.NotEqual => bl != br,
-                    ConditionOps.GreaterOrEqual => il >= ir,
-                    ConditionOps.Less => il < ir,
-                    ConditionOps.LessOrEqual => il <= ir,
-                    ConditionOps.Greater => il > ir,
-                    _ => throw new InvalidOperationException("「包含」只适用于文本比较（当前比较类型=布尔）"),
-                };
-            }
-        }
-
-        // Auto（默认）=旧行为：双侧可解析数值按数值比，否则文本比；> ≥ < ≤ 要求双侧数值
-        switch (op)
-        {
-            case ConditionOps.Contains:
-                return left.Contains(right, StringComparison.Ordinal);
-            case ConditionOps.Equal:
-            case ConditionOps.NotEqual:
-            {
-                double l = 0, r = 0; // 短路时另一侧不赋值——须预初始化（CS0165）
-                var numeric = double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out l)
-                    && double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out r);
-                var eq = numeric ? l == r : string.Equals(left, right, StringComparison.Ordinal);
-                return op == ConditionOps.Equal ? eq : !eq;
-            }
-            default:
-            {
-                if (!double.TryParse(left, System.Globalization.NumberStyles.Float, inv, out var gl)
-                    || !double.TryParse(right, System.Globalization.NumberStyles.Float, inv, out var gr))
-                    throw new InvalidOperationException($"条件 {op} 需要两侧都是数值（左='{left}' 右='{right}'）；如按文本比较请选比较类型=文本");
-                return op switch
-                {
-                    ConditionOps.GreaterOrEqual => gl >= gr,
-                    ConditionOps.Less => gl < gr,
-                    ConditionOps.LessOrEqual => gl <= gr,
-                    _ => gl > gr,
-                };
-            }
-        }
     }
 
     /// <summary>条件操作数求值：{变量}/{N.Result} 替换；替换后含算术符号再按表达式求值（如 "{limit} * 2"），
@@ -1785,8 +1695,9 @@ public sealed class RecordingTaskRunner : IDisposable
     private string ExecuteGeneralTrigger(StepNode node, List<StepNode> flat, ref int index, int round)
     {
         var g = node.GeneralTrigger!;
-        if (g.Conditions.Count == 0)
-            throw new InvalidOperationException("通用触发器未配置任何条件");
+        var useExpr = g.Expression.Length > 0; // 20261229 表达式版：Expression 非空=唯一条件源（旧版结构化条件只读兼容）
+        if (!useExpr && g.Conditions.Count == 0)
+            throw new InvalidOperationException("通用触发器未配置任何条件（表达式为空且条件列表为空）");
 
         Set(RecTaskRunState.WaitingTrigger, node.DisplayText, index: index, round: round, nodeId: node.Id);
         AppLog.Write("TASK", $"General trigger: {g.Summary()}（timeout {g.TimeoutSec}s，poll {g.PollIntervalMs}ms）");
@@ -1806,7 +1717,7 @@ public sealed class RecordingTaskRunner : IDisposable
 
             if (DateTime.Now >= cooldownUntil)
             {
-                var held = EvalGenCombined(g, states, waitStart);
+                var held = useExpr ? EvalTriggerExpr(g) : EvalGenCombined(g, states, waitStart);
                 if (held && trueSince is null) trueSince = DateTime.Now;
                 if (!held) trueSince = null;
                 var stable = held && (g.HoldMs <= 0 || (DateTime.Now - trueSince!.Value).TotalMilliseconds >= g.HoldMs);
@@ -1872,6 +1783,21 @@ public sealed class RecordingTaskRunner : IDisposable
         return g.Not ? !combined : combined;
     }
 
+    /// <summary>表达式触发求值（20261229 表达式版）：TriggerExpression.Evaluate——语法已在保存时 DryRun 把关，
+    /// 运行期仍会抛的是引用取数错误（变量不存在/步骤未执行/类型不符）→ fail-closed 上抛=任务失败，
+    /// 与 {变量} 替换既有口径一致；裸布尔操作数解析失败=不成立继续轮询（TriggerCondEval.IsTrue 同语义，不判失败）。</summary>
+    private bool EvalTriggerExpr(GeneralTriggerSpec g)
+    {
+        try
+        {
+            return TriggerExpression.Evaluate(g.Expression, SubstituteText, (op, l, r) => TriggerCondEval.Compare(op, l, r));
+        }
+        catch (FormatException ex) // 语法错误（保存校验被绕过/手改任务文件）：包装上下文再上抛=任务失败
+        {
+            throw new InvalidOperationException($"触发器表达式语法错误: {ex.Message}", ex);
+        }
+    }
+
     /// <summary>单条件求值：⏰时间（绝对时刻已过=立即满足 / 间隔自等待开始计）/ 📊变量（比较符复用条件步骤）
     /// / ⚡元素事件（出现=可解析定位、消失=解析失败、属性变化=首读作基线，ExpectedValue 非空=变为期望值）。
     /// 解析失败/读值失败一律按"条件不满足"继续轮询（与旧触发器 ReadElementProperty 同口径，不判失败）。</summary>
@@ -1888,9 +1814,9 @@ public sealed class RecordingTaskRunner : IDisposable
             {
                 var left = ResolveOperand(c.Expression);
                 var right = ResolveOperand(c.Threshold);
-                // 为真/为假/不包含/正则（20261225 触发变量重构）先判；既有运算符回落 CompareOperands（契约不变）
+                // 为真/为假/不包含/正则（20261225 触发变量重构）先判；既有运算符回落 TriggerCondEval.Compare（契约单源）
                 return TriggerCondEval.TryEvalTriggerOp(c.Op, left, right)
-                    ?? CompareOperands(c.Op, left, right, c.CompareMode);
+                    ?? TriggerCondEval.Compare(c.Op, left, right, c.CompareMode);
             }
 
             case TriggerSources.Element:

@@ -244,8 +244,13 @@ public sealed class TriggerCondition
 public sealed class GeneralTriggerSpec
 {
     public List<TriggerCondition> Conditions { get; set; } = new();
+    /// <summary>条件表达式（20261229 触发器表达式版，用户重设计）：非空=唯一条件源（Conditions 忽略；
+    /// 编辑器保存时清空）——符号化组合：{引用} 操作数、== != > >= < <= 包含 不包含 正则匹配 比较、
+    /// && || ! ( ) 组合（∩ ∪ 同义 && ||；语法/求值单源=TriggerExpression）。空=旧版结构化条件
+    /// （Conditions+Logic+Not，旧任务仍按原样运行，编辑器载入时自动转成表达式文本）。</summary>
+    public string Expression { get; set; } = "";
     public string Logic { get; set; } = TriggerLogic.And;
-    public bool Not { get; set; } = false;                       // NOT：对组合结果整体取反
+    public bool Not { get; set; } = false;                       // NOT：对组合结果整体取反（旧版条件集用；表达式版用 ! 与括号）
     public string Edge { get; set; } = TriggerEdges.Rise;
     /// <summary>防抖：组合结果须持续成立 N ms 才算有效真（0=立即）。</summary>
     public int HoldMs { get; set; } = 0;
@@ -259,16 +264,26 @@ public sealed class GeneralTriggerSpec
     public GeneralTriggerSpec Clone() => new()
     {
         Conditions = Conditions.ConvertAll(c => c.Clone()),
+        Expression = Expression,
         Logic = Logic, Not = Not, Edge = Edge,
         HoldMs = HoldMs, CooldownMs = CooldownMs,
         TimeoutSec = TimeoutSec, PollIntervalMs = PollIntervalMs,
     };
 
-    /// <summary>触发器短描述（步骤树行/日志）：条件以逻辑符相连 + 边沿/防抖注记。</summary>
+    /// <summary>触发器短描述（步骤树行/日志）：表达式版=表达式截断；旧版=条件以逻辑符相连 + 边沿/防抖注记。</summary>
     public string Summary()
     {
-        var conds = string.Join(Logic == TriggerLogic.Or ? " ∨ " : " ∧ ", Conditions.ConvertAll(c => c.Summary()));
-        if (Not) conds = $"非({conds})";
+        string conds;
+        if (Expression.Length > 0)
+        {
+            var flat = System.Text.RegularExpressions.Regex.Replace(Expression, @"\s+", " ").Trim();
+            conds = flat.Length <= 60 ? flat : flat[..59] + "…";
+        }
+        else
+        {
+            conds = string.Join(Logic == TriggerLogic.Or ? " ∨ " : " ∧ ", Conditions.ConvertAll(c => c.Summary()));
+            if (Not) conds = $"非({conds})";
+        }
         var edge = Edge switch
         {
             TriggerEdges.Fall => "↓",
