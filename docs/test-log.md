@@ -597,3 +597,13 @@
 - **测试记录**：`dotnet test -o _buildtmp_test2` → `已通过! - 失败: 0，通过: 396`；构建 `-o _buildtmp_verify` → `EXIT=0，0 个错误`；应用重启 pid 13328。
 - **失败项**：无。
 - **残留与未覆盖**：旧任务（含 ✎ 时代保存的任务）无迁移问题——该条目只是 UI 选择器，任务数据里无对应字段。
+
+## 回放窗口层标题门修复（2026-12-29，用户反馈「怎么所有录制动作回放都出问题」→ 归因 → 拍板方案A；中途改拍方案B后回滚，终拍方案A）
+
+- **分级结论**：对照 architecture 定位契约（path+sig 确定性逐层校验）——根因在窗口层身份把易变标题当致命判定，属 L2 契约内部矛盾（窗口枚举侧标题"只排序不剔除" vs sig[0] 标题哈希一票否决）；用户拍板方案A（窗口层标题失配降级为线索放行+记账），不改 spec 格式、不加版本，影响面=Core 两个判定点 + 注释，非横切规则。
+- **证据通道**：E2 日志考古（logs/20261229_175554.log 三批失败全部"第 0 层（窗口）身份不符"）+ E5 哈希复算（python 复算 FNV-1a：yq7/b2w/6da 全对上，录完 7 秒即漂实锤）+ E3 代码走读（PathIdentity.IdentityPassed L120：Name 段录了必须全等）。修复后 E4 实机回放验证（logs/20261229_183225.log）。
+- **修法**：`PathIdentity.WindowIdentityPassed`（纯逻辑新函数）——全等→放行无记账；仅 Name 段失配而 type/autoId 锚任一相符→放行+记账（Note 非 null）；锚全不符→拒绝（真漂移 fail-closed）。两个判定点接入：SpecResolver.FindRawByPathSig 窗口层（verified verdict 带记账 Reasons+detail）与 PixelRouteWin32.FindTopWindowsBySig（pixels 认窗同判据）。元素层（≥1）不动，仍走 IdentityPassed 全层严格。
+- **测试记录**：`dotnet test tests/UiTreeMonitor.Tests -c Release -o _buildtmp_planA` → `已通过! - 失败: 0，通过: 402`（新增 6 条 WindowIdentityPassed：全等无记账/标题变放行带记账/type 漂移拒/autoId 锚救回/"-"跳过/仅type形态；首跑红=方法未存在编译失败，修 ReadLayer 方法头后全绿）。publish.ps1 exit 0（_publish_planA.log：Single exe 76.8MB，18:32），dist 版启动 probe 141 节点/32 控件。
+- **实机验收**（用户自测回放「面板回放」）：原必死步骤 `ResolveBySpec: verified（7 层）；记账：窗口标题已变（期望 6da，实际'123 - 搜索 和另外 22 个页面…'）→ InvokePattern.Invoke → Succeeded → Effect probe 界面已变化 → OK`——第 0 层门已通；第二处 verified（12 层，记账 v8u）同样放行。任务整体仍 FAILED，残余两处均为**元素层/内容时序**问题（①第 1 层身份不符=上一步导航真漂移→按拍板跳过；②定位 verified 命中但元素无 InvokePattern=录制序列自带页面推进、后步骤锚定元素换人）——非窗口层契约缺陷，未顺手修。
+- **失败项**：无（新增测试全绿；实机残余如实记账如上）。
+- **残留与未覆盖**：①同名 proc 多同类窗且标题全变时，窗口选择退化为排序线索+深层校验（理论可失败不会点错，fail-closed 保住）；②"录制动作推进页面"类任务的步骤间时序依赖（导航等待/Pattern 预校验）是独立归因题，挂账未做；③v2/v3 spec 无版本迁移需求（本修复不动 spec 格式，旧任务直接受益）。

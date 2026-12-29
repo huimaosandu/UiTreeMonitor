@@ -294,4 +294,96 @@ public class PathIdentityTests
         var f = SpecV2.Parse($"spec:v2|title={escaped}|autoId=x");
         Assert.Equal(title, f.Title);
     }
+
+    // ==== WindowIdentityPassed（2026-12-29 拍板方案A：窗口层标题失配降级为线索放行+记账）====
+
+    [Fact]
+    public void WindowIdentityPassed_ExactMatch_PassesWithoutNote()
+    {
+        // Arrange：期望层直接由实际身份编码（全等）
+        var actual = new LayerIdentity("Window", "", "梯形丝杆 - 搜索 - Microsoft Edge");
+        var expected = PathIdentity.EncodeLayer(actual);
+
+        // Act
+        var (passed, note) = PathIdentity.WindowIdentityPassed(expected, actual);
+
+        // Assert：全等放行且无记账（不掩盖任何漂移事实）
+        Assert.True(passed);
+        Assert.Null(note);
+    }
+
+    [Fact]
+    public void WindowIdentityPassed_TitleChanged_PassesWithNote()
+    {
+        // Arrange：同类型窗口，录制后标题变了（20261229 实锤场景：浏览器打字/开标签页改标题）
+        var expected = PathIdentity.EncodeLayer(new LayerIdentity("Window", "", "新建标签页 和另外 20 个页面 - Edge"));
+        var actual = new LayerIdentity("Window", "", "123 - 搜索 和另外 21 个页面 - Edge");
+
+        // Act
+        var (passed, note) = PathIdentity.WindowIdentityPassed(expected, actual);
+
+        // Assert：type 锚相符 → 放行，但必须带记账（放行不掩盖"标题已变"）
+        Assert.True(passed);
+        Assert.NotNull(note);
+        Assert.Contains("标题", note);
+    }
+
+    [Fact]
+    public void WindowIdentityPassed_TypeDrifted_Rejects()
+    {
+        // Arrange：窗口类型都变了（期望 Window，实际是别的类型）= 真漂移，方案A不豁免
+        var expected = PathIdentity.EncodeLayer(new LayerIdentity("Window", "", "某个标题"));
+        var actual = new LayerIdentity("Dialog", "", "别的标题");
+
+        // Act
+        var (passed, note) = PathIdentity.WindowIdentityPassed(expected, actual);
+
+        // Assert：type 与 autoId 锚全不符 → 拒绝（调用方按 drifted fail-closed 处置）
+        Assert.False(passed);
+        Assert.Null(note);
+    }
+
+    [Fact]
+    public void WindowIdentityPassed_AutoIdAnchorMatches_PassesWithNote()
+    {
+        // Arrange：type 变了但 autoId 锚相符（组合 B 的窗口层豁免形态）
+        var expected = PathIdentity.EncodeLayer(new LayerIdentity("Window", "mainWin", "旧标题"));
+        var actual = new LayerIdentity("Pane", "mainWin", "新标题");
+
+        // Act
+        var (passed, note) = PathIdentity.WindowIdentityPassed(expected, actual);
+
+        // Assert
+        Assert.True(passed);
+        Assert.NotNull(note);
+    }
+
+    [Fact]
+    public void WindowIdentityPassed_DashLayer_PassesWithoutNote()
+    {
+        // Arrange：整层录空（"-"）= 无法校验，跳过
+        var actual = new LayerIdentity("Window", "", "任意标题");
+
+        // Act
+        var (passed, note) = PathIdentity.WindowIdentityPassed("-", actual);
+
+        // Assert
+        Assert.True(passed);
+        Assert.Null(note);
+    }
+
+    [Fact]
+    public void WindowIdentityPassed_TypeOnlyForm_TitleIrrelevant_PassesWithoutNote()
+    {
+        // Arrange：仅 type 形态（"xx"，sig 录端 name/aid 全空）——本就没有标题门，全等走 IdentityPassed
+        var expected = PathIdentity.EncodeLayer(new LayerIdentity("Window", "", ""));
+        var actual = new LayerIdentity("Window", "", "标题随便变");
+
+        // Act
+        var (passed, note) = PathIdentity.WindowIdentityPassed(expected, actual);
+
+        // Assert
+        Assert.True(passed);
+        Assert.Null(note);
+    }
 }

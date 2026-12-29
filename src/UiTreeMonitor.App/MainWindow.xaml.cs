@@ -1973,7 +1973,8 @@ public partial class MainWindow : Window
 
     /// <summary>上式的带徽章版（定位缓存 B 方案，2026-12-23）：结构路线命中时除 A11yElement 外
     /// 再发一枚 rid 活性徽章（FindLocatedByPathSig 与 FindByPathSig 同一内核，校验语义一字不差）。
-    /// · spec:v3 带 path/sig → 逐层身份校验（verified/drifted 两态，drifted 一个动作都不发）；
+    /// · spec:v3 带 path/sig → 逐层身份校验（verified/drifted 两态，drifted 一个动作都不发；
+    ///   窗口层 sig[0] 按方案A：标题失配放行+记账，2026-12-29 拍板）；
     /// · spec:v1 / 无身份信息 → 显式失败（旧契约已停用，提示重录）。</summary>
     private Core.Uia.LocatedElement? ResolveBySpecLocated(string spec)
     {
@@ -2008,16 +2009,18 @@ public partial class MainWindow : Window
             // ★ 目标窗口不是回放的硬前提：录制用"随鼠标捕获"（静默捕获）时并不设置目标窗口。
             var hasTarget = _currentTarget is not null && _currentTarget.Handle != IntPtr.Zero;
 
-            // ★ 唯一定位通道：path+sig 确定性逐层校验（2026-12-22 拍板：全部层一个规则 IdentityPassed——
-            //   ControlType+Name 或 AutomationId+Name 组合全等；仅 verified 命中，drifted 一个动作都不发，
-            //   失败消息带断点层号与录制 vs 现场身份——fail-closed）。
+            // ★ 唯一定位通道：path+sig 确定性逐层校验（2026-12-22 拍板：元素层统一 IdentityPassed——
+            //   ControlType+Name 或 AutomationId+Name 组合全等；2026-12-29 方案A：窗口层标题失配
+            //   降级为线索放行+记账——标题随录制动作易变，不是身份漂移；type/autoId 锚全不符仍拒。
+            //   仅 verified/窗口层记账放行 → 命中，drifted 一个动作都不发，失败消息带断点层号）。
             if (f.HasPathSig)
             {
                 var lastDetail = "";
                 var candidateDetails = new List<string>();
                 var candidates = CandidateWindows(f, hasTarget, hasRect, rl, rt, rr, rb);
 
-                // 标题一致者排最前（只排序不剔除——纯加速线索，身份判定全在 sig 逐层校验里）
+                // 标题一致者排最前（只排序不剔除——纯加速线索；方案A后标题对上的窗优先被试到，
+                // 标题已变的窗靠窗口层判据兜住：type/autoId 相符即放行）
                 if (f.Title.Length > 0)
                     candidates = candidates
                         .OrderBy(h => Core.Uia.PixelRouteWin32.GetTitle(h) == f.Title ? 0 : 1)

@@ -102,8 +102,10 @@ public static class PathIdentity
 
     /// <summary>逐层身份放行判据（2026-12-22 拍板：**全部层统一这一个规则，确定性唯一**）——
     /// sig = ControlType+AutomationId+Name；**任一组合 ControlType+Name 或 AutomationId+Name
-    /// 全等即放行**（窗口层/中间层/叶子层无差别，没有 weak 放行、没有重锚/重搜自愈：
+    /// 全等即放行**（中间层/叶子层无差别，没有 weak 放行、没有重锚/重搜自愈：
     /// 不符即失败，宁可重录不猜目标）。段录空=通配；三段全空（"-"）整层跳过。
+    /// ★ 唯一例外=窗口层（sig[0]）：2026-12-29 拍板方案A，走 WindowIdentityPassed——标题失配
+    /// 降级为线索放行+记账（标题易变是 UI 文本本性，不是身份漂移）。
     /// 哈希段比较（sig 只存哈希）。期望串形态容错："xx"（仅 type）、"--.yyy.zzz"（type 缺）。</summary>
     public static bool IdentityPassed(string expectedLayer, LayerIdentity actual)
     {
@@ -122,6 +124,31 @@ public static class PathIdentity
         var comboType = expType.Length > 0 && Act(0) == expType;
         var comboAid = expAid.Length > 0 && Act(1) == expAid;
         return comboType || comboAid || (expType.Length == 0 && expAid.Length == 0);
+    }
+
+    /// <summary>窗口层（仅 sig[0]）放行判据（2026-12-29 拍板方案A：窗口标题是易变 UI 文本，
+    /// 只当排序线索不做身份门——浏览器/编辑器的录制动作本身就会改标题（打字/开新标签页），
+    /// 标题哈希当第 0 层致命判定则回放必死，20261229 日志三批实锤：录完 7 秒即漂）。
+    /// 全等 → 放行无记账；仅 Name 段失配而 type/autoId 锚任一相符 → 放行并记账（Note 非 null）；
+    /// type 与 autoId 锚全不符 → 拒绝（真漂移——窗口类型都变了，调用方按 drifted fail-closed 处置）。
+    /// 元素层（≥1）不适用，仍走 IdentityPassed 全层严格。纯逻辑可单测。</summary>
+    public static (bool Passed, string? Note) WindowIdentityPassed(string expectedLayer, LayerIdentity actual)
+    {
+        if (string.IsNullOrEmpty(expectedLayer) || expectedLayer == "-") return (true, null);
+        if (IdentityPassed(expectedLayer, actual)) return (true, null); // 全等：无记账
+
+        // 走到这 = 有段失配。窗口层只豁免 Name 段：type/autoId 锚任一相符即放行（与 IdentityPassed
+        // 同款解析与哈希比较；期望串形态容错 "xx" / "--.yyy.zzz"）
+        var expSegs = expectedLayer.Split('.');
+        var expType = expSegs[0] == "--" ? "" : expSegs[0];
+        var expAid = expSegs.Length > 1 && expSegs[1] != "---" ? expSegs[1] : "";
+        var actEnc = EncodeLayer(actual).Split('.');
+        string Act(int i) => actEnc.Length > i ? actEnc[i] : "";
+        var typeOk = expType.Length > 0 && Act(0) == expType;
+        var aidOk = expAid.Length > 0 && Act(1) == expAid;
+        if (typeOk || aidOk)
+            return (true, $"窗口标题已变（期望 name 哈希={(expSegs.Length > 2 ? expSegs[2] : "无")}，实际 name='{actual.Name}'）——标题按方案A降级为线索，放行并记账");
+        return (false, null);
     }
 
     /// <summary>单层比对：期望串 vs 实际身份（实际侧现场编码后逐段比）。</summary>

@@ -10,6 +10,9 @@
 //   sig 逐层 IdentityPassed 判定（**全部层一个规则**：ControlType+Name 或 AutomationId+Name
 //   任一组合全等即放行，段录空=通配，"-" 整层跳过）。无 weak 放行、无重锚自愈、无叶子重搜、
 //   无 rid 通道——序号/身份任一漂移即 drifted fail-closed（宁可重录不猜目标）。
+//   ★ 窗口层唯一例外（2026-12-29 拍板方案A）：标题哈希失配降级为线索放行+记账
+//   （WindowIdentityPassed）——录制动作本身会改窗口标题（浏览器打字/开标签页），标题当
+//   第 0 层致命门则回放必死（20261229 日志三批实锤）；type/autoId 锚全不符仍 fail-closed。
 //   v1 的属性评分（Score/Find）、全桌面 autoId 搜索（FindGlobalByAutomationId）、
 //   rid 定位通道（FindByRuntimeId）与三态 weak 语义均已删除。
 using System;
@@ -71,8 +74,9 @@ public static class SpecResolver
     }
 
     /// <summary>path+sig 定位（raw 内核，2026-12-22 拍板：**确定性唯一，全部层一个规则**）——
-    /// 含窗口层在内逐层走 IdentityPassed（ControlType+Name 或 AutomationId+Name 任一组合全等即放行，
-    /// 段录空=通配，"-" 整层跳过）；不符或序号失效一律 drifted fail-closed。
+    /// 含窗口层在内逐层判定：元素层走 IdentityPassed（ControlType+Name 或 AutomationId+Name 任一
+    /// 组合全等即放行，段录空=通配，"-" 整层跳过）；窗口层（sig[0]）走 WindowIdentityPassed
+    /// （2026-12-29 拍板方案A：标题失配降级为线索放行+记账，type/autoId 锚全不符才 drifted）。
     /// ★ 没有 weak 放行、没有重锚自愈、没有叶子重搜：确定性优先于容错——序号/身份任一漂移就拒绝
     /// 执行该步（宁可重录不猜目标）。包装由调用方决定：回放外壳（FindByPathSig）要 A11yElement，
     /// 读值兜底（ReadPatternWithRawFallback）要 raw 元素直读属性（Axe 包装会丢值）。</summary>
@@ -91,12 +95,14 @@ public static class SpecResolver
         try { root = ProfileProbe.Measure("定位.取窗根", () => uia.ElementFromHandle(hwnd)); } catch { return null; }
         if (root is null || walker is null) return null;
 
-        // 窗口层（path[0]）：枚举窗口只是拿句柄的机械动作，身份校验从这里开始统一把关——
-        // 不符 → 本窗否决，调用方试下一窗
-        var actual = new List<LayerIdentity> { ReadLayer(root) };
-        if (!PathIdentity.IdentityPassed(sigLayers[0], actual[0]))
+        // 窗口层（path[0]）：枚举窗口只是拿句柄的机械动作，身份校验从这里开始把关——
+        // 标题失配放行+记账（方案A），type/autoId 锚全不符 → 本窗否决，调用方试下一窗
+        var layer0 = ReadLayer(root);
+        var (winOk, winNote) = PathIdentity.WindowIdentityPassed(sigLayers[0], layer0);
+        var actual = new List<LayerIdentity> { layer0 };
+        if (!winOk)
         {
-            var wl = actual[0];
+            var wl = layer0;
             verdict = PathVerdict.Empty with
             {
                 Kind = PathVerifyKind.Drifted,
@@ -171,13 +177,15 @@ public static class SpecResolver
 
         var skipped = sigLayers.Count(s => s == "-");
         FlushProbe();
+        // 窗口层标题失配的记账（方案A）：如实进 Reasons 与 detail——放行不掩盖"标题已变"这个事实
         verdict = new PathVerdict
         {
             Kind = PathVerifyKind.Verified,
             VerifiedLayers = actual.Count,
             SkippedLayers = skipped,
+            Reasons = winNote is null ? Array.Empty<string>() : new[] { winNote },
         };
-        detail = $"path+sig verified（{actual.Count} 层，跳过 {skipped} 层）";
+        detail = $"path+sig verified（{actual.Count} 层，跳过 {skipped} 层）" + (winNote is null ? "" : $"；记账：{winNote}");
         return cur;
     }
 
@@ -334,8 +342,17 @@ public static class SpecResolver
         try { return UiaGateway.CreateUia(); } catch { return null; } // 20261222 收口：全仓唯一工厂
     }
 
+    /// <summary>把命中的 raw 元素包装成 A11yElement（PatternActionRunner 需要它）。只包装命中的一个。</summary>
+    private static A11yElement? Wrap(IUIAutomationElement el)
+    {
+        try { return new Axe.Windows.Desktop.UIAutomation.DesktopElement(el, keepElement: true, setMembers: true); }
+        catch { return null; }
+    }
+
     /// <summary>读窗口层身份（pixels 录制端 sig[0] 用）——UIA COM 封装在 Core 内不外泄
-    /// （互操作类型嵌入于本程序集，App 工程不可见）；失败 null，调用方 fail-closed。</summary>
+    /// （互操作类型嵌入于本程序集，App 工程不可见）；失败 null，调用方 fail-closed。
+    /// 录的就是窗口层普通身份（标题哈希在 Name 槽）——回放端按方案A窗口层判据判定，
+    /// 标题变了不拒跑，录端无需特判。</summary>
     public static LayerIdentity? ReadWindowIdentity(IntPtr hwnd)
     {
         var uia = CreateUia();
@@ -349,7 +366,7 @@ public static class SpecResolver
     }
 
     /// <summary>读窗口元素一层身份（pixels sig[0] 运行端逐窗把关用；元素取不到/属性炸按全空层——
-    /// 调用方用 IdentityPassed 判定，此处不猜不兜底）。</summary>
+    /// 调用方用 WindowIdentityPassed 判定，此处不猜不兜底）。</summary>
     internal static LayerIdentity ReadWindowLayer(IUIAutomation uia, IntPtr hwnd)
     {
         try
@@ -358,13 +375,6 @@ public static class SpecResolver
             return el is null ? new LayerIdentity("", "", "") : ReadLayer(el);
         }
         catch { return new LayerIdentity("", "", ""); }
-    }
-
-    /// <summary>把命中的 raw 元素包装成 A11yElement（PatternActionRunner 需要它）。只包装命中的一个。</summary>
-    private static A11yElement? Wrap(IUIAutomationElement el)
-    {
-        try { return new Axe.Windows.Desktop.UIAutomation.DesktopElement(el, keepElement: true, setMembers: true); }
-        catch { return null; }
     }
 
     /// <summary>读一层身份（type 短名 / autoId / name）；属性读不到按空串算（弱化该层校验，不炸遍历）。</summary>

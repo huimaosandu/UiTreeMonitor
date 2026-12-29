@@ -1,8 +1,8 @@
 // pixels 路线执行（spec-v3-双路线契约方案 §3.3；窗口身份 2026-12-22 二次拍板：sig[0] 认窗）：
 //   sig[0] 窗口身份 + 录制时 rect 尺寸校验（±5%）+ 前台化 + 落点遮挡预检 + 相对坐标换算物理点击。
-// 认窗 = list_windows 全量枚举（机械动作拿句柄）→ UIA 读窗口元素 → IdentityPassed(sig[0]) 把关
-// ——与 structure 路线同一套身份规则（path[0] 的普通一层），标题/pid/proc 一概不参与身份；
-// 标题只留展示与日志。其余链路仍纯 Win32：GetWindowRect 校尺寸、SendInput 真点击
+// 认窗 = list_windows 全量枚举（机械动作拿句柄）→ UIA 读窗口元素 → WindowIdentityPassed(sig[0]) 把关
+// ——与 structure 路线同一套窗口层判据（path[0] 的普通一层 + 方案A标题豁免），标题/pid/proc
+// 一概不参与身份，标题只留展示与日志与排序线索。其余链路仍纯 Win32：GetWindowRect 校尺寸、SendInput 真点击
 // ——UIA 贫瘠窗口的顶层窗仍有默认 HWND 代理（Name=窗口文字、ControlType=Window），能录能跑。
 // fail-closed 与 structure 完全一致：任一层不过=显式失败+原因+错误码，绝不静默点下去。
 using System;
@@ -50,7 +50,7 @@ public static class PixelRouteChecks
     public static (string? ErrorCode, string Message) CheckCandidates(int count, string label)
     {
         if (count <= 0)
-            return ("window_not_found", $"[window_not_found] 找不到身份相符的窗口（sig[0]={label}）——请确认目标窗口已打开，且窗口身份（Name/AutomationId）与录制时一致");
+            return ("window_not_found", $"[window_not_found] 找不到身份相符的窗口（sig[0]={label}）——请确认目标窗口已打开，且窗口身份与录制时一致");
         if (count > 1)
             return ("window_ambiguous", $"[window_ambiguous] 身份相符的窗口有 {count} 个（sig[0]={label}，多开或同款窗），停止运行——候选清单见日志，请关闭多余窗口后重跑");
         return (null, "唯一窗口命中");
@@ -184,9 +184,10 @@ public static class PixelRouteWin32
     private const int SwRestore = 9;
 
     /// <summary>枚举可见顶层窗口并按 sig[0] 过滤（2026-12-22 拍板：pixels 认窗与 structure 同规则——
-    /// 枚举只是拿句柄的机械动作，身份由 IdentityPassed(sig[0]) 统一把关；UIA 默认 HWND 代理保证
-    /// 无 provider 的窗也有 Name=窗口文字。每个窗口一个 COM 调用（~0.1ms 级），触发器轮询间隔
-    /// 秒级，开销可忽略）。返回身份相符的窗口清单（多命中由调用方 ambiguous 拒跑）。</summary>
+    /// 枚举只是拿句柄的机械动作，身份由窗口层判据统一把关；窗口层走方案A（2026-12-29）：标题失配
+    /// 放行+记账，type/autoId 锚全不符才否决——与 structure 的 FindRawByPathSig 窗口层同判据。
+    /// 每个窗口一个 COM 调用（~0.1ms 级），触发器轮询间隔秒级，开销可忽略。
+    /// 返回身份相符的窗口清单（多命中由调用方 ambiguous 拒跑）。</summary>
     public static List<IntPtr> FindTopWindowsBySig(string sig0)
     {
         var hits = new List<IntPtr>();
@@ -198,7 +199,7 @@ public static class PixelRouteWin32
             if (!IsWindowVisible(h)) return true;
             try
             {
-                if (PathIdentity.IdentityPassed(sig0, SpecResolver.ReadWindowLayer(uia, h))) hits.Add(h);
+                if (PathIdentity.WindowIdentityPassed(sig0, SpecResolver.ReadWindowLayer(uia, h)).Passed) hits.Add(h);
             }
             catch { /* 单窗失败继续枚举 */ }
             return true;
