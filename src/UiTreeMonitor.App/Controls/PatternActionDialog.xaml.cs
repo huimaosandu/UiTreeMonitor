@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using Axe.Windows.Core.Bases;
 using UiTreeMonitor.Core;
+using UiTreeMonitor.Core.Sampler;
 using UiTreeMonitor.Core.Uia;
 
 namespace UiTreeMonitor.App.Controls;
@@ -27,7 +28,12 @@ public partial class PatternActionDialog : Window
         _pattern = pattern ?? throw new ArgumentNullException(nameof(pattern));
 
         Title = $"{pattern.Name} Actions()";
-        AppLog.Write("ACTION", $"PatternActionDialog opened: element.UniqueId={element.UniqueId}, pattern={pattern.Name}");
+        // [ACTION诊断] 弹窗实际持有的元素身份：Unique 大于 0=POI 注册元素，=0=本地新建元素；
+        // 若 pid/name 与目标软件不符，说明引用被换成了别的元素（"Succeeded 无效果"的一级嫌疑）
+        string dlgNm = "";
+        try { dlgNm = TreeSampler.ReadName(element) ?? ""; } catch { }
+        if (dlgNm.Length > 40) dlgNm = dlgNm[..40];
+        AppLog.Write("ACTION", $"PatternActionDialog opened: element.UniqueId={element.UniqueId}, element pid={element.ProcessId} name='{dlgNm}', pattern={pattern.Name}");
 
         // 获取所有带 [PatternMethodAttribute] 的方法，每个方法一个 Tab
         var methods = PatternActionRunner.GetActionMethods(pattern);

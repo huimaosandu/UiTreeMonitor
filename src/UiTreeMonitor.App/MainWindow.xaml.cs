@@ -1758,6 +1758,14 @@ public partial class MainWindow : Window
         }
         var capturedPattern = _detailsA11yElement.Patterns[patIdx];
         string patternName = capturedPattern.Name;
+        // [ACTION诊断] 点击时刻的缓存元素身份（pid/name/矩形）——判定 Details 是否被后续悬停换成了别的元素
+        {
+            string nm = "";
+            try { nm = TreeSampler.ReadName(_detailsA11yElement) ?? ""; } catch { }
+            var r = _detailsA11yElement.BoundingRectangle;
+            UiTreeMonitor.Core.AppLog.Write("ACTION",
+                $"Actions clicked: detailsEl pid={_detailsPid} name='{Trunc(nm, 40)}' rect=({r.Left},{r.Top},{r.Right - r.Left}x{r.Bottom - r.Top}) patIdx={patIdx} pattern={patternName}");
+        }
 
         // ★ 执行前重解析实时元素：SelectAction 的 POI context 会被下一次捕获替换，
         //   缓存 A11yElement.Patterns 里的 COM 引用随即失效（调用直接抛 0x80131509 / 0x80040201）。
@@ -1765,6 +1773,24 @@ public partial class MainWindow : Window
         var element = _detailsA11yElement;
         var pattern = capturedPattern;
         var liveEl = ResolveLiveDetailsElement();
+        // [ACTION诊断] 分支判定：FRESH=用重解析的新鲜 Pattern；MIDDLE=重解析成功但没找到同名 Pattern（静默回退）；STALE=重解析失败（沿用捕获引用）
+        {
+            string branch;
+            if (liveEl is null) branch = "STALE(重解析失败→沿用捕获引用)";
+            else if (FindPatternByName(liveEl, patternName) is not null)
+            {
+                branch = "FRESH(重解析成功→用新鲜 Pattern)";
+                try
+                {
+                    var lr = liveEl.BoundingRectangle;
+                    UiTreeMonitor.Core.AppLog.Write("ACTION",
+                        $"Resolve FRESH: liveEl pid={liveEl.ProcessId} rect=({lr.Left},{lr.Top},{lr.Right - lr.Left}x{lr.Bottom - lr.Top})");
+                }
+                catch { /* 诊断日志，读不到矩形不致命 */ }
+            }
+            else branch = "MIDDLE(重解析成功但无同名Pattern→静默沿用捕获引用)";
+            UiTreeMonitor.Core.AppLog.Write("ACTION", $"Resolve branch: {branch}");
+        }
         if (liveEl is not null && FindPatternByName(liveEl, patternName) is { } freshPattern)
         {
             element = liveEl;

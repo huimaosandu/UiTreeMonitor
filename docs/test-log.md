@@ -607,3 +607,24 @@
 - **实机验收**（用户自测回放「面板回放」）：原必死步骤 `ResolveBySpec: verified（7 层）；记账：窗口标题已变（期望 6da，实际'123 - 搜索 和另外 22 个页面…'）→ InvokePattern.Invoke → Succeeded → Effect probe 界面已变化 → OK`——第 0 层门已通；第二处 verified（12 层，记账 v8u）同样放行。任务整体仍 FAILED，残余两处均为**元素层/内容时序**问题（①第 1 层身份不符=上一步导航真漂移→按拍板跳过；②定位 verified 命中但元素无 InvokePattern=录制序列自带页面推进、后步骤锚定元素换人）——非窗口层契约缺陷，未顺手修。
 - **失败项**：无（新增测试全绿；实机残余如实记账如上）。
 - **残留与未覆盖**：①同名 proc 多同类窗且标题全变时，窗口选择退化为排序线索+深层校验（理论可失败不会点错，fail-closed 保住）；②"录制动作推进页面"类任务的步骤间时序依赖（导航等待/Pattern 预校验）是独立归因题，挂账未做；③v2/v3 spec 无版本迁移需求（本修复不动 spec 格式，旧任务直接受益）。
+
+## Pattern Actions「Succeeded 无反应」归因（2026-12-29，用户反馈：操作 pattern 无反应、跨多个软件复现，AIW 同操作正常）——进行中
+
+- **分级结论**：对照 architecture 定位/执行契约——现象=Actions 弹窗执行 pattern 返回成功但目标界面无可观察变化；影响面=App 层 PatternAction_Click 引用链，无契约变更，L3 本层归因。
+- **证据通道**：E3 代码走读（已完成，两侧对照）+ E0 对照开源工程 accessibility-insights-windows 本地克隆 + 联网核对 axe-windows main 源码；E4 插桩实证（进行中：[ACTION] 分支插桩已落地待复现）。
+- **E3 已证事实**（全部 file:line 级核对）：①两侧同版 Axe.Windows 2.4.2、同款反射 Invoke（AIW BaseActionViewModel.InvokeMethod → ControlPatternAction.RunAction → method.Invoke；我们 PatternActionRunner.Run → method.Invoke）；②AIW 全链 UI 线程 STA+模态对话框，我们同款（PatternActionView DispatcherTimer/ExecuteNow 在 UI 线程；PatternActionDialog 模态）；③axe DesktopElementExtensionMethods.PopulateAllPropertiesWithLiveData 确实填充 Patterns（element.Patterns = A11yPatternFactory.GetPatternInstance(...)），且其内部第一步 element.Clear() 会 Dispose 全部旧 Pattern（InvokePattern.Dispose → Marshal.ReleaseComObject(_pattern)）；④关键结构差异：AIW 点击时刻经 ControlPatternAction 按「当前 SelectedElementContext」从 DataManager 解析 Pattern，我们按 _detailsA11yElement.Patterns[patIdx] + ResolveLiveDetailsElement 重解析——后者有**三分支**且 FRESH/MIDDLE 分支零观测（MIDDLE=重解析成功但无同名 Pattern，静默沿用捕获引用，连状态栏提示都没有）；⑤ResolveLiveDetailsElement 的 Populate 异常全被吞（axe 扩展方法 catch{ReportException}）→ Patterns 可为 null → FindPatternByName 返 null → 落 MIDDLE。
+- **对照组（天然 E4 证据）**：回放路径同 Runner 同反射同 .NET 8 进程（logs/20261229_183225.log：Run() called: element.UniqueId=0 → Invoke Succeeded → Effect probe 界面已变化）——**新鲜元素+新鲜 Pattern 调用有效**。差异收窄到 Actions 路径 Run 时刻实际持有的 Pattern 实例与其年龄（哪个分支、是否 stale、元素是否被换人），现有日志无法观测。
+- **插桩（E4 已落地）**：PatternAction_Click 点击时刻缓存元素身份（pid/name/rect/patternName）+ 三分支判定（FRESH/MIDDLE/STALE，FRESH 附 liveEl pid/rect）+ PatternActionDialog 打开时实际持有元素身份（UniqueId/pid/name）。Debug 构建 EXIT=0。
+- **待办**：publish → uamcp 受控复现（记事本标题栏最大化按钮 Invoke：调用后窗口最大化=效果可见）→ 按分支+落点定案。
+
+### 【定案】根因=参数输入控件无回写绑定（E2+E4 双实锤，置信度：高）
+
+- **E2 决定性证据**（logs/20261228_170651.log）：三次 `SetValue` 的 Runner 日志参数列表全空——`17:50:57.257 Invoking SetValue()` / `17:51:38.505 Invoking SetValue()` / `17:51:58.121 Invoking SetValue()`。Runner 的日志格式是 `Invoking {method}({string.Join(", ", params)})`——空括号=传进去的参数就是空串。
+- **E4 对照实验**（本机受控复现，uamcp 驱动）：观察模式悬停记事本最大化按钮 → Actions → Invoke（无参）→ `✓ Succeeded` 且**记事本窗口真实最大化**（rect [1951,26,1249,759]→[1920,0,1920,1034]）。插桩显示 FRESH 分支、元素身份正确（pid 39840）。**无参动作一直有效**——与回放路径 Invoke 有效（logs/20261229_183225.log）互为印证。
+- **问题核心句**：PatternAction 参数编辑控件（TextBox/ComboBox）只做属性赋值不做双向绑定，用户键入的值永远写不回 ParamVM.Value，ExecuteNow 收到的永远是构造初值——`SetValue` 跑空串、`Scroll` 跑第 0 枚举（ScrollAmount.NoAmount=空操作），调用真实成功（S_OK）但无任何可见效果（PatternActionView.xaml.cs:74/76，已修：SetBinding TwoWay）。
+- **对照开源工程**（E0，accessibility-insights-windows 本地克隆）：AIW GeneralActionView 用 DataGrid ItemsSource=Parameters 双向绑定编辑 → 真实值可达调用，故"AIW 正常"。两侧同版 Axe.Windows 2.4.2、同款反射 Invoke、同款 STA UI 线程——执行机制无差异，差异全在参数采集 UI。
+- **排除清单**（E3 走读+实测）：托管桥污染（UiaSession=原生 UIAutomationClient COM）、线程模型（全链 UI 线程）、Axe 版本（2.4.2 同款）、Dispose 断连（回放路径证明同进程新鲜调用有效）、Axe stub（pattern 方法=真 COM 包装）。
+- **修法**：PatternActionView 构建参数行改 `SetBinding(TwoWay)`——TextBox.Text（UpdateSourceTrigger=PropertyChanged）与 ComboBox.SelectedItem 绑回 ParamVM.Value；EnumParamVM 同改。
+- **测试记录**：Debug 构建 EXIT=0（0 个错误）；全量 `dotnet test -o _buildtmp_paramfix` → `已通过! - 失败: 0，通过: 402`。
+- **顺带落地的观测增强**（E4 插桩，保留）：PatternAction_Click 记录点击时刻 Details 元素身份（pid/name/rect/patternName）+ 三分支判定（FRESH/MIDDLE/STALE，MIDDLE=重解析成功但无同名 Pattern 静默沿用捕获引用——此前完全无观测）；PatternActionDialog 打开时记录实际持有元素身份（UniqueId/pid/name）。
+- **残留与未覆盖**（如实记账，未顺手修）：①MIDDLE 分支静默 fail-open（重解析锚=`_lastHoverResult` 而非 Details 元素，Details 锁定的录制场景会解析到无关元素且误标 FRESH）+ 捕获引用无活性检查（POI 替换 Dispose 后 Invoke 的行为未实证）——待用户下次复现拿到分支日志再归因；②历史 Expand→E_FAIL（provider 拒绝，无 0x80004005 中文解释）；③Collapse→0x80131509（引用失效路径）。

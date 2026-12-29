@@ -65,15 +65,28 @@ public partial class PatternActionView : UserControl
             }
 
             // 构建 StackPanel：每行 Label + 输入控件
+            // ★ 输入控件必须与 ParamVM.Value 双向绑定：曾只做属性赋值（SelectedItem=vm.Value / Text=初值），
+            //   用户键入的值永远写不回 vm.Value，ExecuteNow 收到的永远是构造初值——表现为
+            //   "SetValue 传了空串/Scroll 传了 NoAmount 仍报 Succeeded 但界面无任何变化"（20261229 实锤）。
             for (int i = 0; i < _paramVMs.Count; i++)
             {
                 var vm = _paramVMs[i];
                 var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
                 row.Children.Add(new TextBlock { Text = vm.Name, Width = 140, VerticalAlignment = VerticalAlignment.Center });
                 if (vm is EnumParamVM evm)
-                    row.Children.Add(new ComboBox { ItemsSource = evm.EnumValues, SelectedItem = evm.Value, Width = 200, VerticalAlignment = VerticalAlignment.Center });
+                {
+                    var cb = new ComboBox { ItemsSource = evm.EnumValues, Width = 200, VerticalAlignment = VerticalAlignment.Center };
+                    cb.SetBinding(ComboBox.SelectedItemProperty, new System.Windows.Data.Binding(nameof(ParamVM.Value))
+                    { Source = evm, Mode = System.Windows.Data.BindingMode.TwoWay });
+                    row.Children.Add(cb);
+                }
                 else
-                    row.Children.Add(new TextBox { Text = vm.Value?.ToString() ?? "", Width = 200, VerticalAlignment = VerticalAlignment.Center });
+                {
+                    var tb = new TextBox { Width = 200, VerticalAlignment = VerticalAlignment.Center };
+                    tb.SetBinding(TextBox.TextProperty, new System.Windows.Data.Binding(nameof(ParamVM.Value))
+                    { Source = vm, Mode = System.Windows.Data.BindingMode.TwoWay, UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged });
+                    row.Children.Add(tb);
+                }
                 PanelParams.Children.Add(row);
             }
             PanelParams.Visibility = Visibility.Visible;
