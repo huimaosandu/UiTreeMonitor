@@ -1774,12 +1774,41 @@ public partial class MainWindow : Window
         }
 
         // ★ 执行前重解析实时元素：SelectAction 的 POI context 会被下一次捕获替换，
-        //   缓存 A11yElement.Patterns 里的 COM 引用随即失效（调用直接抛 0x80131509 / 0x80040201）。
-        //   用捕获时的矩形中心 ElementFromPoint 重取，并用 RuntimeId（或矩形）确认是同一个元素。
+        //   缓存 A11yElement.Patterns 里的 COM 引用随即失效（历史上观测到调用抛 0x80131509 /
+        //   0x80040201；20261230 改判后 0x80131509=InvalidOperationException，引用失效的主标记
+        //   是 0x80040201，见 PatternActionRunner.ExplainHResult）。
+        //   用锚点矩形中心 ElementFromPoint 重取，并用 RuntimeId（或矩形）确认是同一个元素。
+        // ★ 锚点必须是 Details 元素自身（rect+rid）：_detailsLocked 后 Details 冻结而悬停继续刷新，
+        //   锚 _lastHoverResult 会解析到"当前悬停的无关元素"并误标 FRESH（20261230 挂账修复）。
+        //   Details 矩形读不到（dynamic 缺缓存/COM 已失效）且未锁定（此时 Details==悬停）才回落悬停结果。
+        System.Drawing.Rectangle? anchorRect = null;
+        string? anchorRid = null;
+        string anchorSrc;
+        try
+        {
+            var dr = _detailsA11yElement.BoundingRectangle;
+            if (dr.Width > 0 && dr.Height > 0)
+            {
+                anchorRect = dr;
+                try { anchorRid = TreeSampler.ReadRuntimeId(_detailsA11yElement); } catch { }
+            }
+        }
+        catch { /* Details 缓存不可读 → 走回落 */ }
+        if (anchorRect is not null)
+            anchorSrc = "details";
+        else if (!_detailsLocked && _lastHoverResult is { IsValid: true, BoundingRectangle: { } hrect }
+                 && hrect.Width > 0 && hrect.Height > 0)
+        {
+            anchorRect = hrect;
+            anchorRid = _lastHoverResult.RuntimeId;
+            anchorSrc = "hover(回落)";
+        }
+        else
+            anchorSrc = "none";
+
         var element = _detailsA11yElement;
         var pattern = capturedPattern;
-        var liveEl = ResolveLiveDetailsElement();
-        // [ACTION诊断] 分支判定：FRESH=用重解析的新鲜 Pattern；MIDDLE=重解析成功但没找到同名 Pattern（静默回退）；STALE=重解析失败（沿用捕获引用）
+        var liveEl = anchorRect is not null ? ResolveLiveDetailsElement(anchorRect.Value, anchorRid) : null;        // [ACTION诊断] 分支判定：FRESH=用重解析的新鲜 Pattern；MIDDLE=重解析到同一元素但无同名 Pattern（提示后沿用捕获引用）；STALE=重解析失败（沿用捕获引用）
         {
             string branch;
             if (liveEl is null) branch = "STALE(重解析失败→沿用捕获引用)";
@@ -1794,8 +1823,8 @@ public partial class MainWindow : Window
                 }
                 catch { /* 诊断日志，读不到矩形不致命 */ }
             }
-            else branch = "MIDDLE(重解析成功但无同名Pattern→静默沿用捕获引用)";
-            UiTreeMonitor.Core.AppLog.Write("ACTION", $"Resolve branch: {branch}");
+            else branch = "MIDDLE(重解析到同一元素但无同名Pattern→提示后沿用捕获引用)";
+            UiTreeMonitor.Core.AppLog.Write("ACTION", $"Resolve branch: {branch} anchor={anchorSrc} rect={anchorRect?.ToString()}");
         }
         if (liveEl is not null && FindPatternByName(liveEl, patternName) is { } freshPattern)
         {
@@ -1805,6 +1834,12 @@ public partial class MainWindow : Window
         else if (liveEl is null)
         {
             TxtStatus.Text = "元素已失效，暂用捕获时的引用；若执行失败请把鼠标移回该元素重新捕获";
+        }
+        else
+        {
+            // MIDDLE：重解析确认了同一元素，但新鲜数据里没有同名 Pattern（如 Edge 网页控件 pattern 集
+            // 随页面状态漂移）。不再静默沿用——给用户可见提示，沿用捕获引用试执行。
+            TxtStatus.Text = $"重解析成功但新鲜数据中无 {patternName}（元素 pattern 集已变化），暂用捕获时的引用执行";
         }
 
         // 打开 Actions 对话框
@@ -1910,13 +1945,13 @@ public partial class MainWindow : Window
     /// <summary>
     /// 重新解析"Details 当前元素"的实时引用。
     /// 背景：鼠标捕获拿到的 A11yElement 由 SelectAction 的 POI context 持有，下一次捕获会替换并清理它，
-    /// 缓存里 A11yElement.Patterns 中的 COM 引用随之失效 —— 之后点 Actions 就会抛
-    /// 0x80131509 / 0x80040201。这里用捕获时的元素矩形中心做 ElementFromPoint 重取，
+    /// 缓存里 A11yElement.Patterns 中的 COM 引用随之失效 —— 之后点 Actions 就会失败
+    /// （0x80040201 元素不可用；历史上也观测过 0x80131509，20261230 改判见 ExplainHResult）。用调用方给的锚点矩形中心做 ElementFromPoint 重取，
     /// 再用 RuntimeId（读不到时用矩形相等）确认是同一条元素，保证拿到新鲜 Pattern。
+    /// 锚点由调用方决定（Details 元素优先，读不到才回落悬停结果——见 PatternAction_Click 内注释）。
     /// </summary>
-    private Axe.Windows.Core.Bases.A11yElement? ResolveLiveDetailsElement()
+    private Axe.Windows.Core.Bases.A11yElement? ResolveLiveDetailsElement(System.Drawing.Rectangle rect, string? anchorRid)
     {
-        if (_lastHoverResult is not { IsValid: true, BoundingRectangle: { } rect }) return null;
         if (rect.Width <= 0 || rect.Height <= 0) return null;
 
         int cx = rect.Left + rect.Width / 2;
@@ -1928,7 +1963,7 @@ public partial class MainWindow : Window
             if (el is null) return null;
 
             var rid = TreeSampler.ReadRuntimeId(el);
-            bool same = !string.IsNullOrEmpty(_lastHoverResult.RuntimeId) && rid == _lastHoverResult.RuntimeId;
+            bool same = !string.IsNullOrEmpty(anchorRid) && rid == anchorRid;
             if (!same)
             {
                 // RuntimeId 读不到（少数 provider）：退回矩形完全相等

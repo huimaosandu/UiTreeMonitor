@@ -92,7 +92,13 @@ public static class PatternActionRunner
     /// <summary>UIA/COM 失败码 → 可操作的中文提示（返回 null 表示没有专门的解释）。</summary>
     private static string? ExplainHResult(int hr) => unchecked((uint)hr) switch
     {
-        0x80131509 => "元素状态已变化：缓存里的 Pattern 引用可能已过期，把鼠标移回该元素重新捕获后再执行",
+        // 0x80131509 = COR_E_INVALIDOPERATION（provider 抛 .NET InvalidOperationException 经 COM 封送）。
+        // 20261230 改判：旧解释"缓存引用过期"被 E5 实验推翻——对新鲜元素（FRESH 分支刚重解析）
+        // 对无滚动条文档 Scroll 一样返回此码，消息"Operation is not valid due to the current state
+        // of the object"。主义=provider 拒绝当前状态下的该操作；引用过期降为次要可能。
+        0x80131509 => "目标元素当前状态下不允许该操作（provider 拒绝，如对无滚动条的页面 Scroll）；" +
+                     "若引用已较旧请重新捕获后再试",
+        0x80004005 => "provider 返回 E_FAIL（未说明原因的通用失败；常见于网页内容控件拒绝该操作或页面未就绪）",
         0x80040201 => "元素已不可用（控件被重建/窗口已关闭），请重新捕获",
         0x80040200 => "该控件当前不支持这个 Pattern 操作",
         0x80070005 => "目标进程拒绝了操作（权限不足，可尝试以管理员身份运行）",

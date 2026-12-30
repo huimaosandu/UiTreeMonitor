@@ -648,3 +648,11 @@
 - **09:49 run**：首步即任务栏像素步——录制时已 pixels-fallback（语义定位属性全空，_elem='Microsoft Edge - 1 个运行窗口 已固定'任务栏按钮），回放 capture_invalid 拒绝（设计如此，Win11 任务栏岛窗身份不可读=已知限制）。
 - **09:54 run（关键）**：前两步过（第 2 步定位跳过+effect probe 记 OK），第 3 步「Invoke 输入搜索词」定位 verified 14 层但 live 元素无 InvokePattern → fail-closed「Pattern 不存在」。**录制侧证据（09:53:53.034）**：`[semantic-probe] click 上溯到可交互祖先: '输入搜索词'(Edit) → '输入搜索词'(Group) InvokePattern.Invoke`——录制时点击搜索框被上溯到 Group 祖先记 Invoke；回放时同路径元素的 InvokePattern 不在（Edge 网页控件 pattern 集不稳定）。这正是 planA 记账里的已知残余"定位 verified 命中但元素无 Pattern"的实锤案例。
 - **候选修法（未拍板不动手）**：回放侧对"录制的语义动作源自真实鼠标点击"的步骤加降级链 Invoke缺失→真实鼠标点击元素矩形中心（区别于 DoDefaultAction 空操作问题）；或录制侧对 Edit 点击不上溯 Group 记 Invoke（焦点点击本不需要 Invoke）。
+
+## 【清挂账】20261230 三项：①重解析锚错位+MIDDLE fail-open ②E_FAIL 中文解释 ③0x80131509 改判
+
+- **①锚点修复**：PatternAction_Click 重解析锚点从 `_lastHoverResult`（悬停结果）改为 **Details 元素自身**（`_detailsA11yElement.BoundingRectangle`+`TreeSampler.ReadRuntimeId`，均兜底 try/catch）；Details 读不到且未锁定（Details==悬停）才回落悬停结果。`ResolveLiveDetailsElement(rect, rid)` 改参数化签名。分支日志带 `anchor=details/hover(回落)/none` 源标记。锁定场景（烧杯/截图拾取）不再解析到悬停的无关元素误标 FRESH。
+- **①MIDDLE 去静默**：重解析到同一元素但无同名 Pattern 时，状态栏提示「重解析成功但新鲜数据中无 {patternName}（元素 pattern 集已变化），暂用捕获时的引用执行」——与 STALE 同等可见性，不再静默 fail-open。
+- **②**：ExplainHResult 补 0x80004005 E_FAIL 中文解释（provider 未说明原因的通用失败，常见于网页控件拒绝/页面未就绪）。
+- **③改判定案**：0x80131509 = COR_E_INVALIDOPERATION（provider 抛 .NET InvalidOperationException 经 COM 封送）。证据：E5 对照实验中 FRESH 分支刚重解析的新鲜元素对无滚动条文档 Scroll 返回此码（消息"Operation is not valid due to the current state of the object"）——"缓存引用过期"旧解释被推翻（新鲜引用同样返回）。新提示以"当前状态不允许该操作"为主、引用过期降为次要可能；引用失效的主标记改口 0x80040201。两处旧注释同步改口径。
+- **测试记录**：Debug EXIT=0；402/402 绿；publish EXIT=0（10:12 exe，pid 496）。悬停→Actions 的 anchor 标记实机核验被用户侧鼠标活动打断（不抢前台）；锚点机制在未锁定场景行为与原路径等价（同一 rect 源），锁定场景留待用户真实烧杯/截图流程验证（分支行 anchor= 即证据）。
