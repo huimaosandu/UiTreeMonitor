@@ -1477,19 +1477,28 @@ public partial class RecordingPanel : UserControl
     {
         var (hwnd, title, l, t, w, h) = window ?? PixelRouteWin32.WindowAtPoint(input.X, input.Y);
         var spec = "";
+        var anchored = false;
         if (hwnd != IntPtr.Zero)
         {
             var wl = SpecResolver.ReadWindowIdentity(hwnd);
             var enc = wl is null ? "" : PathIdentity.EncodeLayer(wl);
             if (PathIdentity.LayerHasAnchor(enc))
+            {
                 spec = $"spec:v3|route=pixels|title={Uri.EscapeDataString(title)}|sig={enc}|winrect={l},{t},{w},{h}|at={input.X - l},{input.Y - t}";
+                anchored = true;
+            }
             else
-                AppLog.Write("RECORD", $"pixels 捕获：窗口「{title}」身份读不出或无锚（sig={enc}），不录像素步（确定性唯一，宁缺毋猜）");
+                // 20261230 拍板：窗口锚读不出（副屏任务栏等无名岛窗）不再拒录，退化为绝对坐标像素步
+                AppLog.Write("RECORD", $"pixels 捕获：窗口「{title}」身份读不出或无锚（sig={enc}），退化绝对坐标像素步（回放盲点，拍板：宁盲点不拒跑）");
         }
+        else
+            AppLog.Write("RECORD", $"pixels 捕获：落点 ({input.X},{input.Y}) 没有顶层窗口，退化绝对坐标像素步");
+        if (!anchored)
+            spec = PixelRoute.BuildAbsSpec(input.X, input.Y);
         return new ActionRecord
         {
             Timestamp = input.Timestamp,
-            ElementName = spec != "" ? $"(pixels·「{title}」)" : "(pixels·窗口身份不可读)",
+            ElementName = anchored ? $"(pixels·「{title}」)" : "(pixels·绝对坐标·无窗口锚)",
             ElementPath = spec,
             PatternName = PixelRoute.ClickPattern,
             MethodName = rightClick ? InputSimulator.RightClickMethod : "Click", // 回放端按 MethodName 分流左右键

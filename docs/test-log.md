@@ -663,3 +663,11 @@
 - **根因（置信度：高，E3+日志实锤）**：昨天 3b30de0 方案A把 `PixelRouteWin32.FindTopWindowsBySig` 的窗口层判据整体切到 `WindowIdentityPassed`（标题失配放行）。structure 路线成立（下层元素层提供唯一性），但 **pixels 步只有窗口层一层身份**——所有顶层窗口 type/autoId 全一样（Window/空），标题一降级 → 53 个窗口全部 Passed → ambiguous 拒跑。候选清单里有目标窗口没错，错在判据失去区分力。
 - **修法**：两级匹配。①标题哈希全等（strict）优先——pixels 窗口层唯一区分段；②strict 无命中（标题真变）才方案A降级（type/autoId 锚+记账），降级命中用 spec 录制标题字符串收窄。两级都多命中仍 ambiguous 拒跑（"多开=不猜"拍板不变）。ReplayClick 与 pixels 触发器两个调用点同函数同修。
 - **测试记录**：新增 PixelWindowMatchTests 3 条（真实桌面往返）：strict 精确找回真窗、降级+标题收窄找回真窗、无线索时降级放行仍工作。全量 412/412 绿；publish EXIT=0（10:36 exe，pid 15236）。用户实测路径：重跑 '面板回放'，pixels 步应过（标题未变走 strict；Notepad 改动致 '*' 前缀变化走降级+收窄，日志有记账行）。
+
+## 【拍板落地】20261230 像素步窗口锚失败→退化为绝对坐标盲点（用户拍板：宁盲点不拒跑）
+
+- **背景**：用户录任务栏点击被拒录（capture_invalid）。归因：点击点 (2739,1051) 实测落在**副屏任务栏**（Shell_SecondaryTrayWnd，UIA 窗口层 Name/AutoId 全空，sig=7v）——主屏任务栏（Shell_TrayWnd，UIA Name='任务栏'）有锚能正常录。用户拍板：窗口锚失败→完全退化纯像素位置点击（推翻 20261222"宁缺毋猜"在该场景的适用）。
+- **改了什么**：①录制端 MakePixelsRecord：窗口锚门失败不再落空 spec 不可执行记录，改落 `spec:v3|route=pixels-abs|at_abs=x,y`（BuildAbsSpec），ElementName 标"(pixels·绝对坐标·无窗口锚)"；②回放端 PixelRoute.ReplayClick：识别 AbsRouteTag → ReplayAbsClick——SendInput 屏幕绝对坐标盲点，落点下方现状只记日志不拦截；③旧版空 spec 记录（数据里无坐标，无法恢复）保持 capture_invalid 并提示重录；④监控步（截图源）必须认窗，保持 fail-closed 不动。
+- **测试记录**：新增 PixelRouteAbsSpecTests 5 例（编解码往返/非法格式/负坐标）→ 409/409 绿；publish EXIT=0（10:35 exe）；实机端到端——录制中真点副屏任务栏 Edge 图标 → 日志 `退化绝对坐标像素步`（10:36:09.883）→ 停止录制 → 全部回放 → `PixelRoute: 绝对坐标盲点 (2739,1051)，落点下方 根窗「」（只记录不拦截）`→ `点击 (2739,1051) OK（绝对坐标，无窗口锚）`→ `Action step OK ... Succeeded`（10:36:25.9）。此前必 capture_invalid 的同场景现已录上并回放成功。
+- **风险声明**：绝对坐标步盲点不校验落点（分辨率/任务栏位置变化会点错位置）——用户知情拍板的取舍；步骤名带"无窗口锚"标记可辨识。旧任务里的存量空 spec 像素步需删除该步或重录。
+- **附带观测（未定位）**：回放完成后 ~30s 旧实例（25236）静默退出（零 WER、日志干净收尾），uamcp owned 看护自动拉起新实例（15236）——原因未定位，与回放逻辑的因果未证实；再遇抓现场。
