@@ -45,16 +45,27 @@ public static class PixelRouteChecks
         return (true, $"尺寸相符（录制 {recW}x{recH}，当前 {curW}x{curH}）");
     }
 
-    /// <summary>候选窗判定（拍板：多候选=停止运行+日志提醒，绝不按 rect 相似度猜一个）。
+    /// <summary>候选窗判定（20261230 二次拍板：定位失败不再拒跑——找不到/多候选由回放端
+    /// 降级为录制时绝对坐标盲点，见 ShouldDegradeToBlind；这里只产出错误码供降级决策）。
     /// label = sig[0] 身份串（报错展示用）。返回错误码（null=唯一命中）+ 给用户的说明。</summary>
     public static (string? ErrorCode, string Message) CheckCandidates(int count, string label)
     {
         if (count <= 0)
-            return ("window_not_found", $"[window_not_found] 找不到身份相符的窗口（sig[0]={label}）——请确认目标窗口已打开，且窗口身份与录制时一致");
+            return ("window_not_found", $"[window_not_found] 找不到身份相符的窗口（sig[0]={label}）");
         if (count > 1)
-            return ("window_ambiguous", $"[window_ambiguous] 身份相符的窗口有 {count} 个（sig[0]={label}，多开或同款窗），停止运行——候选清单见日志，请关闭多余窗口后重跑");
+            return ("window_ambiguous", $"[window_ambiguous] 身份相符的窗口有 {count} 个（sig[0]={label}，多开或同款窗）——按录制时坐标盲点降级");
         return (null, "唯一窗口命中");
     }
+
+    /// <summary>窗口定位失败（找不到/多候选）→ 降级为录制时绝对坐标盲点（20261230 拍板
+    /// "宁盲点不拒跑"延伸到回放端：像素步本质是"点这个位置"，窗口锚只为让位置跟随窗口；
+    /// 锚失效时退回录制位置并记账）。尺寸偏差/最小化/遮挡不降级——那些说明环境根本变了
+    /// 或目标已锁定但被盖住，盲点大概率点错对象，仍 fail-closed。</summary>
+    public static bool ShouldDegradeToBlind(string? errorCode) =>
+        errorCode is "window_not_found" or "window_ambiguous";
+
+    /// <summary>降级盲点坐标 = 录制时窗口左上角 + 录制时相对偏移（屏幕绝对坐标）。</summary>
+    public static (int X, int Y) RecordedAbsPoint(SpecFields f) => (f.WinLeft + f.AtX, f.WinTop + f.AtY);
 
     /// <summary>动作点 → 当前屏幕物理坐标（相对偏移 = 录制时动作点距窗口左上角的像素距离；
     /// 窗口挪动合法因此左上角取**当前**值；尺寸偏差已由 CheckWindowSize 挡住大面积布局漂移）。</summary>
@@ -189,7 +200,8 @@ public static class PixelRouteWin32
     ///   ②精确无命中（标题真变了）才走方案A降级（仅 type/autoId 锚放行+记账），降级命中再用
     ///   titleClue（spec 录制标题字符串）收窄。20261229 曾把本函数判据整体切到 WindowIdentityPassed——
     ///   所有顶层窗口 type/autoId 全一样（Window/空），标题一降级 N 个窗全"相符"→ pixels 步必
-    ///   window_ambiguous（实测 53 候选）。两级都多命中仍由调用方 ambiguous 拒跑（多开=不猜）。</summary>
+    ///   window_ambiguous（实测 53 候选）。降级命中仍交给调用方（20261230 二次拍板：定位失败
+    ///   不拒跑，按录制坐标盲点降级，见 PixelRouteChecks.ShouldDegradeToBlind）。</summary>
     public static List<IntPtr> FindTopWindowsBySig(string sig0, string? titleClue = null, Action<string>? log = null)
     {
         if (string.IsNullOrEmpty(sig0) || sig0 == "-") return new List<IntPtr>();
@@ -338,27 +350,32 @@ public static class PixelRoute
         return null;
     }
 
+    /// <summary>盲点点击核心（abs 步与锚失败降级共用）：落点下方现状只记日志不拦截
+    /// （20261230 拍板：宁盲点不拒跑）。</summary>
+    private static ActionResult BlindClick(int x, int y, string methodName, Action<string> Say, string why)
+    {
+        var hitRoot = PixelRouteWin32.RootWindowAtPoint(x, y);
+        var under = hitRoot == IntPtr.Zero ? "该位置没有窗口" : $"根窗「{PixelRouteWin32.GetTitle(hitRoot)}」";
+        Say($"PixelRoute: 盲点 ({x},{y})（{why}），落点下方 {under}（只记录不拦截）");
+        try
+        {
+            InputSimulator.MouseClick(x, y, methodName == InputSimulator.RightClickMethod);
+            Say($"PixelRoute: 点击 ({x},{y}) OK（盲点：{why}）");
+            return new ActionResult { Success = true, ReturnValue = $"pixels 盲点点击 ({x},{y})（{why}）" };
+        }
+        catch (Exception ex)
+        {
+            return new ActionResult { Success = false, Error = $"[send_failed] SendInput 失败: {ex.Message}" };
+        }
+    }
+
     /// <summary>绝对坐标像素点击（盲点通道）：无锚可认，直接按屏幕绝对坐标 SendInput。</summary>
     private static ActionResult ReplayAbsClick(string spec, string methodName, Action<string> Say)
     {
         var pt = TryParseAbsSpec(spec);
         if (pt is null)
             return new ActionResult { Success = false, Error = "[capture_invalid] 绝对坐标像素步 spec 缺 at_abs 或格式坏——请重录该步" };
-        var (x, y) = pt.Value;
-        // 落点下方现状只记日志不拦截（拍板：完全退化，宁可盲点不拒跑）
-        var hitRoot = PixelRouteWin32.RootWindowAtPoint(x, y);
-        var under = hitRoot == IntPtr.Zero ? "该位置没有窗口" : $"根窗「{PixelRouteWin32.GetTitle(hitRoot)}」";
-        Say($"PixelRoute: 绝对坐标盲点 ({x},{y})，落点下方 {under}（只记录不拦截）");
-        try
-        {
-            InputSimulator.MouseClick(x, y, methodName == InputSimulator.RightClickMethod);
-            Say($"PixelRoute: 点击 ({x},{y}) OK（绝对坐标，无窗口锚）");
-            return new ActionResult { Success = true, ReturnValue = $"pixels 绝对坐标点击 ({x},{y})" };
-        }
-        catch (Exception ex)
-        {
-            return new ActionResult { Success = false, Error = $"[send_failed] SendInput 失败: {ex.Message}" };
-        }
+        return BlindClick(pt.Value.X, pt.Value.Y, methodName, Say, "绝对坐标，无窗口锚");
     }
 
     /// <summary>执行一条 pixels 点击：锚点→尺寸→最小化→前台化→遮挡→物理点击，逐层 fail-closed。</summary>
@@ -395,7 +412,14 @@ public static class PixelRoute
             foreach (var c in candidates)
                 Say($"PixelRoute:   候选 hwnd={c} title=\"{PixelRouteWin32.GetTitle(c)}\"");
         if (errCode is not null)
-            return new ActionResult { Success = false, Error = candMsg };
+        {
+            // 回放端降级（20261230 拍板延伸）：窗口定位失败（找不到/多候选）不拒跑，
+            // 按录制时窗口位置+相对偏移盲点；其余失败码（尺寸/最小化/遮挡）仍 fail-closed
+            if (!PixelRouteChecks.ShouldDegradeToBlind(errCode))
+                return new ActionResult { Success = false, Error = candMsg };
+            var (dx, dy) = PixelRouteChecks.RecordedAbsPoint(f);
+            return BlindClick(dx, dy, methodName, Say, $"窗口锚定位失败 {errCode}，按录制时绝对坐标");
+        }
         var hwnd = candidates[0];
 
         // ② 最小化（PrintWindow/点击都需要窗口可见）

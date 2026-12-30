@@ -45,4 +45,27 @@ public class PixelRouteAbsSpecTests
         Assert.Equal(-100, pt!.Value.X);
         Assert.Equal(500, pt!.Value.Y);
     }
+
+    [Fact]
+    public void ShouldDegradeToBlind_LocatingFailuresOnly()
+    {
+        // 20261230 二次拍板：窗口定位失败降级盲点；尺寸/遮挡/最小化仍 fail-closed
+        Assert.True(PixelRouteChecks.ShouldDegradeToBlind("window_not_found"));
+        Assert.True(PixelRouteChecks.ShouldDegradeToBlind("window_ambiguous"));
+        Assert.False(PixelRouteChecks.ShouldDegradeToBlind("window_occluded"));
+        Assert.False(PixelRouteChecks.ShouldDegradeToBlind("anchor_drifted"));
+        Assert.False(PixelRouteChecks.ShouldDegradeToBlind(null));
+    }
+
+    [Fact]
+    public void RecordedAbsPoint_WinRectPlusOffset()
+    {
+        // 降级盲点 = 录制时窗口左上角 + 录制时相对偏移
+        var f = new SpecFields
+        {
+            HasWinRect = true, WinLeft = 100, WinTop = 200, WinWidth = 800, WinHeight = 600,
+            HasAt = true, AtX = 30, AtY = 40,
+        };
+        Assert.Equal((130, 240), PixelRouteChecks.RecordedAbsPoint(f));
+    }
 }
