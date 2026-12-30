@@ -108,14 +108,15 @@ public partial class MainWindow : Window
     /// <summary>录制任务列表行（绑定 RecTaskList；Runner 为空=未启动）。</summary>
     public sealed class RecTaskEntry
     {
-        public required string Name { get; init; }
-        public required Core.Models.RecordingTask Task { get; init; }
-        public string SourceFile { get; init; } = "";
+        // Name/Task/SourceFile/StepCount 可写：面板保存任务后列表条目原位换新副本（OnPanelTaskSaved，20261230）
+        public required string Name { get; set; }
+        public required Core.Models.RecordingTask Task { get; set; }
+        public string SourceFile { get; set; } = "";
         public Core.Tasks.RecordingTaskRunner? Runner { get; set; }
         public string StateText { get; set; } = "未启动";
         public string CurrentStep { get; set; } = "";
         public string Progress { get; set; } = "-";
-        public int StepCount { get; init; }
+        public int StepCount { get; set; }
         public string StartedText { get; set; } = "";
         /// <summary>全局热键组合键文本（空=未设置；显示在"快捷键"列）。</summary>
         public string Hotkey { get; set; } = "";
@@ -339,9 +340,26 @@ public partial class MainWindow : Window
     private void InitRecordingTaskList()
     {
         RecTaskList.ItemsSource = _recTaskEntries;
+        // 录制回放页保存任务 → 列表里同任务换新副本（20261230 需求：跑的就是最新脚本，
+        // 旧流程"改完先移除再重新添加"作废；运行中的 Runner 持有自己的旧引用不受影响，下次启动用新版）
+        RecordingPanel.TaskSaved += OnPanelTaskSaved;
         _recTaskTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _recTaskTimer.Tick += (_, _) => RefreshRecTaskStates();
         _recTaskTimer.Start();
+    }
+
+    /// <summary>录制回放页落盘任务 → 同步刷新任务管理列表条目（按 Id 认亲，改名后 Id 不变；
+    /// 列表未加载该任务则无事可做）。</summary>
+    private void OnPanelTaskSaved(Core.Models.RecordingTask task, string file)
+    {
+        var entry = _recTaskEntries.FirstOrDefault(x => x.Task.Id == task.Id);
+        if (entry is null) return;
+        entry.Task = task;
+        entry.Name = task.Name;
+        entry.SourceFile = file;
+        entry.StepCount = task.Steps.Count;
+        RecTaskList.Items.Refresh();
+        Log($"RecTask synced from panel: '{task.Name}' ({task.Steps.Count} steps) ← {file}");
     }
 
     private void RefreshRecTaskStates()
@@ -599,21 +617,21 @@ public partial class MainWindow : Window
             TxtStatus.Text = "编辑录制任务：请先单击任务行选中，再双击进入录制回放页";
             return;
         }
-        // ★ 运行中不进编辑：Runner 正遍历 entry.Task，编辑本身动的是从文件重新载入的副本（不竞争），
-        //   但保存后列表里的 entry.Task 就成了旧版——重启任务会静默跑旧步骤，这个坑直接关死
+        // ★ 运行中不进编辑：Runner 正遍历 entry.Task 的副本，编辑期间保存会把列表条目换成新副本
+        //   （OnPanelTaskSaved），运行中的 Runner 不受影响但状态行与实际内容错位——直接关死这个窗口
         if (entry.Runner is not null
             && entry.Runner.Snapshot.State is Core.Tasks.RecTaskRunState.Running
                 or Core.Tasks.RecTaskRunState.WaitingTimer
                 or Core.Tasks.RecTaskRunState.WaitingTrigger)
         {
-            TxtStatus.Text = $"任务 '{entry.Name}' 运行中：先停止再双击编辑（保存后列表才是新版）";
+            TxtStatus.Text = $"任务 '{entry.Name}' 运行中：先停止再双击编辑（避免运行状态与编辑内容错位）";
             return;
         }
         // 先载入成功再切页：载入失败（文件丢失/损坏）不把用户丢进空面板
         if (RecordingPanel.OpenTaskFile(entry.SourceFile))
         {
             MainTabs.SelectedItem = TabRecording;
-            TxtStatus.Text = $"编辑任务 '{entry.Name}'：改完点「保存当前任务」（写回 RecordingTasks\\）— 启动前请先移除再重新添加以刷新列表";
+            TxtStatus.Text = $"编辑任务 '{entry.Name}'：改完点「保存任务」（写回 RecordingTasks\\，列表自动同步最新脚本）";
         }
     }
 

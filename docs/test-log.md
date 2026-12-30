@@ -690,3 +690,12 @@
 - **实机 E2E**（新实例 pid 41668，录制 Notepad 真实键入 → 全部回放）：录制日志 `AppendRecord merge[uia Value Changed]: ValuePattern.SetValue(事件通道E2E123)`（键入连发合并正常）；回放日志多次 `ResolveBySpec: path+sig verified（3 层）→ 写后回读：Value='事件通道E2E123' ✓ → Action step OK → 成功`，全程无 "spec 格式过期"。日志：20261230_110338.log。
 - **E2E 过程留痕**：uamcp type_text 走 ValuePattern 程序化写入**不过输入钩子**，被录制端输入锚守卫丢弃（`丢弃无输入锚事件…距上次用户输入 3419ms > 1500ms`）——E2E 必须用真实键击（点击落焦+SendKeys），程序化写入验证不了录制。
 - **残留与告知**：①用户旧任务（含'面板回放' 10:58 版）里的 v1 键入步是死步，需删除该步重录（新版录制自动产 v3）；重录后回放 SetValue 会把目标内容覆盖为录制值。②BuildReplayableSpec 记忆化仅单槽（最近一个 (pid,rid)）——事件通道同一时刻只挂一个目标窗，够用。③构建失败空步的回放失败提示文案指向"改用鼠标通道录制"，尚未做事件通道重试构建。
+
+## 【新功能】20261230 保存任务→任务管理列表同步刷新 + 右上角"已保存/未保存"状态（用户需求两项）
+
+- **需求**：①录制回放页保存任务后，任务管理列表里已加载的同任务同步刷新（跑最新脚本，不再"移除再重新添加"）；②已保存的脚本被修改后要有可见状态——用户拍板：**右上角独立显示"已保存/未保存"**（初版挂任务名后的方案被叫停改版）。
+- **实现**：①`RecordingPanel.TaskSaved` 事件（创建/保存/改名成功发脱离副本+落盘路径）→ MainWindow.OnPanelTaskSaved 按 Id 认亲原位换 entry.Task/Name/SourceFile/StepCount（RecTaskEntry 四属性 init→set）；②Core 加 `RecordingTask.SnapshotForDirtyCheck`（仅 Name+Variables+Steps 内容快照，不含 Id/时间戳）——落盘时存基线 `_savedJson`，RefreshTree 每次重评；③右上角 TxtSaveState（绿=已保存/橙=未保存）；④任务名点击改名补 `_currentTask.Steps = CloneSteps(_steps)`（顺手修缺陷：改名原本写 Steps 原列表，改结构后直接改名会落旧步骤）。
+- **语义边界**：开始录制主动脱离已打开任务（`_currentTask=null`，"保存为新任务"语义）——录制不是"修改已存脚本"的路径，未保存状态只由右键编辑/变量表改动触发；运行中的 Runner 持有自己的旧引用不受同步影响，下次启动用新副本。
+- **测试记录**：TaskDirtySnapshotTests 4 例（快照稳定性/原位改步骤/改名与变量表/列表级插入）→ 全量 421/421 绿；publish EXIT=0。**留痕：App 层编译错误（RecTaskEntry init-only CS8852）在 Debug dotnet test 全绿后才于 Release publish 暴露——App 不在测试工程引用链里，publish 是唯一全量编译门，App 改动必须 publish 验编译**。
+- **实机 E2E**（用户实测 + 日志回执 20261230_160459.log）：双击'测试任务1'（3 步）→ 插入步骤保存 → `RecTask synced from panel: '测试任务1' (4 steps)`（16:05:40）→ 删一步再保存 → `synced (3 steps)`（16:05:44）——列表步骤数随保存实时刷新，用户确认测试 OK。右上角指示器由打开即基线（已保存）→编辑（未保存）→保存（已保存）驱动。
+- **分级结论**：对照 charter 无条目变假话；对照 architecture 无契约字段变化（UI 层事件 + Core 只增只读快照函数），L3 本层完成。

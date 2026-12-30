@@ -622,6 +622,13 @@ public sealed class RecordingTask
     public List<StepNode> Steps { get; set; } = new();
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOpts);
+
+    /// <summary>任务内容快照（仅 Name+Variables+Steps，"（未保存）"脏检查的比对基准）。
+    /// 刻意不含 Id/时间戳/Mode——落盘元数据变化不代表脚本内容变化；步骤传编辑中的列表而非
+    /// Steps 属性（面板保存前编辑的是独立 _steps，保存后才回写 Steps）。</summary>
+    public static string SnapshotForDirtyCheck(string name, IReadOnlyList<TaskVariable> variables, IReadOnlyList<StepNode> steps) =>
+        JsonSerializer.Serialize(new { name, variables, steps }, JsonOpts);
+
     public static RecordingTask? FromJson(string json)
     {
         try { return JsonSerializer.Deserialize<RecordingTask>(json, JsonOpts); }

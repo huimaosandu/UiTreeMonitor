@@ -41,6 +41,8 @@ public partial class RecordingPanel : UserControl
     private ActionScript _script = new();          // 旧格式兼容（导出 JSON 用；树形 _steps 为主数据）
     private readonly List<StepNode> _steps = new(); // ★ 步骤树（action/loop/delay/timer/trigger，可嵌套）
     private RecordingTask? _currentTask;            // 当前打开的录制任务（保存任务按钮用）
+    /// <summary>落盘时的内容快照（SnapshotForDirtyCheck）——之后每次刷新比对，驱动标题"（未保存）"标记。</summary>
+    private string _savedJson = "";
     private bool _isRecording;
     private bool _isAutoMode;           // true=自动(输入钩子+可选UIA事件), false=手动(Actions执行)
     private int _stepIndex = -1;
@@ -54,6 +56,11 @@ public partial class RecordingPanel : UserControl
     private StepNode? _insertAnchor;    // "插入动作"录制锚点：新录动作依次插到该节点之后（null=根级末尾追加）
     private StepNode? _lastAppendedNode; // 录制链路上最后追加/合并的动作节点（merge 判定与锚点插入用）
     private RecordingTaskRunner? _playRunner; // 面板内"全部回放"的执行器（可停止）
+
+    /// <summary>任务已落盘（创建/保存/改名成功）→ 任务管理列表同步刷新（20261230 用户需求：
+    /// 列表里已加载的同任务直接换新副本，跑的就是最新脚本，不再"移除再重新添加"）。
+    /// 参数为脱离面板编辑状态的副本 + 落盘文件路径。</summary>
+    internal event Action<RecordingTask, string>? TaskSaved;
     private EventListenerCore? _autoListener; // UIA 事件监听器（设置开启时）
     private InputHookCore? _inputHook;        // 低级输入钩子（默认：鼠标左右键+键盘）
     private int _listenerPid;           // 当前监听器锁定/瞄准的进程（0=自由模式：全桌面+排除自己）
@@ -2105,8 +2112,9 @@ public partial class RecordingPanel : UserControl
 
     // ==== 录制任务（JSON 存于程序目录 RecordingTasks\） ====
 
-    /// <summary>标题行任务名显示：已打开/已保存的任务显名称（蓝色），未保存（新录制/清空/未打开）显"⚠未保存"（橙色）。
-    /// 全名放 ToolTip（超 360px 省略时悬停可见）。</summary>
+    /// <summary>标题行任务名 + 右上角保存状态（20261230 用户拍板：状态放右上角独立显示，不挂名字后）。
+    /// 名字：已打开任务显名称（蓝色），未打开显"⚠未保存"（橙色）；右上角：与落盘内容一致="已保存"（绿），
+    /// 未打开或有改动="未保存"（橙）。全名放 ToolTip（超 360px 省略时悬停可见）。</summary>
     private void RefreshTaskTitle()
     {
         if (_currentTask is null)
@@ -2115,6 +2123,7 @@ public partial class RecordingPanel : UserControl
             TxtTaskName.Foreground = new System.Windows.Media.SolidColorBrush(
                 System.Windows.Media.Color.FromRgb(0xD9, 0x77, 0x06)); // 橙：提醒还未落盘
             TxtTaskName.ToolTip = "当前尚未保存为任务（点击可命名并保存）";
+            SetSaveState(false);
         }
         else
         {
@@ -2122,7 +2131,53 @@ public partial class RecordingPanel : UserControl
             TxtTaskName.Foreground = new System.Windows.Media.SolidColorBrush(
                 System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB)); // 蓝：已落盘任务
             TxtTaskName.ToolTip = $"{_currentTask.Name}（点击可改名）";
+            // 基线缺失（尚未走过 MarkSaved 的异常态）按已保存处理：宁可漏标也不误标
+            var dirty = _savedJson.Length > 0
+                && _savedJson != RecordingTask.SnapshotForDirtyCheck(_currentTask.Name, _currentTask.Variables, _steps);
+            SetSaveState(!dirty);
         }
+    }
+
+    /// <summary>右上角保存状态（绿=已保存与落盘一致 / 橙=未保存）。</summary>
+    private void SetSaveState(bool saved)
+    {
+        TxtSaveState.Text = saved ? "已保存" : "未保存";
+        TxtSaveState.Foreground = new System.Windows.Media.SolidColorBrush(saved
+            ? System.Windows.Media.Color.FromRgb(0x16, 0xA3, 0x4A)   // 绿：与落盘一致
+            : System.Windows.Media.Color.FromRgb(0xD9, 0x77, 0x06)); // 橙：有未落盘的改动
+        TxtSaveState.ToolTip = saved ? "当前内容与落盘版本一致" : "有未保存的修改——点「保存任务」落盘";
+    }
+
+    /// <summary>落盘成功后记录内容快照并刷新标题（"（未保存）"标记归零）。</summary>
+    private void MarkSaved()
+    {
+        _savedJson = _currentTask is null
+            ? ""
+            : RecordingTask.SnapshotForDirtyCheck(_currentTask.Name, _currentTask.Variables, _steps);
+        RefreshTaskTitle();
+    }
+
+    /// <summary>当前任务的脱离副本（任务管理列表同步用）：Steps 取编辑中的 _steps 快照，
+    /// 不共享任何可变对象——面板后续编辑/改名不会泄漏进列表条目。</summary>
+    private RecordingTask BuildTaskSnapshot() => _currentTask is null
+        ? throw new InvalidOperationException("无打开任务可快照")
+        : new RecordingTask
+        {
+            Id = _currentTask.Id,
+            Name = _currentTask.Name,
+            CreatedAt = _currentTask.CreatedAt,
+            UpdatedAt = _currentTask.UpdatedAt,
+            Mode = _currentTask.Mode,
+            Variables = CloneVariables(_currentTask.Variables),
+            Steps = CloneSteps(_steps),
+        };
+
+    /// <summary>落盘成功后的共同收尾：快照基线归零 + 通知任务管理列表同步（需求①）。</summary>
+    private void FinishSave(string file)
+    {
+        MarkSaved();
+        RefreshUI();
+        TaskSaved?.Invoke(BuildTaskSnapshot(), file);
     }
 
     /// <summary>点击标题行任务名：未保存 → 走"保存为新任务"（命名即落盘）；已保存 → 弹窗改名。
@@ -2148,11 +2203,11 @@ public partial class RecordingPanel : UserControl
         try
         {
             _currentTask.Name = newName;
+            _currentTask.Steps = CloneSteps(_steps); // 改名即保存：写入编辑中的步骤树（旧版写 Steps 原列表，改结构后改名会落旧步骤）
             System.IO.File.WriteAllText(newFile, _currentTask.ToJson());
             if (System.IO.File.Exists(oldFile))
                 System.IO.File.Delete(oldFile); // 改名语义：旧文件随改名移除，不留幽灵条目
-            RefreshTaskTitle();
-            RefreshUI();
+            FinishSave(newFile);
             TxtStatus.Text = $"✓ 已改名 '{newName}' → {newFile}";
             AppLog.Write("RECORD", $"RecordingTask renamed '{newName}' ({oldFile} → {newFile})");
         }
@@ -2198,9 +2253,9 @@ public partial class RecordingPanel : UserControl
             var file = System.IO.Path.Combine(TaskDir, SafeFileName(task.Name) + ".json");
             System.IO.File.WriteAllText(file, task.ToJson());
             _currentTask = task;
-            RefreshTaskTitle();
             RefreshUI();
             RefreshTree();
+            FinishSave(file);
             TxtStatus.Text = $"✓ 已创建录制任务 '{task.Name}' → {file}";
             AppLog.Write("RECORD", $"RecordingTask created: '{task.Name}' ({_steps.Count} steps) → {file}");
         }
@@ -2240,7 +2295,7 @@ public partial class RecordingPanel : UserControl
             _steps.AddRange(task.Steps);
             _stepIndex = -1;
             RefreshTree();
-            RefreshTaskTitle();
+            MarkSaved(); // 打开即基线：此刻内容视为已落盘（需求②"未保存"标记的比对基准）
             RefreshUI();
             TxtStatus.Text = $"已打开任务 '{task.Name}'（{task.Steps.Count} 个顶层步骤）— 可右键编辑，保存写回 RecordingTasks\\{SafeFileName(task.Name)}.json";
             AppLog.Write("RECORD", $"RecordingTask opened: '{task.Name}' ({task.Steps.Count} top steps) ← {path}");
@@ -2271,7 +2326,7 @@ public partial class RecordingPanel : UserControl
         {
             System.IO.File.WriteAllText(file, task.ToJson());
             RefreshTree();
-            RefreshTaskTitle();
+            FinishSave(file);
             TxtStatus.Text = $"✓ 任务 '{task.Name}' 已保存 → {file}";
         }
         catch (Exception ex) { TxtStatus.Text = $"✗ 保存失败: {ex.Message}"; }
@@ -2484,6 +2539,7 @@ public partial class RecordingPanel : UserControl
     {
         _vmById.Clear();
         TvSteps.ItemsSource = BuildVmListWithMarks(_steps, "");
+        if (_currentTask is not null) RefreshTaskTitle(); // 步骤树一动即重评"（未保存）"标记（20261230 需求②）
     }
 
     /// <summary>构建步骤行 VM：层级序号（1 / 1.1 / 1.1.1）+ 还原执行标记。</summary>

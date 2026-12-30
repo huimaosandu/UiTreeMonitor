@@ -62,32 +62,39 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 标题 + 录制模式（自动在前） + 录制控制 -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-            <!-- 当前任务名：点击可改名（未保存=命名保存为新任务）；超过 360px 省略号，悬停看全名 -->
-            <TextBlock x:Name="TxtTaskName" Text="任务：⚠未保存" VerticalAlignment="Center"
-                       FontWeight="Bold" FontSize="13" Foreground="#D97706" Cursor="Hand"
-                       MaxWidth="360" TextTrimming="CharacterEllipsis"
-                       MouseLeftButtonUp="TxtTaskName_Click"
-                       ToolTip="当前录制任务名（点击可改名/命名保存）"/>
+        <!-- 标题 + 录制模式（自动在前） + 录制控制 + 右上角保存状态 -->
+        <Grid Grid.Row="0" Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal">
+                <!-- 当前任务名：点击可改名（未保存=命名保存为新任务）；超过 360px 省略号，悬停看全名 -->
+                <TextBlock x:Name="TxtTaskName" Text="任务：⚠未保存" VerticalAlignment="Center"
+                           FontWeight="Bold" FontSize="13" Foreground="#D97706" Cursor="Hand"
+                           MaxWidth="360" TextTrimming="CharacterEllipsis"
+                           MouseLeftButtonUp="TxtTaskName_Click"
+                           ToolTip="当前录制任务名（点击可改名/命名保存）"/>
 
-            <!-- 录制模式切换（★录制中也可切换：手动=只录 Actions 对话框操作；自动=事件/输入捕获，按设置的录制模式） -->
-            <Border BorderBrush="#CCCCCC" BorderThickness="1" CornerRadius="3" Margin="12,0,0,0" Padding="2">
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton x:Name="RbModeAuto" Content="自动" GroupName="RecordMode" IsChecked="True"
-                                 ToolTip="自动模式：按设置的录制模式（UIA 语义 / 鼠标键盘）自动捕获操作；录制中可随时切换"
-                                 VerticalAlignment="Center" FontSize="11"/>
-                    <RadioButton x:Name="RbModeManual" Content="手动" GroupName="RecordMode"
-                                 ToolTip="手动模式：执行 Actions 对话框中的操作时记录"
-                                 Margin="8,0,4,0" VerticalAlignment="Center" FontSize="11"/>
-                </StackPanel>
-            </Border>
+                <!-- 录制模式切换（★录制中也可切换：手动=只录 Actions 对话框操作；自动=事件/输入捕获，按设置的录制模式） -->
+                <Border BorderBrush="#CCCCCC" BorderThickness="1" CornerRadius="3" Margin="12,0,0,0" Padding="2">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="RbModeAuto" Content="自动" GroupName="RecordMode" IsChecked="True"
+                                     ToolTip="自动模式：按设置的录制模式（UIA 语义 / 鼠标键盘）自动捕获操作；录制中可随时切换"
+                                     VerticalAlignment="Center" FontSize="11"/>
+                        <RadioButton x:Name="RbModeManual" Content="手动" GroupName="RecordMode"
+                                     ToolTip="手动模式：执行 Actions 对话框中的操作时记录"
+                                     Margin="8,0,4,0" VerticalAlignment="Center" FontSize="11"/>
+                    </StackPanel>
+                </Border>
 
-            <Button x:Name="BtnToggleRecord" Content="● 开始录制" Margin="8,0,0,0" Padding="8,3"
-                    Click="BtnToggleRecord_Click" ToolTip="开始/停止录制"/>
-            <Button x:Name="BtnClearRecord" Content="清空" Margin="4,0,0,0" Padding="8,3"
-                    Click="BtnClearRecord_Click" IsEnabled="False" ToolTip="清空已录制的操作"/>
-        </StackPanel>
+                <Button x:Name="BtnToggleRecord" Content="● 开始录制" Margin="8,0,0,0" Padding="8,3"
+                        Click="BtnToggleRecord_Click" ToolTip="开始/停止录制"/>
+                <Button x:Name="BtnClearRecord" Content="清空" Margin="4,0,0,0" Padding="8,3"
+                        Click="BtnClearRecord_Click" IsEnabled="False" ToolTip="清空已录制的操作"/>
+            </StackPanel>
+
+            <!-- 右上角保存状态（20261230 拍板）：内容与落盘版一致=已保存（绿）；未打开/有改动=未保存（橙） -->
+            <TextBlock x:Name="TxtSaveState" Text="未保存" HorizontalAlignment="Right" VerticalAlignment="Center"
+                       FontWeight="Bold" FontSize="12" Foreground="#D97706" Margin="0,0,8,0"
+                       ToolTip="当前内容与落盘版本不一致——点「保存任务」落盘"/>
+        </Grid>
 
         <!-- 回放控制 + 录制任务管理 -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
