@@ -550,8 +550,7 @@ public sealed class EventListenerCore : IDisposable
                 RuntimeId = rid,
                 ElementPath = pattern is null
                     ? null
-                    : $"spec:v1|autoId={Esc(autoId)}|name={Esc(elemName)}|type={typeName}|class={Esc(className)}|rect={rectStr}" +
-                      (rid.Length > 0 ? $"|rid={rid}" : ""),
+                    : BuildReplayableSpec(pid, rid, autoId, elemName, typeName, className, rectStr),
                 ChangedProperties = null,
                 PlaybackPattern = pattern,
                 PlaybackMethod = method,
@@ -571,6 +570,55 @@ public sealed class EventListenerCore : IDisposable
     }
 
     private static string? Esc(string? s) => string.IsNullOrEmpty(s) ? "" : Uri.EscapeDataString(s);
+
+    // ==== 事件通道 spec 生成（20261230 修复：v1 死格式 → v3 route=structure）====
+    // ★ 历史 bug：本通道曾产出 spec:v1（元素自身 autoId/name/type/class/rect/rid），而回放端
+    //   v3 契约只认 route 声明（MainWindow.ResolveBySpec 对 v1 显式拒绝"spec 格式过期"）——
+    //   键入类 ValuePattern.SetValue 步录制即死、回放必败（20261230_105643.log 用户实测）。
+    //   现与鼠标钩子通道（RecordingPanel.BuildSpec）同规格：pid+rid 经
+    //   SpecResolver.BuildPathSigByPid 构建窗口身份+path/sig；构建失败→空串（诚实死步+日志，
+    //   绝不落回 v1 伪装可用）。rid 不写 spec（2026-12-22 拍板：落盘即死数据）。
+    private readonly object _specMemoLock = new();
+    private string _specMemoKey = "";
+    private string? _specMemoValue;
+
+    /// <summary>事件通道可回放 spec。(pid,rid) 记忆化——键入连发的 Value Changed 同元素只构建一次
+    /// （BuildPathSigByPid 要枚举顶层窗+搜树，不能每个事件都跑）。非 static：memo 随录制会话生命周期。</summary>
+    private string BuildReplayableSpec(int pid, string rid, string autoId, string name, string type, string cls, string rect)
+    {
+        if (rid.Length == 0) return "";
+        var key = $"{pid}|{rid}";
+        lock (_specMemoLock)
+        {
+            if (_specMemoKey == key && _specMemoValue is not null) return _specMemoValue;
+        }
+        var proc = "";
+        try { proc = Process.GetProcessById(pid).ProcessName ?? ""; } catch { /* 进程已退出 */ }
+        var hit = SpecResolver.BuildPathSigByPid((uint)pid, rid);
+        if (hit is null)
+        {
+            AppLog.Write("RECORD", $"事件通道 spec 构建失败（pid={pid} rid={rid} 未在可见顶层窗 ControlView 树中命中）→ 空步记账，该步回放会失败——请改用鼠标通道录制该操作");
+            return "";
+        }
+        var spec = ComposeStructureSpec(proc, pid, hit.Value.Title, hit.Value.Path, hit.Value.Sig,
+            autoId, name, type, cls, rect);
+        lock (_specMemoLock)
+        {
+            _specMemoKey = key;
+            _specMemoValue = spec;
+        }
+        return spec;
+    }
+
+    /// <summary>拼装 spec:v3|route=structure（纯逻辑可单测；字段口径与 RecordingPanel.BuildSpec 一致：
+    /// path 层间 '/'、sig 层间 ','、中文段 Esc 转义、rect=l,t,r,b）。</summary>
+    public static string ComposeStructureSpec(string proc, int pid, string title, int[] path, string[] sig,
+        string autoId, string name, string type, string cls, string rect)
+    {
+        return $"spec:v3|route=structure|proc={Esc(proc)}|pid={pid}|title={Esc(title)}" +
+               $"|path={string.Join("/", path)}|sig={string.Join(",", sig)}" +
+               $"|autoId={Esc(autoId)}|name={Esc(name)}|type={type}|class={Esc(cls)}|rect={rect}";
+    }
 
     /// <summary>过滤统计节流日志：每累计 50 条被过滤事件输出 1 次（避免高频事件刷爆日志）。</summary>
     private void LogFilterStats()

@@ -680,3 +680,13 @@
 - **验证**：PixelRouteAbsSpecTests 增 2 例（降级判据、坐标换算）→414/414 绿；**实机 E2E**（手工构造等价任务'盲点降级验证'，旧任务 json 随被杀实例丢失）：日志链 `方案A降级放行 → 54 候选 → window_ambiguous → 盲点 (577,465)（=377,165+200,300 换算正确）→ 点击 OK → Action step OK → Succeeded`。
 - **过程留痕（发版踩坑，重要）**：`dotnet publish -o dist --self-contained false` 只更新散装 dll，**不会重建 dist\UiTreeMonitor.exe 单文件 bundle**（80MB 自包含，优先加载内嵌程序集）——首次 E2E 因此跑的还是旧代码（旧文案实证）。发版必须走 `publish.ps1`（self-contained+single-file）。分级结论：对照 charter 无条目变假话；pixels 回放契约变化已在本条记录，architecture 未单列 pixels 降级细节（契约在代码类型定义，功能级）。
 - **风险声明**：降级盲点不跟随窗口移动、不校验落点遮挡（落点下方是什么点什么，日志只记账）——用户知情拍板；Notepad 实测落点被 Edge 覆盖时点击落在 Edge 上=设计内行为。
+
+## 【修缺陷】20261230 UIA 事件通道录制键入步落 spec:v1 死格式——录制即死、回放必败（用户报障）
+
+- **现象**（用户日志 20261230_105643.log）：重录'面板回放'任务的键入步（ValuePattern.SetValue），回放报 `元素未找到: spec 格式过期（v1；v3 起要求 route 路线声明），请重新录制该任务`（MainWindow legacyMsg，L2055）。
+- **归因**（E2 日志 + E3 代码走读，闭环）：录制端有两条语义通道——①鼠标钩子通道 RecordingPanel.BuildSpec 产 `spec:v3|route=structure|…`（rid 不写入）；②**UIA 事件通道 EventListenerCore.HandleEvent L551-554 仍产 spec:v1**（autoId/name/type/class/rect/rid 元素自身属性），键入类 ValuePattern.SetValue 步走这条通道 → 录制即死（回放端只认 v3）。双通道契约脱节：鼠标通道升级 v3 时事件通道漏改。**问题核心句：键入步的 spec 由事件通道产出，而该通道停留在 v1 死格式——录制成功只是记账成功，回放必败**（置信度高，旧代码 L553 原文+用户日志四次 v1 失败实证）。
+- **修法**：事件通道 ElementPath 生成改走 `BuildReplayableSpec`——(pid, rid) → `SpecResolver.BuildPathSigByPid`（枚举可见顶层窗按 pid → ControlView 树深搜 rid → path+sig+title）→ 复用 `ComposeStructureSpec` 拼 `spec:v3|route=structure`（与鼠标通道同一拼装函数，单源）。(pid,rid) 记忆化挡键入连发（每键一事件）；构建失败（rid 不在可见树）→ 空串+RECORD 日志"事件通道 spec 构建失败…请改用鼠标通道录制"，**绝不落回 v1**。
+- **测试记录**：新增 EventListenerSpecTests 3 例（ComposeStructureSpec 解析=v3+route=structure+path/sig 往返；中文字段 Esc 转义且 Parse 还原；不含 rid 段）→ 全量 417/417 绿；publish.ps1 EXIT=0（dist\UiTreeMonitor.exe 11:03:31）。
+- **实机 E2E**（新实例 pid 41668，录制 Notepad 真实键入 → 全部回放）：录制日志 `AppendRecord merge[uia Value Changed]: ValuePattern.SetValue(事件通道E2E123)`（键入连发合并正常）；回放日志多次 `ResolveBySpec: path+sig verified（3 层）→ 写后回读：Value='事件通道E2E123' ✓ → Action step OK → 成功`，全程无 "spec 格式过期"。日志：20261230_110338.log。
+- **E2E 过程留痕**：uamcp type_text 走 ValuePattern 程序化写入**不过输入钩子**，被录制端输入锚守卫丢弃（`丢弃无输入锚事件…距上次用户输入 3419ms > 1500ms`）——E2E 必须用真实键击（点击落焦+SendKeys），程序化写入验证不了录制。
+- **残留与告知**：①用户旧任务（含'面板回放' 10:58 版）里的 v1 键入步是死步，需删除该步重录（新版录制自动产 v3）；重录后回放 SetValue 会把目标内容覆盖为录制值。②BuildReplayableSpec 记忆化仅单槽（最近一个 (pid,rid)）——事件通道同一时刻只挂一个目标窗，够用。③构建失败空步的回放失败提示文案指向"改用鼠标通道录制"，尚未做事件通道重试构建。
