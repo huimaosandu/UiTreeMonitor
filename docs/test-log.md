@@ -2,6 +2,16 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-30 实机反馈批③：通知默认文案带树形步骤号 + "设置继续执行依然截止"修复
+
+- **影响面分级留痕**：①通知文案=ExecuteNotification 默认分支读 `_nodeIndexText`（BuildStepNumbering 既有编号表，无新契约）；②继续模式失效=E3 读码定位（面板回放 `BtnPlayAll_Click` 与单步运行 `MenuRunStep_Click` 各自 `new RecordingTask` 只拷 Name/Steps/Mode/Variables，`FailureContinue` 被丢——模式设置弹窗写的是 `_currentTask`，面板回放跑的是丢失字段的副本）。均不碰 charter/architecture 条目 → **L3 单 agent**。
+- **完成标准**：
+  1. 通知步骤默认文案显示树形步骤号，如"执行到 3.1.1 步（第 5/7 步，通知步骤）"；取不到编号时回退扁平序号。✅（代码落点；文案样式实机待验）
+  2. 右键模式设置改为"失败继续运行"→ 保存任务 → **面板回放/单步运行**也真跳过失败步继续（用户上轮实测截止即本 bug）。✅（两处补字段；单测已覆盖 Runner 语义，副本传递链为 UI 层无单测——实机验收点）
+- **命令**：`dotnet test` 全量 → `已通过! - 失败: 0，通过: 452`；`publish.ps1` → `Single exe : dist\UiTreeMonitor.exe (76.8 MB)`，exit 0。
+- **失败项与处理**：无新失败。
+- **未覆盖/残留风险**：①任务列表启动链（StartRecTask 用 entry.Task）核过是通的，但三条入口的实机验收仍需用户各跑一次；②改模式后必须**保存任务**才同步到列表（FailureContinue 不参与脏检查，与 Mode 同口径）。
+
 ## 2026-12-30 实机反馈批②：if 空条件显示修复 + 任务失败模式（失败截止/失败继续）
 
 - **影响面分级留痕**：①if 显示=DisplayText 文案（CondExprText helper，两空=只显关键字）；②失败模式=RecordingTask.FailureContinue 可选字段（缺字段=false=零变化）+ Runner ExecuteNode 失败记账后单点吸收 + 根层收尾按失败数定最终态 + 右键"模式设置"弹窗（FailureModeDialog）。均不碰 charter/architecture 条目 → **L3 单 agent**。

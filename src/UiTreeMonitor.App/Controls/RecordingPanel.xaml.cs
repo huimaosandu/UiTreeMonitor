@@ -1908,6 +1908,7 @@ public partial class RecordingPanel : UserControl
             {
                 Name = $"{_currentTask.Name}（面板回放）", Steps = _steps, Mode = _currentTask.Mode,
                 Variables = _currentTask.Variables,
+                FailureContinue = _currentTask.FailureContinue, // 20261230：失败模式随回放（漏带=面板回放永远按默认截止跑，实踩）
             }
             : new RecordingTask
             {
@@ -3294,7 +3295,11 @@ public partial class RecordingPanel : UserControl
         if (_playRunner is not null) { _playRunner.Stop(); return; }
         var node = _selectedVm.Node;
         if (!node.IsEnabled) { TxtStatus.Text = $"该步骤已禁用（⏸）：{node.DisplayText}"; return; }
-        var task = new RecordingTask { Name = $"单步运行：{node.DisplayText}", Steps = new List<StepNode> { node } };
+        var task = new RecordingTask
+        {
+            Name = $"单步运行：{node.DisplayText}", Steps = new List<StepNode> { node },
+            FailureContinue = _currentTask?.FailureContinue ?? false, // 20261230：失败模式与整任务回放同口径
+        };
         StartPlayback(task);
         TxtStatus.Text = $"▶ 运行此步骤：{node.DisplayText}…";
     }

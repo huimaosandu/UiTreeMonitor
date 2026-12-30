@@ -978,8 +978,10 @@ public sealed class RecordingTaskRunner : IDisposable
     private string ExecuteNotification(StepNode node, List<StepNode> flat, int index)
     {
         var title = string.IsNullOrEmpty(node.NotifyTitle) ? Task.Name : SubstituteText(node.NotifyTitle);
+        // 默认文案带树形步骤号（20261230 用户拍板：如 3.1.1——与步骤树/查看结果同款编号），全局拍数括注保留
+        var stepNo = _nodeIndexText.TryGetValue(node, out var no) ? no : $"{index + 1}";
         var text = string.IsNullOrEmpty(node.NotifyText)
-            ? $"执行到第 {index + 1}/{flat.Count} 步（通知步骤）"
+            ? $"执行到 {stepNo} 步（第 {index + 1}/{flat.Count} 步，通知步骤）"
             : SubstituteText(node.NotifyText);
         if (_ui?.Notify is null)
         {
