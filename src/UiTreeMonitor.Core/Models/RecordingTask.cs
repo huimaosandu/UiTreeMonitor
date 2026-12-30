@@ -431,10 +431,14 @@ public sealed class StepNode
     public string VarName { get; set; } = "";            // Kind=readvalue/calc/setvar/prompt 存入的任务变量名（运行期字典）
     public string VarValue { get; set; } = "";           // Kind=setvar 存入的值（字面文本，可引用 {变量}；算术用 calc）
     public string CalcExpression { get; set; } = "";     // Kind=calc 算术表达式，可引用 {变量}
-    public string ConditionLeft { get; set; } = "";      // Kind=condition 左值（数值/文本/{变量}）
+    public string ConditionLeft { get; set; } = "";      // Kind=condition 左值（数值/文本/{变量}；旧版单比较字段，ConditionExpr 非空时忽略）
     public string ConditionOp { get; set; } = ConditionOps.Equal;   // Kind=condition 比较运算符（ConditionOps）
     public string ConditionRight { get; set; } = "";     // Kind=condition 右值（数值/文本/{变量}）
     public string ConditionMode { get; set; } = CompareModes.Auto;  // Kind=condition 比较类型（项6，Auto=旧行为）
+    /// <summary>条件表达式（20261230 条件判断表达式版）：非空=唯一条件源（TriggerExpression 语法，与触发器同引擎；
+    /// 语义区分=条件判断是 if 结构——执行到此步才判断一次，触发器是 when——在超时时限内轮询判断）。
+    /// JSON 可选字段，旧任务缺省=空串 → 走 Left/Op/Right 旧路径，行为零变化。</summary>
+    public string ConditionExpr { get; set; } = "";
     public string CondRole { get; set; } = CondRoles.If; // Kind=condition 链角色（if/elseif/else；旧任务缺省=if，行为零变化）
     public Guid TargetStepId { get; set; } = Guid.Empty; // Kind=goto 跳转目标步骤 Id（存 Id 不存名=改名/插步不断链；只允许同层内向后跳）
     public string TargetName { get; set; } = "";         // Kind=goto 目标显示名（配置时快照，仅供树行展示；运行期以 Id 为准）
@@ -461,7 +465,7 @@ public sealed class StepNode
         Monitor = Monitor?.Clone(),
         VarName = VarName, VarValue = VarValue, CalcExpression = CalcExpression,
         ConditionLeft = ConditionLeft, ConditionOp = ConditionOp, ConditionRight = ConditionRight,
-        ConditionMode = ConditionMode, CondRole = CondRole,
+        ConditionMode = ConditionMode, CondRole = CondRole, ConditionExpr = ConditionExpr,
         TargetStepId = TargetStepId, TargetName = TargetName,
         Children = Children.ConvertAll(c => c.Clone()),
     };
@@ -543,9 +547,11 @@ public sealed class StepNode
         return s.Length <= max ? s : string.Concat(s.AsSpan(0, max - 1), "…");
     }
 
-    /// <summary>条件链行显示文本：条件式非空=" 左 op 右"；两空=空串（不显示悬空的 "if = "）。</summary>
+    /// <summary>条件链行显示文本：表达式非空=" 表达式"（20261230 表达式版）；否则旧字段=" 左 op 右"；
+    /// 两空=空串（不显示悬空的 "if = "）。</summary>
     private string CondExprText()
-        => string.IsNullOrEmpty(ConditionLeft) && string.IsNullOrEmpty(ConditionRight)
+        => ConditionExpr.Length > 0 ? $" {Brief(ConditionExpr, 40)}"
+        : string.IsNullOrEmpty(ConditionLeft) && string.IsNullOrEmpty(ConditionRight)
             ? ""
             : $" {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}";
 

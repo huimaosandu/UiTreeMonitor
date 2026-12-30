@@ -51,6 +51,7 @@ public partial class StepEditDialog : Window
         WireVarCombos();
         RebuildVarPickers();      // 统一级联：步骤下拉条目（"选择步骤…"占位 + 各步 + 任务变量）+ bare 下拉任务变量
         RebuildGenStepCombo();    // 触发变量下拉（占位 + 之前各步；选中后再级联该步变量）
+        RebuildCondStepCombo();   // 条件变量下拉（20261230 表达式版：默认聚合 + 之前各步，与触发器同款级联）
         FillGenOpClass();         // 计算符号分类下拉（XAML 无条目；构造期 SelectedIndex 事件里符号下拉未建，须显式填）
 
         // ★ 标题必须标识"编辑的是哪一步"：头部=种类 + 序号 + 显示名全文；
@@ -89,7 +90,7 @@ public partial class StepEditDialog : Window
             StepKinds.Loop => "运行到此步重复执行子步骤，直到结束条件满足；每轮间隔可调",
             StepKinds.Delay => "运行到此步暂停指定时长后继续",
             StepKinds.Timer => "运行到此步等待到指定时刻再继续；时刻已过=立即继续",
-            StepKinds.Trigger when node.GeneralTrigger is not null => "轮询求值触发条件（「条件触发」页签：插入变量与计算符号组合表达式，可手编辑，或插入 if/否则若/否则 分支模板；「定时器」页签：等间隔/到时刻的纯时间触发；「键盘触发」页签：按下快捷键组合即触发，后台也响应），成立后执行其子步骤；保存时校验语法并提示错误位置；超时=该步失败并中止任务。元素触发请用「元素监控采样 + 条件判断」组合",
+            StepKinds.Trigger when node.GeneralTrigger is not null => "触发器=when：在超时时限内轮询判断触发条件，满足即执行其子步骤（「值触发」页签=插入变量与计算符号组合表达式，可手编辑；「定时器」页签=等间隔/到时刻的纯时间触发；「键盘触发」页签=按下快捷键组合即触发，后台也响应）。超时可调（秒/分/时，0=永远等待），超时=该步失败并中止任务；只判断一次的 if 结构请用「条件判断」步骤。元素触发请用「元素监控采样 + 条件判断」组合",
             StepKinds.Trigger => "轮询监控目标（元素属性 / pixels 帧差），条件满足后执行其子步骤；超时=该步失败并中止任务（旧版触发器，仍兼容运行）",
             StepKinds.Monitor => "运行到此步读一次目标属性，按提取规则出值（默认不存变量；哪条规则需要引用就在哪条填存入变量名；旧任务按 {首名}/{首名.序} 回落）；重复采样用外层 循环/定时器 控制（单拍语义）",
             StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {lastResult}，后续步骤可在步骤下拉选 Result 引用",
@@ -101,7 +102,7 @@ public partial class StepEditDialog : Window
             {
                 CondRoles.ElseIf => "前面的条件都不满足且本条件满足，才执行本分支的子步骤",
                 CondRoles.Else => "前面的条件全都不满足时执行本分支的子步骤（兜底，无条件式可配）",
-                _ => "求值两侧并比较：满足=执行子步骤，不满足=看后面的 否则若/否则 分支，都没有=整段跳过继续",
+                _ => "求值条件表达式（执行到才判断一次，if 结构）：满足=执行子步骤，不满足=看后面的 否则若/否则 分支，都没有=整段跳过继续",
             },
             StepKinds.Parallel => "组内子步骤各自线程并发执行，全部结束才继续；任一失败=组失败（编辑入口已拦截：本步骤无参数可配）",
             StepKinds.Goto => "执行到此步跳过中间步骤、从目标步骤继续；只允许向后跳（同层内；在循环/触发器里可跳到容器外根级目标=提前结束容器）",
@@ -162,8 +163,9 @@ public partial class StepEditDialog : Window
                 FillClockCombo(CboGenMinute, 59, 30);
                 FillClockCombo(CboGenSecond, 59, 0);
                 var g = node.GeneralTrigger;
-                // 高级编辑区（边沿/防抖/冷却/超时/轮询）已按草图删除：沿用已存值，不反填不覆盖
+                // 高级编辑区（边沿/防抖/冷却/轮询）已删：沿用已存值，不反填不覆盖；超时可编辑（20261230）——反填数值+最合适单位
                 LoadGenTriggerBody(g);
+                LoadGenTimeout(g.TimeoutSec);
                 break;
             }
 
@@ -263,28 +265,17 @@ public partial class StepEditDialog : Window
 
             case StepKinds.Condition:
                 PnlCondition.Visibility = Visibility.Visible;
-                TxtCondLeft.Text = node.ConditionLeft;
-                TxtCondRight.Text = node.ConditionRight;
-                CboCondOp.SelectedIndex = node.ConditionOp switch
+                // 20261230 表达式版：分支角色反填 + 条件表达式反填（旧任务 Left/Op/Right 单比较 → 自动转表达式文本，
+                // 确认后写 ConditionExpr 清旧字段；旧任务行为零变化——不编辑仍走旧路径）
+                CboCondRole.SelectedIndex = node.CondRole switch
                 {
-                    ConditionOps.NotEqual => 1, ConditionOps.Greater => 2, ConditionOps.GreaterOrEqual => 3,
-                    ConditionOps.Less => 4, ConditionOps.LessOrEqual => 5, ConditionOps.Contains => 6, _ => 0,
+                    CondRoles.ElseIf => 1, CondRoles.Else => 2, _ => 0,
                 };
-                CboCondMode.SelectedIndex = node.ConditionMode switch
-                {
-                    CompareModes.Number => 1, CompareModes.Text => 2, CompareModes.TextIgnoreCase => 3,
-                    CompareModes.Bool => 4, _ => 0,
-                };
-                // 20261230 分支角色：否则=无条件式（输入区禁用），否则若=正常编辑；角标提示当前角色
-                if (node.CondRole == CondRoles.Else)
-                {
-                    TxtCondRoleHint.Text = "🔀 否则（else 兜底）：前面的条件全都不满足时执行本分支的子步骤——没有条件式可配；子步骤在步骤树 Shift 多选按 Tab 移入";
-                    TxtCondLeft.IsEnabled = CboCondOp.IsEnabled = CboCondMode.IsEnabled = TxtCondRight.IsEnabled = false;
-                    CboInsCondLeft.IsEnabled = CboVarStepCondLeft.IsEnabled = CboInsCondRight.IsEnabled = CboVarStepCondRight.IsEnabled = false;
-                }
-                else if (node.CondRole == CondRoles.ElseIf)
-                    TxtCondRoleHint.Text = "🔀 否则若（elseif）：前面的条件都不满足且本条件满足时，才执行本分支的子步骤";
-                TxtCondRoleHint.Visibility = TxtCondRoleHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                TxtCondExpr.Text = node.ConditionExpr.Length > 0
+                    ? node.ConditionExpr
+                    : LegacyCondToExprText(node);
+                FillCondOpClass(); // 计算符号分类下拉（XAML 无条目——构造期显式填）
+                UpdateCondExprGate(); // else=无条件式：输入区禁用
                 break;
 
             case StepKinds.SetVar:
@@ -443,10 +434,7 @@ public partial class StepEditDialog : Window
     private void FillGenOpClass()
     {
         if (CboGenOpClass is null || CboGenOpSym is null) return;
-        CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "比较" });
-        CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "计算" });
-        CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "布尔" });
-        CboGenOpClass.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "集合" });
+        PopulateOpSyms(CboGenOpSym, 0);
         CboGenOpClass.SelectedIndex = 0; // 触发级联填符号下拉
     }
 
@@ -471,33 +459,39 @@ public partial class StepEditDialog : Window
         ("&& 且", "&&"), ("|| 或", "||"), ("! 非", "!"), ("( 括号开", "("), (") 括号闭", ")"),
     };
 
-    /// <summary>计算符号分类下拉切换 → 级联填充符号下拉（构造期未建完放行，同 CboLoopEnd 模式）。</summary>
-    private void CboGenOpClass_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    /// <summary>符号集填入指定符号下拉（触发器与条件判断编辑器共用，20261230 表达式版）。</summary>
+    private static void PopulateOpSyms(System.Windows.Controls.ComboBox symCombo, int classIndex)
     {
-        if (CboGenOpSym is null) return;
-        var set = CboGenOpClass.SelectedIndex switch
-        {
-            1 => GenSymsCalc, 2 => GenSymsBool, 3 => GenSymsSet, _ => GenSymsCmp,
-        };
-        CboGenOpSym.Items.Clear();
+        var set = classIndex switch { 1 => GenSymsCalc, 2 => GenSymsBool, 3 => GenSymsSet, _ => GenSymsCmp };
+        symCombo.Items.Clear();
         foreach (var (label, sym) in set)
-            CboGenOpSym.Items.Add(new System.Windows.Controls.ComboBoxItem
+            symCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
             { Content = label, Tag = sym, ToolTip = sym.Length > 0 ? sym : null });
-        CboGenOpSym.SelectedIndex = -1;
     }
 
-    /// <summary>「插入」按钮（用户草图）：把选中的符号插到表达式光标处（二元符带空格；空 Tag=说明条目不插入），
-    /// 插完符号下拉复位——同一符号可反复插入。未选中=静默不动。</summary>
-    private void BtnGenOpInsert_Click(object sender, RoutedEventArgs e)
+    /// <summary>选中的符号插到目标表达式光标处（二元符带空格；空 Tag=说明条目不插入），插完符号下拉复位。</summary>
+    private static void InsertSelectedSym(System.Windows.Controls.TextBox target, System.Windows.Controls.ComboBox symCombo)
     {
-        if (CboGenOpSym.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
-        if (it.Tag is not string sym || sym.Length == 0) { CboGenOpSym.SelectedIndex = -1; return; }
+        if (symCombo.SelectedItem is not System.Windows.Controls.ComboBoxItem it) return;
+        if (it.Tag is not string sym || sym.Length == 0) { symCombo.SelectedIndex = -1; return; }
         var padded = sym is "&&" or "||" or "==" or "!=" or ">" or ">=" or "<" or "<="
             or "+" or "-" or "*" or "/" or "%"
             or "包含" or "不包含" or "正则匹配" ? $" {sym} " : sym;
-        InsertText(TxtGenExpr, padded);
-        CboGenOpSym.SelectedIndex = -1; // 复位：同一符号可反复插入
+        InsertText(target, padded);
+        symCombo.SelectedIndex = -1; // 复位：同一符号可反复插入
     }
+
+    /// <summary>计算符号分类下拉切换 → 级联填充符号下拉（构造期未建完放行，同 CboLoopEnd 模式）。</summary>
+    private void CboGenOpClass_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (CboGenOpSym is null || CboGenOpClass is null) return;
+        PopulateOpSyms(CboGenOpSym, CboGenOpClass.SelectedIndex);
+        CboGenOpSym.SelectedIndex = -1;
+    }
+
+    /// <summary>「插入」按钮：把选中的符号插到触发表达式光标处。</summary>
+    private void BtnGenOpInsert_Click(object sender, RoutedEventArgs e)
+        => InsertSelectedSym(TxtGenExpr, CboGenOpSym);
 
     /// <summary>「插入」按钮（用户草图）：把选中的变量引用插到表达式光标处（不整替——可多次插入组合条件）。
     /// 未选中=静默不动。</summary>
@@ -569,7 +563,7 @@ public partial class StepEditDialog : Window
         {
             TxtGenExpr.Text = g.Expression.Length > 0 ? g.Expression : GenExpressionFromConditions(g);
             CboGenVarStep.SelectedIndex = 0; // 占位中性态（表达式框恒可直接编辑，无「手写」条目）
-            TabGenMode.SelectedIndex = 0; // 条件触发页签
+            TabGenMode.SelectedIndex = 0; // 值触发页签
             warn = g.Conditions.Any(c => c.Source is TriggerSources.Time or TriggerSources.Element or TriggerSources.Key);
         }
         else if (g.Conditions.FirstOrDefault(c => c.Source == TriggerSources.Key) is { } kc)
@@ -590,8 +584,8 @@ public partial class StepEditDialog : Window
         }
         else
         {
-            CboGenVarStep.SelectedIndex = 0; // 占位（中性态：表达式框空且可编辑，不预写变量）
-            TabGenMode.SelectedIndex = 0;    // 条件触发页签
+            CboGenVarStep.SelectedIndex = 0;
+            TabGenMode.SelectedIndex = 0;    // 值触发页签
         }
         TxtGenLegacyWarn.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -680,6 +674,36 @@ public partial class StepEditDialog : Window
         };
     }
 
+    /// <summary>超时反填（20261230）：从大到小选"整除不丢精度"的单位（时→分→秒），小数 0.### 兜底；
+    /// 0=永远等待（原样显示 0）。</summary>
+    private void LoadGenTimeout(int timeoutSec)
+    {
+        if (timeoutSec <= 0)
+        {
+            TxtGenTimeout.Text = "0";
+            CboGenTimeoutUnit.SelectedIndex = 0;
+            return;
+        }
+        if (timeoutSec % 3_600 == 0)
+        { CboGenTimeoutUnit.SelectedIndex = 2; TxtGenTimeout.Text = (timeoutSec / 3_600).ToString(); }
+        else if (timeoutSec % 60 == 0)
+        { CboGenTimeoutUnit.SelectedIndex = 1; TxtGenTimeout.Text = (timeoutSec / 60).ToString(); }
+        else
+        { CboGenTimeoutUnit.SelectedIndex = 0; TxtGenTimeout.Text = timeoutSec.ToString(); }
+    }
+
+    /// <summary>超时当前内容 → 秒数（校验失败=null + 错误文案；保存路径专用；0=永远等待）。</summary>
+    private int? BuildGenTimeoutSec(out string error)
+    {
+        error = "";
+        if (!double.TryParse(TxtGenTimeout.Text.Trim(), out var v) || v < 0)
+        { error = "超时须为 ≥0 的数值（0=永远等待）"; return null; }
+        var unitSec = CboGenTimeoutUnit.SelectedIndex switch { 1 => 60.0, 2 => 3_600.0, _ => 1.0 };
+        var total = (int)Math.Round(v * unitSec);
+        if (total < 0) { error = "超时数值过大"; return null; }
+        return total;
+    }
+
     // ==== 变量选择（统一级联契约，20261228）：全弹窗"插变量"下拉一律 [步骤▼][变量▼] 两级——
     //      先选步骤，变量下拉只列该步产出（步骤字段 Result/Ok/StartTime/EndTime + 特有产出）。
     //      默认不特意选步骤=聚合三件套 {ok}/{startTime}/{endTime}（20261228 用户定口径）；编辑第一步（前面无步骤）=灰字占位。
@@ -703,8 +727,6 @@ public partial class StepEditDialog : Window
             (CboInsPromptText, TxtPromptText),
             (CboInsPromptDefault, TxtPromptDefault),
             (CboInsCalcExpr, TxtCalcExpression),
-            (CboInsCondLeft, TxtCondLeft),
-            (CboInsCondRight, TxtCondRight),
             (CboInsSetValue, TxtSetValue),
         };
         foreach (var (varCombo, target) in cascades)
@@ -859,6 +881,103 @@ public partial class StepEditDialog : Window
         box.Focus();
     }
 
+    // ==== 条件判断表达式编辑器（20261230 表达式版，参考触发器「值触发」页签形态）====
+    // 条件判断=if 结构（执行到才判断一次）；触发器=when（时限内轮询）——表达式引擎同源（TriggerExpression）。
+
+    /// <summary>条件变量步骤下拉填充（默认聚合 + 之前各步；与触发器步骤下拉同款级联）。</summary>
+    private void RebuildCondStepCombo()
+    {
+        if (CboCondVarStep is null) return; // 构造期放行
+        CboCondVarStep.Items.Clear();
+        foreach (var (pos, label) in StepPosLabels())
+            CboCondVarStep.Items.Add(new System.Windows.Controls.ComboBoxItem
+            { Content = $"步骤{pos}·{label}", Tag = pos, ToolTip = $"选中后右边列出步骤{pos}产出的变量；不选（默认）=全部聚合：ok / startTime / endTime" });
+        CboCondVarStep.SelectedIndex = -1;
+        FillCondVarCombo(""); // 初始即填默认态（聚合三件套）
+    }
+
+    /// <summary>条件变量步骤下拉切换 → 级联填充变量下拉（未选=聚合默认态）。</summary>
+    private void CboCondVarStep_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (CboCondVar is null || CboCondVarStep is null) return; // 构造期放行
+        var pos = CboCondVarStep.SelectedItem is System.Windows.Controls.ComboBoxItem it && it.Tag is string p ? p : "";
+        FillCondVarCombo(pos);
+    }
+
+    /// <summary>级联第二级：条件变量下拉填充所选步骤（pos）产出的条目；pos 空=聚合三件套。</summary>
+    private void FillCondVarCombo(string pos)
+    {
+        CboCondVar.Items.Clear();
+        CboCondVar.SelectedIndex = -1;
+        if (_stepVars is null) return;
+        foreach (var e in _stepVars.Where(e => e.StepPos == pos))
+            CboCondVar.Items.Add(new System.Windows.Controls.ComboBoxItem
+            { Content = e.VarLabel, Tag = e, ToolTip = $"{e.Desc}，点「插入」填入 {e.Insert}" });
+        CboCondVar.IsEnabled = true;
+    }
+
+    /// <summary>「插入」按钮：把选中的条件变量引用插到表达式光标处（不整替——可多次插入组合条件）。</summary>
+    private void BtnCondVarInsert_Click(object sender, RoutedEventArgs e)
+    {
+        if (CboCondVar.SelectedItem is System.Windows.Controls.ComboBoxItem it && it.Tag is StepVarEntry entry)
+            InsertText(TxtCondExpr, entry.Insert);
+    }
+
+    /// <summary>条件判断符号分类下拉填充（XAML 无条目——构造期显式填一次；符号集与触发器同源）。</summary>
+    private void FillCondOpClass()
+    {
+        if (CboCondOpClass is null || CboCondOpSym is null) return;
+        PopulateOpSyms(CboCondOpSym, 0);
+        CboCondOpClass.SelectedIndex = 0; // 级联填符号下拉
+    }
+
+    /// <summary>条件判断符号分类下拉切换 → 级联填充符号下拉（构造期放行）。</summary>
+    private void CboCondOpClass_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (CboCondOpSym is null || CboCondOpClass is null) return;
+        PopulateOpSyms(CboCondOpSym, CboCondOpClass.SelectedIndex);
+        CboCondOpSym.SelectedIndex = -1;
+    }
+
+    /// <summary>「插入」按钮：把选中的符号插到条件表达式光标处。</summary>
+    private void BtnCondOpInsert_Click(object sender, RoutedEventArgs e)
+        => InsertSelectedSym(TxtCondExpr, CboCondOpSym);
+
+    /// <summary>分支角色切换（构造期放行）：else=兜底无条件式 → 输入区禁用；if/elif=正常编辑。</summary>
+    private void CboCondRole_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (TxtCondExpr is null || CboCondRole is null) return;
+        UpdateCondExprGate();
+    }
+
+    /// <summary>else 兜底分支：表达式框与两行插入区整体禁用（填了也不参与求值，少即是明确）。</summary>
+    private void UpdateCondExprGate()
+    {
+        var isElse = CboCondRole.SelectedIndex == 2;
+        TxtCondExpr.IsEnabled = BtnCondVarInsert.IsEnabled = BtnCondOpInsert.IsEnabled = !isElse;
+        CboCondVarStep.IsEnabled = CboCondVar.IsEnabled = CboCondOpClass.IsEnabled = CboCondOpSym.IsEnabled = !isElse;
+    }
+
+    /// <summary>旧版单比较字段 → 表达式文本（载入反填用）：op 映射符号，右值一律单引号字面量
+    /// （TriggerCondEval Auto 口径下可解析数值仍按数值比，语义不变）；任一侧空=空串（新建未配置）。</summary>
+    private static string LegacyCondToExprText(StepNode node)
+    {
+        var left = node.ConditionLeft.Trim();
+        var right = node.ConditionRight.Trim();
+        if (left.Length == 0 || right.Length == 0) return "";
+        var sym = node.ConditionOp switch
+        {
+            ConditionOps.NotEqual => "!=",
+            ConditionOps.GreaterOrEqual => ">=",
+            ConditionOps.LessOrEqual => "<=",
+            ConditionOps.Greater => ">",
+            ConditionOps.Less => "<",
+            ConditionOps.Contains => "包含",
+            _ => "==",
+        };
+        return $"{left} {sym} '{right}'";
+    }
+
     /// <summary>结束条件下拉切换：显示对应输入区（次数/时长/截至时间）。</summary>
     private void CboLoopEnd_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
@@ -889,69 +1008,7 @@ public partial class StepEditDialog : Window
     /// <summary>时:分:秒 解析（兼容 时:分 与 9:5 这样少位写法）。</summary>
     private static readonly string[] TimeFormats = { @"hh\:mm\:ss", @"h\:mm\:ss", @"hh\:mm", @"h\:mm" };
 
-    // ==== 键盘触发页签 + 分支模板（20261230）====
-
-    /// <summary>分支模板插入的子节点（撤销账）：编辑确认前关窗（取消/✕）=原样移除，确认=留在触发器下。</summary>
-    private readonly List<StepNode> _branchTemplateChildren = new();
-
-    /// <summary>「插入分支模板」：在触发器下追加 if / elif / else 三个条件子节点（门槛+分支语义——
-    /// 触发器表达式决定何时触发，触发后由分支链选一组子步骤）。重复点击=再插一组（用户自己删多余的）。
-    /// if 分支自动回填触发条件表达式（单条 A op B 形式才可拆；含 &&/|| 或拆不出=留空手动填，不猜）。</summary>
-    private void BtnGenBranchTemplate_Click(object sender, RoutedEventArgs e)
-    {
-        var (condLeft, condOp, condRight, backfillNote) = (TxtGenExpr?.Text ?? "", "", "", "");
-        var parsed = ParseSingleCompare(condLeft);
-        if (parsed is { } p)
-        {
-            (condLeft, condOp, condRight) = p;
-            backfillNote = "；if 分支已回填触发条件（可再改）";
-        }
-        else
-        {
-            condLeft = ""; // 表达式不是单条比较（复合/为真式）：不猜拆，留空手动填
-        }
-
-        var ifNode = new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.If };
-        if (parsed is not null)
-        {
-            ifNode.ConditionLeft = condLeft;
-            ifNode.ConditionOp = condOp;
-            ifNode.ConditionRight = condRight;
-        }
-        _branchTemplateChildren.Add(ifNode);
-        _branchTemplateChildren.Add(new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.ElseIf });
-        _branchTemplateChildren.Add(new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.Else });
-        _node.Children.AddRange(_branchTemplateChildren);
-        TxtGenBranchHint.Text = $"已插入 {_branchTemplateChildren.Count / 3} 组分支（共 {_node.Children.Count} 个子步骤）——确认关闭弹窗后，在步骤树右键逐个编辑各分支条件{backfillNote}";
-    }
-
-    /// <summary>触发器表达式 → 单条比较（左值 运算符 右值）：只拆 == != >= <= > < 六种；
-    /// 空段/含 && || 复合式/无为真式 = null（调用方留空手动填，不猜拆）。</summary>
-    private static (string Left, string Op, string Right)? ParseSingleCompare(string? expr)
-    {
-        var e = (expr ?? "").Trim();
-        if (e.Length == 0 || e.Contains("&&") || e.Contains("||")) return null;
-        // 两字符运算符先于单字符（>= 不可被 > 拦腰截断）；比较符映射到 ConditionOps 存储口径
-        foreach (var (tok, op) in new[] { ("==", ConditionOps.Equal), ("!=", ConditionOps.NotEqual),
-                 (">=", ConditionOps.GreaterOrEqual), ("<=", ConditionOps.LessOrEqual),
-                 (">", ConditionOps.Greater), ("<", ConditionOps.Less) })
-        {
-            var i = e.IndexOf(tok, StringComparison.Ordinal);
-            if (i <= 0) continue;
-            var left = e[..i].Trim();
-            var right = e[(i + tok.Length)..].Trim();
-            if (left.Length == 0 || right.Length == 0) return null;
-            return (left, op, right);
-        }
-        return null;
-    }
-
-    /// <summary>未确认关窗（取消/✕/系统关机）=移除本次插入的分支模板子节点（插入不残留半成品）。</summary>
-    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
-    {
-        if (Saved) return;
-        foreach (var n in _branchTemplateChildren) _node.Children.Remove(n);
-    }
+    // ==== 键盘触发页签（20261230）====
 
     /// <summary>快捷键捕获：输入框内直接按下组合即记入（修饰键单独按不入账，Esc 清空）。</summary>
     private void TxtGenKey_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -1062,7 +1119,9 @@ public partial class StepEditDialog : Window
             case StepKinds.Trigger when _node.GeneralTrigger is not null:
                 // 20261229 表达式改版③ + 20261230 页签三选一：页签=0 表达式（DryRun 校验语法）、=1 纯时间、
                 // =2 键盘快捷键——过关写 Expression 清条件（单条件源=当前页签）；
-                // 高级（边沿/防抖/冷却/超时/轮询）编辑区已删——沿用载入值/默认值不覆盖
+                // 超时可编辑（20261230，秒/分/时，0=永远等待）——三页签共用；边沿/防抖/冷却/轮询沿用载入值不覆盖
+                var timeoutSec = BuildGenTimeoutSec(out var toErr);
+                if (timeoutSec is null) { TxtError.Text = toErr; return; }
                 TriggerCondition? singleCond = null;
                 switch (TabGenMode.SelectedIndex)
                 {
@@ -1079,7 +1138,7 @@ public partial class StepEditDialog : Window
                             KeyCombo = Core.Tasks.KeyboardHotkey.Normalize(TxtGenKey.Text),
                         };
                         break;
-                    default: // 条件触发页签（表达式）
+                    default: // 值触发页签（表达式）
                         var exprErr = Core.Tasks.TriggerExpression.DryRun(TxtGenExpr.Text);
                         if (exprErr is not null) { TxtError.Text = $"触发条件有误：{exprErr}"; return; }
                         break;
@@ -1094,6 +1153,7 @@ public partial class StepEditDialog : Window
                 {
                     _node.GeneralTrigger.Expression = TxtGenExpr.Text.Trim();
                 }
+                _node.GeneralTrigger.TimeoutSec = timeoutSec.Value;
                 break;
 
             case StepKinds.Trigger:
@@ -1219,26 +1279,29 @@ public partial class StepEditDialog : Window
                 _node.CalcExpression = expr;
                 break;
 
-            case StepKinds.Condition when _node.CondRole == CondRoles.Else:
-                // 否则（兜底）分支：无条件式可配，直接确认（子步骤在步骤树里维护）
+            case StepKinds.Condition when _node.CondRole == CondRoles.Else
+                || CboCondRole.SelectedIndex == 2:
+                // 否则（兜底）分支：无条件式可配，直接确认（子步骤在步骤树里维护）——角色下拉现场改成 else 也走这里
+                _node.CondRole = CondRoles.Else;
+                _node.ConditionExpr = ""; // else 无条件式：清残留（旧字段不动，显示文本 else 分支不展示条件式）
                 break;
 
             case StepKinds.Condition:
-                if (string.IsNullOrWhiteSpace(TxtCondLeft.Text) || string.IsNullOrWhiteSpace(TxtCondRight.Text))
-                { TxtError.Text = "左值与右值都不能为空"; return; }
-                _node.ConditionLeft = TxtCondLeft.Text.Trim();
-                _node.ConditionOp = CboCondOp.SelectedIndex switch
+                // 20261230 表达式版：表达式单源（TriggerExpression 语法，与触发器同引擎）——
+                // 保存时 DryRun 校验；旧字段 Left/Op/Right 清空（表达式=唯一条件源，避免双源歧义）
+                var role = CboCondRole.SelectedIndex switch
                 {
-                    1 => ConditionOps.NotEqual, 2 => ConditionOps.Greater, 3 => ConditionOps.GreaterOrEqual,
-                    4 => ConditionOps.Less, 5 => ConditionOps.LessOrEqual, 6 => ConditionOps.Contains, _ => ConditionOps.Equal,
+                    1 => CondRoles.ElseIf, 2 => CondRoles.Else, _ => CondRoles.If,
                 };
-                // 项6 批3：比较类型（默认自动=旧行为，兼容旧任务）
-                _node.ConditionMode = CboCondMode.SelectedIndex switch
-                {
-                    1 => CompareModes.Number, 2 => CompareModes.Text, 3 => CompareModes.TextIgnoreCase,
-                    4 => CompareModes.Bool, _ => CompareModes.Auto,
-                };
-                _node.ConditionRight = TxtCondRight.Text.Trim();
+                var condExpr = TxtCondExpr.Text.Trim();
+                if (condExpr.Length == 0) { TxtError.Text = "条件表达式为空（插入条件变量与计算符号组合，或把分支角色改为 else 兜底）"; return; }
+                var dryErr = Core.Tasks.TriggerExpression.DryRun(condExpr);
+                if (dryErr is not null) { TxtError.Text = $"条件表达式有误：{dryErr}"; return; }
+                _node.CondRole = role;
+                _node.ConditionExpr = condExpr;
+                _node.ConditionLeft = "";
+                _node.ConditionRight = "";
+                _node.ConditionMode = CompareModes.Auto;
                 break;
 
             case StepKinds.SetVar:

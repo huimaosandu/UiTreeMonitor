@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Unloaded="RecPanel_Unloaded"
              Loaded="RecPanel_Loaded"
+             PreviewKeyDown="Panel_PreviewKeyDown"
              Margin="8">
     <UserControl.Resources>
         <!-- 必须先于 TreeView 的 StaticResource 引用定义（定义在 TreeView.Resources 内会因解析顺序找不到） -->
@@ -199,7 +200,7 @@
                     <MenuItem Header="🧮 插入计算（表达式存变量）" Click="MenuInsertCalc_Click"
                               ToolTip="算术表达式（可引用 {变量}）求值后存入新变量——变量联动的数据加工原子"/>
                     <MenuItem Header="🔀 插入条件判断（满足才执行子步骤）" Click="MenuInsertCondition_Click"
-                              ToolTip="左值 运算符 右值（可引用 {变量}）；插入后 Shift 多选行按 Tab 移入作为子步骤"/>
+                              ToolTip="条件表达式（if 结构：执行到才判断一次，可 {变量} 引用与 &amp;&amp;/|| 组合）；插入后 Shift 多选行按 Tab 移入作为子步骤"/>
                     <MenuItem Header="🔀 插入 elif（否则若·elseif）" x:Name="MenuInsertElseIf" Click="MenuInsertElseIf_Click"
                               ToolTip="插到当前分支链的末尾（else 之前）：前面的条件都不满足且本条件满足，才执行它的子步骤"/>
                     <MenuItem Header="🔀 插入 else（否则·兜底）" x:Name="MenuInsertElse" Click="MenuInsertElse_Click"

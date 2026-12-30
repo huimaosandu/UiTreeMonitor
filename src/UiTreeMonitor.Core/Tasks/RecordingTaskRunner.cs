@@ -1174,11 +1174,23 @@ public sealed class RecordingTaskRunner : IDisposable
         foreach (var m in members)
         {
             if (m.CondRole == CondRoles.Else) { matched = m; break; }
-            var left = ResolveOperand(m.ConditionLeft);
-            var right = ResolveOperand(m.ConditionRight);
-            var met = TriggerCondEval.Compare(m.ConditionOp, left, right, m.ConditionMode);
-            AppLog.Write("TASK", $"Condition step [{m.CondRole}]: '{left}' {m.ConditionOp} '{right}' → {(met ? "MET" : "NOT met")}");
-            evalLog += (evalLog.Length > 0 ? "；" : "") + $"{left} {m.ConditionOp} {right}";
+            bool met;
+            string logSeg;
+            if (m.ConditionExpr.Length > 0)
+            {
+                // 20261230 表达式版：与触发器同引擎（TriggerExpression），语义不同=执行到才判断一次（if 结构）
+                met = EvalConditionExpr(m.ConditionExpr);
+                logSeg = m.ConditionExpr;
+            }
+            else
+            {
+                var left = ResolveOperand(m.ConditionLeft);
+                var right = ResolveOperand(m.ConditionRight);
+                met = TriggerCondEval.Compare(m.ConditionOp, left, right, m.ConditionMode);
+                logSeg = $"{left} {m.ConditionOp} {right}";
+            }
+            AppLog.Write("TASK", $"Condition step [{m.CondRole}]: '{logSeg}' → {(met ? "MET" : "NOT met")}");
+            evalLog += (evalLog.Length > 0 ? "；" : "") + logSeg;
             if (met) { matched = m; break; }
             evalLog += " → 不满足";
         }
@@ -1967,6 +1979,20 @@ public sealed class RecordingTaskRunner : IDisposable
         catch (FormatException ex) // 语法错误（保存校验被绕过/手改任务文件）：包装上下文再上抛=任务失败
         {
             throw new InvalidOperationException($"触发器表达式语法错误: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>条件步骤表达式求值（20261230 表达式版）：与触发器同引擎同口径——保存时 DryRun 把关，
+    /// 运行期语法错误（手改任务文件绕过校验）fail-closed 上抛=任务失败。</summary>
+    private bool EvalConditionExpr(string expression)
+    {
+        try
+        {
+            return TriggerExpression.Evaluate(expression, SubstituteText, (op, l, r) => TriggerCondEval.Compare(op, l, r));
+        }
+        catch (FormatException ex)
+        {
+            throw new InvalidOperationException($"条件表达式语法错误: {ex.Message}", ex);
         }
     }
 

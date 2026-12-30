@@ -41,6 +41,9 @@ public partial class RecordingPanel : UserControl
     private ActionScript _script = new();          // 旧格式兼容（导出 JSON 用；树形 _steps 为主数据）
     private readonly List<StepNode> _steps = new(); // ★ 步骤树（action/loop/delay/timer/trigger，可嵌套）
     private RecordingTask? _currentTask;            // 当前打开的录制任务（保存任务按钮用）
+    // 步骤编辑撤销栈（20261230 用户指令：Ctrl+Z 撤回操作）——操作前深拷贝快照，只在变更真正落账时入栈
+    private readonly List<List<StepNode>> _undoStack = new();
+    private const int UndoCap = 50;                 // 上限=快照份数（深拷贝有内存成本，超出砍最旧）
     /// <summary>落盘时的内容快照（SnapshotForDirtyCheck）——之后每次刷新比对，驱动标题"（未保存）"标记。</summary>
     private string _savedJson = "";
     private bool _isRecording;
@@ -200,6 +203,7 @@ public partial class RecordingPanel : UserControl
             // 开始录制
             _script = new ActionScript { CreatedAt = DateTime.Now };
             _steps.Clear();
+            _undoStack.Clear(); // 新录制会话：撤销栈随之作废（旧快照回不到另一份脚本里）
             _currentTask = null; // 新录制会话脱离已打开任务（保存为新任务）
             _stepIndex = -1;
             _insertAnchor = null;      // 新录制会话重置插入锚点
@@ -1843,6 +1847,7 @@ public partial class RecordingPanel : UserControl
 
         _script.Records.Clear();
         _steps.Clear();
+        _undoStack.Clear(); // 清空：撤销栈随之作废
         _currentTask = null;
         _stepIndex = -1;
         _isRecording = false;
@@ -2294,6 +2299,7 @@ public partial class RecordingPanel : UserControl
 
             _currentTask = task;
             _steps.Clear();
+            _undoStack.Clear(); // 换任务：撤销栈作废（旧快照回不到另一份任务里）
             _steps.AddRange(task.Steps);
             _stepIndex = -1;
             RefreshTree();
@@ -2344,6 +2350,50 @@ public partial class RecordingPanel : UserControl
     /// 字段清单收口在 StepNode.Clone（Core）——此处手抄字段清单曾漏掉 20+ 字段，保存即丢配置。</summary>
     private static List<StepNode> CloneSteps(IEnumerable<StepNode> nodes) =>
         nodes.Select(n => n.Clone()).ToList();
+
+    // ==== 步骤编辑撤销（20261230 用户指令：Ctrl+Z 撤回 / Ctrl+S 保存）====
+
+    /// <summary>入栈一份操作前快照（深拷贝；超上限砍最旧）。约定：只在变更真正落账的调用点入栈——
+    /// 弹窗类操作先留快照、确认后才入栈（取消不入栈，栈里不留"什么都没变"的废帧）。</summary>
+    private void PushUndo(List<StepNode>? snapshot = null)
+    {
+        _undoStack.Add(snapshot ?? CloneSteps(_steps));
+        if (_undoStack.Count > UndoCap) _undoStack.RemoveAt(0);
+    }
+
+    /// <summary>Ctrl+Z：弹栈恢复步骤树（运行记账 RunResult 是会话态不随之回滚——撤销只回滚编辑）。</summary>
+    private void UndoLast()
+    {
+        if (_undoStack.Count == 0) { TxtStatus.Text = "没有可撤回的操作"; return; }
+        var snap = _undoStack[^1];
+        _undoStack.RemoveAt(_undoStack.Count - 1);
+        _steps.Clear();
+        _steps.AddRange(snap);
+        _selectedVm = null;
+        _anchorVm = null;
+        RefreshTree();
+        RefreshUI();
+        TxtStatus.Text = $"↩ 已撤回上一步操作（还可撤 {_undoStack.Count} 次；保存后生效到任务文件）";
+    }
+
+    /// <summary>面板级快捷键（PreviewKeyDown 先于子控件）：Ctrl+S=保存任务；Ctrl+Z=撤回步骤编辑。
+    /// 焦点在文本框内 Ctrl+Z 让给文本撤销（不抢系统行为）；Ctrl+S 恒拦（文本框里也没有"保存文本"语义）。</summary>
+    private void Panel_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.S && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control)
+        {
+            e.Handled = true;
+            if (_steps.Count == 0) { TxtStatus.Text = "没有步骤可保存（先录制或插入步骤）"; return; }
+            BtnSaveTask_Click(sender, e);
+            return;
+        }
+        if (e.Key == System.Windows.Input.Key.Z && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control
+            && System.Windows.Input.Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
+        {
+            e.Handled = true;
+            UndoLast();
+        }
+    }
 
     private double GetSpeedMultiplier() => CboSpeed.SelectedIndex switch
     {
@@ -2691,6 +2741,7 @@ public partial class RecordingPanel : UserControl
         var nodes = MultiOrSingleNodes();
         if (nodes.Count == 0) return;
         e.Handled = true;
+        PushUndo();
         int deleted = 0;
         foreach (var node in nodes)
         {
@@ -2852,11 +2903,13 @@ public partial class RecordingPanel : UserControl
     {
         var (list, index) = ResolveInsertPosition();
         var node = new StepNode { Kind = kind };
+        var before = CloneSteps(_steps); // 撤销快照：确认编辑才入栈（取消不入栈）
         list.Insert(index, node);
 
         // 新控制节点立即弹编辑（循环/延时/定时可改默认值；取消=放弃插入）
         if (EditNodeDialog(node, isNew: true))
         {
+            PushUndo(before);
             RefreshTree();
             RefreshUI();
             TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
@@ -3056,6 +3109,7 @@ public partial class RecordingPanel : UserControl
             return;
         }
         var branch = new StepNode { Kind = StepKinds.Condition, CondRole = role };
+        PushUndo();
         list.Insert(insertAt, branch);
         RefreshTree();
         RefreshUI();
@@ -3067,6 +3121,7 @@ public partial class RecordingPanel : UserControl
     {
         var (list, index) = ResolveInsertPosition();
         var node = new StepNode { Kind = StepKinds.Parallel };
+        PushUndo();
         list.Insert(index, node);
         RefreshTree();
         RefreshUI();
@@ -3107,9 +3162,11 @@ public partial class RecordingPanel : UserControl
         var (list, index) = ResolveInsertPosition();
         var node = new StepNode { Kind = StepKinds.Trigger };
         node.GeneralTrigger = new GeneralTriggerSpec();
+        var before = CloneSteps(_steps); // 撤销快照：确认编辑才入栈（取消不入栈）
         list.Insert(index, node); // 先挂树再查目录：stopAt=node 才能把"本步之后"的产出排除在外
         if (EditNodeDialog(node, isNew: true))
         {
+            PushUndo(before);
             RefreshTree();
             RefreshUI();
             TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
@@ -3130,9 +3187,11 @@ public partial class RecordingPanel : UserControl
     {
         var (list, index) = ResolveInsertPosition();
         var node = new StepNode { Kind = StepKinds.Goto };
+        var before = CloneSteps(_steps); // 撤销快照：确认编辑才入栈（取消不入栈）
         list.Insert(index, node);
         if (EditNodeDialog(node, isNew: true))
         {
+            PushUndo(before);
             RefreshTree();
             RefreshUI();
             TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
@@ -3154,6 +3213,7 @@ public partial class RecordingPanel : UserControl
                 node.ScreenshotFile, CurrentVariables())
             { Owner = Window.GetWindow(this) };
             if (shotDlg.ShowDialog() != true) return;
+            PushUndo();
             node.ScreenshotFile = shotDlg.ValueText.Trim();
             RefreshTree();
             RefreshUI();
@@ -3166,6 +3226,7 @@ public partial class RecordingPanel : UserControl
         var dlg = new ActionValueDialog(node.Action, paramIdx, CurrentVariables())
         { Owner = Window.GetWindow(this) };
         if (dlg.ShowDialog() != true) return;
+        PushUndo();
         var ps = (object?[])node.Action.Parameters!.Clone();
         ps[paramIdx] = dlg.ValueText;
         node.Action = node.Action with { Parameters = ps }; // ActionRecord 不可变：整体替换
@@ -3178,6 +3239,7 @@ public partial class RecordingPanel : UserControl
     {
         var (list, index) = ResolveInsertPosition();
         var node = new StepNode { Kind = kind };
+        PushUndo();
         list.Insert(index, node);
         RefreshTree();
         RefreshUI();
@@ -3238,6 +3300,7 @@ public partial class RecordingPanel : UserControl
                 Route = StepRoutes.FromSpec(specStr), // spec v3：路线录制时固化
             };
             var (list, index) = ResolveInsertPosition();
+            PushUndo();
             list.Insert(index, node);
             RefreshTree();
             RefreshUI();
@@ -3310,7 +3373,8 @@ public partial class RecordingPanel : UserControl
         var node = _selectedVm.Node;
         if (node.Kind == StepKinds.Action) { TxtStatus.Text = "动作步骤由录制产生，无编辑项"; return; }
         if (node.Kind == StepKinds.Parallel) { TxtStatus.Text = "并行组无参数可编辑：右键组内插入子步骤，或 Shift 多选步骤按 Tab 移入"; return; }
-        if (EditNodeDialog(node, position: _selectedVm.IndexText)) { RefreshTree(); TxtStatus.Text = $"已更新 {node.DisplayText}"; }
+        var before = CloneSteps(_steps); // 撤销快照：确认编辑才入栈（取消不入栈）
+        if (EditNodeDialog(node, position: _selectedVm.IndexText)) { PushUndo(before); RefreshTree(); TxtStatus.Text = $"已更新 {node.DisplayText}"; }
     }
 
     private void MenuDeleteStep_Click(object sender, RoutedEventArgs e)
@@ -3320,14 +3384,15 @@ public partial class RecordingPanel : UserControl
         if (nodes.Count == 0) return;
         if (nodes.Count > 1)
         {
-            // 批量删除不可撤销：确认一次（容器会连同其子步骤一并删除，含在提示里）
+            // 批量删除有确认（可 Ctrl+Z 撤回；容器会连同其子步骤一并删除，含在提示里）
             var r = System.Windows.MessageBox.Show(Window.GetWindow(this),
-                $"确定删除选中的 {nodes.Count} 个步骤？\n（容器步骤会连同其子步骤一并删除，此操作不可撤销）",
+                $"确定删除选中的 {nodes.Count} 个步骤？\n（容器步骤会连同其子步骤一并删除；删后可按 Ctrl+Z 撤回）",
                 "批量删除", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (r != MessageBoxResult.Yes) return;
         }
         var desc = nodes.Count == 1 ? nodes[0].DisplayText : $"{nodes.Count} 个步骤";
         int deleted = 0;
+        PushUndo();
         foreach (var node in nodes)
         {
             // 祖先容器已被先删的节点在树里找不到父列表 → 自然跳过（不重复计数）
@@ -3350,7 +3415,9 @@ public partial class RecordingPanel : UserControl
     {
         if (_selectedVm is null) return;
         var node = _selectedVm.Node;
+        var before = CloneSteps(_steps); // 撤销快照：移动成功才入栈（失败/到头不入栈）
         if (!StepTreeOps.Move(_steps, node, delta)) return;
+        PushUndo(before);
         RefreshTree();
         RestoreSelection(node); // ↑↓ 连续移动不丢选中
     }
@@ -3390,6 +3457,7 @@ public partial class RecordingPanel : UserControl
     private void MoveNodesIntoContainer(List<StepNode> nodes)
     {
         if (nodes.Count == 0) return;
+        var before = CloneSteps(_steps); // 撤销快照：有实际移动才入栈（全被拒不入栈）
         int moved = 0, blocked = 0, fastSwitched = 0;
         foreach (var node in nodes)
         {
@@ -3401,6 +3469,8 @@ public partial class RecordingPanel : UserControl
             }
             else blocked++;
         }
+        if (moved == 0) return; // 无实际变化不入栈（快照留作下次用没意义，丢弃）
+        PushUndo(before);
         RefreshTree();
         TxtStatus.Text = moved > 0
             ? $"已把 {moved} 个步骤移入上方容器{(blocked > 0 ? $"（{blocked} 个无上方容器/不可移）" : "")}{(fastSwitched > 0 ? $"（{fastSwitched} 个截图步已切快速模式）" : "")}（Tab=移入，多选生效）"
@@ -3413,12 +3483,15 @@ public partial class RecordingPanel : UserControl
     private void MoveNodesOutOfContainer(List<StepNode> nodes)
     {
         if (nodes.Count == 0) return;
+        var before = CloneSteps(_steps); // 撤销快照：有实际移动才入栈（全被拒不入栈）
         int moved = 0, blocked = 0;
         foreach (var node in nodes)
         {
             if (StepTreeOps.MoveOutOfContainer(_steps, node)) moved++;
             else blocked++;
         }
+        if (moved == 0) return; // 无实际变化不入栈
+        PushUndo(before);
         RefreshTree();
         TxtStatus.Text = moved > 0
             ? $"已把 {moved} 个步骤移出上层容器（插到容器之后）{(blocked > 0 ? $"（{blocked} 个已在根级，无需移出）" : "")}"
@@ -3428,6 +3501,7 @@ public partial class RecordingPanel : UserControl
     private void MenuToggleEnabled_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedVm is null) return;
+        PushUndo();
         _selectedVm.Node.IsEnabled = !_selectedVm.Node.IsEnabled;
         RefreshTree();
         TxtStatus.Text = _selectedVm.Node.IsEnabled

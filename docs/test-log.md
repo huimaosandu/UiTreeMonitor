@@ -2,6 +2,20 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-30 实机反馈批④：触发器超时选项 + Ctrl+Z/Ctrl+S + 触发器/条件判断职责区分 + 条件判断表达式编辑器
+
+- **影响面分级留痕**：①超时=GeneralTriggerSpec.TimeoutSec 既有字段 UI 暴露（秒/分/时单位换算，0=无限等待既有语义）；②Ctrl+Z/Ctrl+S=RecordingPanel 快照式撤销栈（StepNode.Clone 收口深拷贝，无新契约，纯 UI 会话态）；③职责区分=文案/页签名/删分支模板按钮（引擎不动：触发器本就是 TimeoutSec 时限内轮询求值）；④条件表达式编辑器=StepNode.ConditionExpr 可选字段（JSON 缺字段=空串=走 Left/Op/Right 旧路径，行为零变化）+ TriggerExpression 单源复用（DryRun 保存校验 + Runner Evaluate 分支，fail-closed 同口径）+ 旧字段载入自动转表达式文本（不编辑不迁移）。均不碰 charter/architecture 条目 → **L3 单 agent**（编排判据 B1：变更+上下文一窗稳装；无 A 项命中）。
+- **完成标准**：
+  1. 触发器弹窗三页签共用超时行：数值+秒/分/时单位，0=永远等待；保存换算回秒。✅（编译门；交互实机待验）
+  2. Ctrl+Z 撤回步骤编辑操作（插入/删除/移动/移入移出容器/启停/编辑弹窗确认/插入值），Ctrl+S=保存任务；文本框内 Ctrl+Z 让给文本撤销。✅（编译门；交互实机待验，纯 UI 无单测）
+  3. 触发器界面=when 语义：页签"条件触发"→"值触发"、删"插入分支模板"按钮、hint 说明超时轮询语义。✅（文案落点）
+  4. 条件判断编辑器=角色下拉（if/elif/else）+ 表达式框 + 变量/符号插入行（与触发器同款共享 PopulateOpSyms/InsertSelectedSym）+ else 禁用输入；保存 DryRun 校验 fail-closed；旧任务 Left/Op/Right 载入自动转表达式文本。✅（ConditionExprTests 9 例）
+  5. Runner 条件求值：表达式非空走 TriggerExpression.Evaluate（语法错误=InvalidOperationException 任务失败），否则旧 ResolveOperand 路径。✅（Expr_SyntaxError_FailsClosed + Legacy_Fields_StillWork 两例钉住）
+- **命令**：TDD 先行 `dotnet test --filter ConditionExprTests` → 红（CS0117 ConditionExpr 未定义）→ 实现 → `dotnet test` 全量
+- **回执关键行**：`已通过! - 失败: 0，通过: 461，总计: 461`（452 基线 + ConditionExpr 9）；App 编译门 exit 0。
+- **失败项与处理**：①XAML ToolTip 含 `&&` 未转义 MC3000 → `&amp;&amp;`；②TextBoxBase 全限定名写错命名空间（在 System.Windows.Controls.Primitives 非 Controls）→ 修正。均为编译期拦截，无行为影响。
+- **未覆盖/残留风险**：①Ctrl+Z/Ctrl+S/超时单位/新条件编辑器交互均纯 UI 无单测——实机验收点；②撤销只回滚编辑结构，运行记账（RunResult 状态色）不随之回滚（会话态）；③换录制会话/清空/打开任务时撤销栈清空（旧快照不跨任务）；④旧任务表达式迁移只覆盖单比较（op 映射 == != >= <= > < 包含），旧"比较类型"显式模式随改版移除（表达式比较=Auto 口径：两侧可解析数值按数值比否则文本比）——旧行为依赖显式文本比较模式的任务迁移后语义可能变化，实测中以 Auto 口径为准。
+
 ## 2026-12-30 实机反馈批③：通知默认文案带树形步骤号 + "设置继续执行依然截止"修复
 
 - **影响面分级留痕**：①通知文案=ExecuteNotification 默认分支读 `_nodeIndexText`（BuildStepNumbering 既有编号表，无新契约）；②继续模式失效=E3 读码定位（面板回放 `BtnPlayAll_Click` 与单步运行 `MenuRunStep_Click` 各自 `new RecordingTask` 只拷 Name/Steps/Mode/Variables，`FailureContinue` 被丢——模式设置弹窗写的是 `_currentTask`，面板回放跑的是丢失字段的副本）。均不碰 charter/architecture 条目 → **L3 单 agent**。
