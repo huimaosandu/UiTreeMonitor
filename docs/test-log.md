@@ -636,3 +636,8 @@
 - **修复（commit 本次）**：①PatternActionDialog ctor：ReadName+ProcessId 诊断读值收进 try/catch（pid 缺省 0）；②MainWindow PatternAction_Click「Actions clicked」诊断块整体 try/catch（BoundingRectangle 同为 dynamic，同类隐患）；③已核查 FRESH 分支 pid/rect 读值原本就在 try 内。
 - **测试记录**：Debug 构建 EXIT=0；`dotnet test UiTreeMonitor.sln` → `已通过! - 失败: 0，通过: 402`；publish EXIT=0（76.8MB 08:38 exe）；实机回归——复刻同场景（悬停 Edge → Actions），且真实使用中连续 3 个弹窗以 `element pid=0`（正是崩溃触发条件）正常打开、Scroll(SmallIncrement,SmallIncrement)→Succeeded，进程存活。
 - **教训落点**：A11yElement 所有 dynamic 属性（ProcessId/Name/BoundingRectangle…）读值必须 try/catch 兜底——诊断/日志代码不许成为崩溃点。
+
+## 【小改】20261230 Run action 支持连续点击（用户反馈：点一次就置灰）
+
+- **改法**：PatternActionView 删掉一次性 `_executed` 门；Delay=0 路径执行完立即恢复按钮（倒计时路径原本就在 Tick 里恢复）。置灰本意是防重复提交，实际把"调参数重跑"堵死了——Pattern 动作调试需要连续执行。
+- **测试记录**：Debug EXIT=0；402/402 绿；publish EXIT=0（08:42 exe）。实机：打开 ValuePattern 弹窗连点两次 Run action → 日志两条 `Invoking SetValue()` + 两次 `Run() → Succeeded`（08:43:14 / 08:43:25），每次点击后按钮 enabled=true。

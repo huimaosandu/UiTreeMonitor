@@ -33,7 +33,6 @@ public partial class PatternActionView : UserControl
     private readonly MethodInfo _method;
     private readonly DispatcherTimer _timer;
     private int _countdown;
-    private bool _executed;
     private readonly List<ParamVM> _paramVMs = new();
 
     /// <summary>执行完成回调。</summary>
@@ -113,6 +112,7 @@ public partial class PatternActionView : UserControl
         else
         {
             ExecuteNow();
+            BtnRun.IsEnabled = true; // 可连续点击：执行完立即恢复按钮（倒计时路径在 Tick 里恢复）
         }
     }
 
@@ -133,9 +133,7 @@ public partial class PatternActionView : UserControl
 
     private void ExecuteNow()
     {
-        if (_executed) return;
-        _executed = true;
-
+        // 可连续点击：不再做一次性 _executed 门（曾导致 Run action 点一次就置灰无法重跑）
         // 收集参数值
         object?[]? paramsArray = null;
         if (_paramVMs.Count > 0)
