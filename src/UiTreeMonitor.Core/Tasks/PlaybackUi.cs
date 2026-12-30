@@ -18,6 +18,6 @@ public sealed record PromptAnswer(bool Confirmed, string? Input, bool Cancelled 
 public sealed class PlaybackUi
 {
     public Action<System.Drawing.Rectangle, bool>? ScreenHighlight { get; init; }
-    public Action<string, string, int>? Notify { get; init; }   // (标题, 正文, 自动关闭秒数；0=常驻直到点击)
+    public Action<string, string, int, string>? Notify { get; init; }   // (标题, 正文, 自动关闭秒数 0=常驻直到点击, 级别=NotifyLevels)
     public Func<StepNode, PromptAnswer>? Prompt { get; init; }  // 入参=步骤配置，出参=用户应答
 }

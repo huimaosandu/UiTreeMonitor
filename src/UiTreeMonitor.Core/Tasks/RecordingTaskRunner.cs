@@ -61,6 +61,8 @@ public sealed class RecordingTaskRunner : IDisposable
     private readonly PlaybackUi? _ui;
     private readonly CancellationTokenSource _cts = new();
     private ParallelBranchPool? _parallelPool; // 并行分支槽位线程池（一次 Run 一套，随任务终止回收）
+    private readonly HashSet<Guid> _chainSkipped = new(); // 链内已由链头代理求值且未命中的成员（容器轮询到时短路跳过）
+    private readonly HashSet<Guid> _chainHit = new();     // 链内命中的成员（子步骤已由链头代理执行完；轮询到时静默跳过且不覆盖其命中记账）
     private Thread? _thread;
     private volatile TaskRunSnapshot _snapshot = new() { State = RecTaskRunState.Pending };
     private readonly ActionReplayer _replayer = new();
@@ -475,24 +477,39 @@ public sealed class RecordingTaskRunner : IDisposable
             // 内置变量 total 已退场（20261228）：只有循环步骤才有 index/total——循环体每轮写入
             StartMonitorDataWriter(flat); // 项3 加固：首拍前建 CSV 文件，增量写线程就位
             StartLocateVerifierIfWarranted(flat); // 定位缓存：梯度周期全校验（独立线程，不占采集节奏）
-            foreach (var step in Task.Steps)
+            for (var i = 0; i < Task.Steps.Count; i++)
             {
                 if (_cts.IsCancellationRequested) break;
+                var step = Task.Steps[i];
                 if (!step.IsEnabled) continue;
                 try
                 {
-                    ExecuteNode(step, flat, ref index, round: 0);
+                    ExecuteNode(step, flat, ref index, round: 0, siblings: Task.Steps);
                 }
                 catch (StepSignalException sig)
                 {
                     // 项5 任务级兜底：stop=全任务终止（按正常完成记账，不判失败）；
-                    // break/continue 到根级=无外层容器，按跳过处理并记账（不静默、也不失败）
+                    // break/continue 到根级=无外层容器，按跳过处理并记账（不静默、也不失败）；
+                    // goto=根级认领（目标必在根列表且在本步之后——ExecuteGoto 已校验，这里兜运行期手改的口子）
                     if (sig.SignalKind == StepKinds.StopTask)
                     {
                         AppLog.Write("TASK", "StopTask step: 任务被「停止任务」步骤终止（按正常完成记账）");
                         Set(RecTaskRunState.Completed, "已由停止任务步骤终止");
                         endedByStop = true;
                         break;
+                    }
+                    if (sig.SignalKind == StepKinds.Goto)
+                    {
+                        var targetIdx = Task.Steps.FindIndex(s => s.Id == sig.TargetId);
+                        if (targetIdx < 0)
+                            throw new InvalidOperationException("跳转目标不存在或不与跳转步骤同层——只支持同一父列表内的向后跳转");
+                        if (targetIdx <= i)
+                            throw new InvalidOperationException($"只允许向后跳转——目标「{Brief(Task.Steps[targetIdx].DisplayText)}」在本步骤之前，向前跳有死循环风险，重复执行请用循环步骤");
+                        if (!Task.Steps[targetIdx].IsEnabled)
+                            throw new InvalidOperationException($"跳转目标「{Brief(Task.Steps[targetIdx].DisplayText)}」已禁用——请先启用目标步骤或改选其他目标");
+                        AppLog.Write("TASK", $"Goto: 根级认领跳转 → [{targetIdx}] {Brief(Task.Steps[targetIdx].DisplayText)}（跳过 {targetIdx - i - 1} 步）");
+                        i = targetIdx - 1; // for 自增后落在目标
+                        continue;
                     }
                     AppLog.Write("TASK", $"Signal step: {sig.SignalKind} 无外层 循环/触发器 容器，按跳过处理（后续步骤继续）");
                 }
@@ -611,7 +628,9 @@ public sealed class RecordingTaskRunner : IDisposable
             AppLog.Write("TASK", $"Seeded {Task.Variables.Count} declared variables: {string.Join(", ", Task.Variables.Select(v => v.Name))}");
     }
 
-    private void ExecuteNode(StepNode node, List<StepNode> flat, ref int index, int round)
+    /// <summary>执行单节点。siblings=node 所在的父列表（根级=根列表，循环/触发器/并行组子级=各自 Children）——
+    /// 仅条件步骤的 if/elseif/else 链扫描用（沿同一列表向后找分支）；其余步骤忽略。</summary>
+    private void ExecuteNode(StepNode node, List<StepNode> flat, ref int index, int round, List<StepNode>? siblings = null)
     {
         _cts.Token.ThrowIfCancellationRequested();
         if (!node.IsEnabled) return;
@@ -625,7 +644,7 @@ public sealed class RecordingTaskRunner : IDisposable
         var runStart = DateTime.Now; // {N.StartTime}（执行完随成败一起落账）
         try
         {
-            ExecuteKind(node, flat, ref index, round);
+            ExecuteKind(node, flat, ref index, round, siblings);
             node.LastVarChanges = ComputeVarChanges(node, varsBefore, VarsSnapshot());
             RecordStepRun(node, runStart, DateTime.Now, ok: true); // {N.Ok}=True/{N.StartTime}/{N.EndTime}
         }
@@ -689,17 +708,19 @@ public sealed class RecordingTaskRunner : IDisposable
 
     /// <summary>控制信号异常（项5 响应动作，2026-12-23 批2）：break/continue 由最近的 循环/触发器 容器捕获
     /// （break 只退一层——嵌套循环的内层先捕获）；stop 穿透容器由任务级捕获；并行组内只终止所在分支。
-    /// SignalKind=StepKinds 值（Break/Continue/StopTask）。</summary>
-    private sealed class StepSignalException(string signalKind) : Exception(signalKind)
+    /// goto（20261230）由目标步骤所在层的序列执行器捕获重定位游标（只许向后跳）。
+    /// SignalKind=StepKinds 值（Break/Continue/StopTask/Goto）；TargetId 仅 Goto 用。</summary>
+    private sealed class StepSignalException(string signalKind, Guid targetId = default) : Exception(signalKind)
     {
         public string SignalKind => signalKind;
+        public Guid TargetId => targetId;
     }
 
     /// <summary>按 Kind 分派执行。★ 运行结果记账的唯一收口：各 ExecuteXxx 只返回结果文本，
     /// 由本方法写入 node.RunResult（成功）——"结果只进日志不回节点"曾三度复发（d325d26/520d3b0/0892f8a），
     /// 根因是记账下放给各方法"记得写"；现在新增步骤类型只要走本分派，结果必然落节点。
     /// 失败分支在 ExecuteNode 的 catch 统一写"失败: 原因"。</summary>
-    private void ExecuteKind(StepNode node, List<StepNode> flat, ref int index, int round)
+    private void ExecuteKind(StepNode node, List<StepNode> flat, ref int index, int round, List<StepNode>? siblings = null)
     {
         string result;
         switch (node.Kind)
@@ -793,8 +814,7 @@ public sealed class RecordingTaskRunner : IDisposable
                     try
                     {
                         var childSw = System.Diagnostics.Stopwatch.StartNew(); // E5 埋点：子步骤全程（读值/记账在段内自报）
-                        foreach (var child in node.Children)
-                            ExecuteNode(child, flat, ref index, round: i);
+                        RunChildrenSequence(node.Children, flat, ref index, round: i);
                         Uia.ProfileProbe.AddMs("循环.子步骤", childSw.Elapsed.TotalMilliseconds);
                         prevChildMs = childSw.Elapsed.TotalMilliseconds; // 供下一轮的 循环.周期 尖峰拆账
                     }
@@ -863,6 +883,12 @@ public sealed class RecordingTaskRunner : IDisposable
                 };
                 throw new StepSignalException(node.Kind);
 
+            case StepKinds.Goto:
+                Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
+                ExecuteGoto(node, siblings);
+                result = ""; // 不可达：ExecuteGoto 校验通过必抛跳转信号，校验失败抛失败异常（赋值仅为编译器赋值分析）
+                break;
+
             case StepKinds.Screenshot:
                 Set(RecTaskRunState.Running, node.DisplayText, index: index, round: round, nodeId: node.Id);
                 if (!ScreenshotDueThisBeat(round, node.ScreenshotBeatEveryN))
@@ -901,7 +927,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 break;
 
             case StepKinds.Condition:
-                result = ExecuteCondition(node, flat, ref index, round);
+                result = ExecuteCondition(node, siblings, flat, ref index, round);
                 break;
 
             case StepKinds.Parallel:
@@ -941,9 +967,9 @@ public sealed class RecordingTaskRunner : IDisposable
         }
         try
         {
-            _ui.Notify(title, text, node.NotifyDurationSec);
+            _ui.Notify(title, text, node.NotifyDurationSec, node.NotifyLevel);
             SetLastVars(true, text);
-            AppLog.Write("TASK", $"Notify step OK: {title} / {text} (auto-close {node.NotifyDurationSec}s, 0=sticky)");
+            AppLog.Write("TASK", $"Notify step OK: [{node.NotifyLevel}] {title} / {text} (auto-close {node.NotifyDurationSec}s, 0=sticky)");
             return $"已通知：{Brief(text)}";
         }
         catch (Exception ex)
@@ -1075,23 +1101,129 @@ public sealed class RecordingTaskRunner : IDisposable
         return $"{{{node.VarName}}} = {value}";
     }
 
-    /// <summary>条件判断步骤：左值 条件 右值（两侧先 {变量}/{N.Result} 替换，含算术符号再按表达式求值）；
-    /// 满足才执行子步骤，不满足整段跳过（不是失败）。比较类型（项6）：Auto=双侧可解析数值按数值比否则文本比；
-    /// 显式 数值/文本/文本忽略大小写/布尔 优先（不合法即该步失败，fail-closed）。</summary>
-    private string ExecuteCondition(StepNode node, List<StepNode> flat, ref int index, int round)
+    /// <summary>条件判断步骤（20261230 if/elseif/else 链）：
+    /// · if（链头，旧任务缺省）：求值不满足→沿同一父列表向后扫连续的 否则若/否则 逐个求值；
+    ///   命中第一个满足的分支=执行其子步骤；全不满足且无 否则=整段跳过（不是失败）。
+    /// · elseif/else 脱链到达（无前导 if，如被单独运行/移动排序破坏）=fail-closed 任务失败——分支语义依赖链头。
+    /// 链成员=同一列表内连续的启用条件节点（禁用成员视同不存在；遇非条件节点或下一个 if 链即止）。</summary>
+    private string ExecuteCondition(StepNode node, List<StepNode>? siblings, List<StepNode> flat, ref int index, int round)
     {
-        var left = ResolveOperand(node.ConditionLeft);
-        var right = ResolveOperand(node.ConditionRight);
-        var met = TriggerCondEval.Compare(node.ConditionOp, left, right, node.ConditionMode);
+        // 角色归一：JSON 手改成未知值=该步失败（fail-closed），不静默当 if
+        var role = node.CondRole switch
+        {
+            null or "" or CondRoles.If => CondRoles.If,
+            CondRoles.ElseIf => CondRoles.ElseIf,
+            CondRoles.Else => CondRoles.Else,
+            var other => throw new InvalidOperationException($"条件分支角色未知: '{other}'（只支持 if / elseif / else）"),
+        };
+        if (role != CondRoles.If)
+        {
+            if (_chainHit.Remove(node.Id)) // 命中成员：子步骤已由链头代理执行完——返回空串让唯一写点不覆盖其命中记账
+                return "";
+            if (!_chainSkipped.Remove(node.Id)) // 在账=链头已代理求值并判本分支不命中
+                throw new InvalidOperationException(
+                    "「否则若/否则」分支必须跟在条件判断（if/否则若）之后使用——不能脱离分支链单独执行" +
+                    "（请把它移到所属 if 之后，或删除该分支）");
+            SetLastVars(true, "不满足"); // 与链头不命中记账同口径
+            return "条件不成立，已随 if 链跳过";
+        }
 
-        var conditionText = $"{left} {node.ConditionOp} {right}";
-        SetLastVars(true, met ? "满足" : "不满足"); // 步骤本身执行成功；满足与否看 lastResult
-        AppLog.Write("TASK", $"Condition step: '{left}' {node.ConditionOp} '{right}' → {(met ? "MET" : "NOT met")}");
-        if (!met) return $"{conditionText} → 不满足，跳过子步骤";
-        foreach (var child in node.Children)
-            ExecuteNode(child, flat, ref index, round);
-        return $"{conditionText} → 满足，子步骤 {node.Children.Count} 个已执行";
+        // 收集链：从链头向后扫同一列表（siblings=父容器子列表；根级=根列表），连续的启用条件节点
+        var members = new List<StepNode> { node };
+        if (siblings is not null)
+        {
+            for (var i = siblings.IndexOf(node) + 1; i < siblings.Count; i++)
+            {
+                var s = siblings[i];
+                if (s.Kind != StepKinds.Condition) break;
+                if (!s.IsEnabled) continue; // 禁用成员视同不存在（ExecuteNode 也会跳过它）
+                if (s.CondRole == CondRoles.ElseIf) members.Add(s);
+                else if (s.CondRole == CondRoles.Else) { members.Add(s); break; } // else=链尾
+                else break; // 下一个 if=另一条链
+            }
+        }
+        foreach (var m in members) { _chainSkipped.Remove(m.Id); _chainHit.Remove(m.Id); } // 重置本链两本账（循环每轮重评，上一轮的账不得残留）
+
+        // 依序求值：第一个满足即命中；else 无条件式=兜底命中
+        var evalLog = "";
+        StepNode? matched = null;
+        foreach (var m in members)
+        {
+            if (m.CondRole == CondRoles.Else) { matched = m; break; }
+            var left = ResolveOperand(m.ConditionLeft);
+            var right = ResolveOperand(m.ConditionRight);
+            var met = TriggerCondEval.Compare(m.ConditionOp, left, right, m.ConditionMode);
+            AppLog.Write("TASK", $"Condition step [{m.CondRole}]: '{left}' {m.ConditionOp} '{right}' → {(met ? "MET" : "NOT met")}");
+            evalLog += (evalLog.Length > 0 ? "；" : "") + $"{left} {m.ConditionOp} {right}";
+            if (met) { matched = m; break; }
+            evalLog += " → 不满足";
+        }
+
+        // 未命中成员进跳过账（容器轮询到时短路"已随链跳过"）；命中成员进命中账（轮询到时静默跳过）
+        foreach (var m in members)
+            if (!ReferenceEquals(m, matched)) _chainSkipped.Add(m.Id);
+
+        if (matched is null)
+        {
+            SetLastVars(true, "不满足");
+            return members.Count > 1 ? $"{evalLog}；无「否则」分支 → 整段跳过" : $"{evalLog} → 不满足，跳过子步骤";
+        }
+        _chainHit.Add(matched.Id);
+        SetLastVars(true, "满足");
+        RunChildrenSequence(matched.Children, flat, ref index, round);
+        // 命中分支节点也记同一份结果：链头代理求值不经过它自己的 ExecuteNode 写点，
+        // 不写的话树上命中行没有记账（用户看不出哪个分支 fired）
+        var chainResult = matched.CondRole == CondRoles.Else
+            ? $"{evalLog}；否则（兜底）命中，子步骤 {matched.Children.Count} 个已执行"
+            : $"{evalLog} → 满足，子步骤 {matched.Children.Count} 个已执行";
+        matched.RunResult = chainResult;
+        return chainResult;
     }
+
+    /// <summary>步骤跳转（20261230）：抛 Goto 信号，由目标步骤所在层的序列执行器认领并重定位游标。
+    /// 目标只认 Id（改名/插步不断链）；只许向后跳（防死循环）、目标须启用、须存在可认领层——
+    /// 三项校验在认领点（RunChildrenSequence / 根级）做：只有认领层知道自己的列表，
+    /// 跨层跳转（容器内跳到根层目标=跳出容器继续后面步骤）在最内层校验必然误拒。
+    /// 校验失败 fail-closed=任务失败。</summary>
+    private void ExecuteGoto(StepNode node, List<StepNode>? siblings)
+    {
+        if (node.TargetStepId == Guid.Empty)
+            throw new InvalidOperationException("跳转未配置目标");
+        AppLog.Write("TASK", $"Goto step: 跳转 → {Brief(node.TargetName)}（Id={node.TargetStepId}）");
+        node.RunResult = $"已发出跳转 → 「{Brief(node.TargetName)}」"; // 信号步不走统一收口（同 break/continue 口径）
+        throw new StepSignalException(StepKinds.Goto, node.TargetStepId);
+    }
+
+    /// <summary>按顺序执行一组同层兄弟步骤（根级除外——根级在 Run 里自带同款认领逻辑），
+    /// 并捕获本层可认领的跳转信号：目标在本列表内=校验向后+启用后重定位游标继续；
+    /// 不在本列表=原样上抛给外层容器认领。</summary>
+    private void RunChildrenSequence(List<StepNode> children, List<StepNode> flat, ref int index, int round)
+    {
+        for (var i = 0; i < children.Count; i++)
+        {
+            var child = children[i];
+            if (!child.IsEnabled) continue;
+            try
+            {
+                ExecuteNode(child, flat, ref index, round, siblings: children);
+            }
+            catch (StepSignalException sig) when (sig.SignalKind == StepKinds.Goto)
+            {
+                var targetIdx = children.FindIndex(s => s.Id == sig.TargetId);
+                if (targetIdx < 0) throw; // 非本层目标：向上传播给外层容器认领
+                if (targetIdx <= i)
+                    throw new InvalidOperationException($"只允许向后跳转——「{Brief(children[targetIdx].DisplayText)}」在本步骤之前，向前跳有死循环风险，重复执行请用循环步骤");
+                if (!children[targetIdx].IsEnabled)
+                    throw new InvalidOperationException($"跳转目标「{Brief(children[targetIdx].DisplayText)}」已禁用——请先启用目标步骤或改选其他目标");
+                AppLog.Write("TASK", $"Goto: 本层认领跳转 → [{targetIdx}] {Brief(children[targetIdx].DisplayText)}（跳过 {targetIdx - i - 1} 步）");
+                i = targetIdx - 1; // for 自增后落在目标
+            }
+        }
+    }
+
+    /// <summary>子树内是否含指定 Kind 的步骤（并行组禁入检查用：跳转嵌在更深的容器里也拦）。</summary>
+    private static bool SubtreeContainsKind(StepNode n, string kind)
+        => n.Kind == kind || n.Children.Any(c => SubtreeContainsKind(c, kind));
 
     /// <summary>条件操作数求值：{变量}/{N.Result} 替换；替换后含算术符号再按表达式求值（如 "{limit} * 2"），
     /// 否则原样返回（纯数值或文本）。</summary>
@@ -1490,6 +1622,15 @@ public sealed class RecordingTaskRunner : IDisposable
     {
         var children = node.Children.Where(c => c.IsEnabled).ToList();
         if (children.Count == 0) return "并行组无启用的子步骤，跳过";
+        // if/elseif/else 链禁入并行组（fail-closed）：链分支落在同一列表的连续成员上依赖串行顺序，
+        // 并行组分支各自线程并发执行=语义不成立——配置期就该被拦，这里兜运行期手改任务文件的口子
+        var strayBranch = node.Children.FirstOrDefault(c => c.IsEnabled && c.Kind == StepKinds.Condition && c.CondRole != CondRoles.If);
+        if (strayBranch is not null)
+            throw new InvalidOperationException("并行组内不支持「否则若/否则」分支（分支链依赖串行顺序）——请把它移出并行组，或改用独立的条件判断步骤");
+        // 跳转步骤同样禁入并行组：并行分支无串行游标可重定位——子树内任何一层都不许（fail-closed）
+        var strayGoto = node.Children.FirstOrDefault(c => c.IsEnabled && SubtreeContainsKind(c, StepKinds.Goto));
+        if (strayGoto is not null)
+            throw new InvalidOperationException("并行组内不支持步骤跳转（并行分支无先后顺序可跳）——请把跳转步骤移出并行组");
 
         Set(RecTaskRunState.Running, $"{node.DisplayText} 并发执行中", index: index, round: round, nodeId: node.Id);
         AppLog.Write("TASK", $"Parallel step: {children.Count} 个子步骤并发启动（全部结束才继续）");
@@ -1510,7 +1651,7 @@ public sealed class RecordingTaskRunner : IDisposable
                 children.Select(child => (Action)(() =>
                 {
                     var localIndex = 0; // 并行子线程各自记扁平序号，不共享 index（ref 参数不能跨线程共享）
-                    Uia.ProfileProbe.Measure("并行.分支体", () => ExecuteNode(child, flat, ref localIndex, round));
+                    Uia.ProfileProbe.Measure("并行.分支体", () => ExecuteNode(child, flat, ref localIndex, round, siblings: node.Children));
                 })).ToList()));
 
         for (var i = 0; i < children.Count; i++)
@@ -1603,8 +1744,7 @@ public sealed class RecordingTaskRunner : IDisposable
                     AppLog.Write("TASK", $"Trigger MET: '{t.ElementName}' {t.Property} = '{value}' → 执行子步骤 {node.Children.Count} 个");
                     try
                     {
-                        foreach (var child in node.Children)
-                            ExecuteNode(child, flat, ref index, round: round);
+                        RunChildrenSequence(node.Children, flat, ref index, round: round);
                     }
                     catch (StepSignalException sig) when (sig.SignalKind is StepKinds.Break or StepKinds.Continue)
                     {
@@ -1682,11 +1822,13 @@ public sealed class RecordingTaskRunner : IDisposable
 
     // ==== 通用触发器（项4，批2）：多源条件 AND/OR/NOT + 边沿 + 防抖 + 冷却 ====
 
-    /// <summary>单条件的边沿判定基线（PropertyChange 任意变化模式：首读作基线不触发）。</summary>
+    /// <summary>单条件的边沿判定基线（PropertyChange 任意变化模式：首读作基线不触发；
+    /// 键盘条件：首拍只记键态基线不触发——等待开始前就已按住的组合不算"按下"）。</summary>
     private sealed class GenCondState
     {
         public bool HasBaseline;
         public string Baseline = "";
+        public bool KeyWasDown; // 键盘条件上一拍键态（上升沿判定）
     }
 
     /// <summary>通用触发器等待循环：冷却检查 → 逐条件求值 → AND/OR/NOT 组合 → 防抖（组合结果持续 HoldMs 为真）
@@ -1739,8 +1881,7 @@ public sealed class RecordingTaskRunner : IDisposable
                     AppLog.Write("TASK", $"General trigger MET（{(firedCount == 1 ? "首次" : $"第 {firedCount} 次")}）: {g.Summary()} → 执行子步骤 {node.Children.Count} 个");
                     try
                     {
-                        foreach (var child in node.Children)
-                            ExecuteNode(child, flat, ref index, round: round);
+                        RunChildrenSequence(node.Children, flat, ref index, round: round);
                     }
                     catch (StepSignalException sig) when (sig.SignalKind is StepKinds.Break or StepKinds.Continue)
                     {
@@ -1767,7 +1908,11 @@ public sealed class RecordingTaskRunner : IDisposable
                 }
                 throw new InvalidOperationException($"通用触发器等待超时（{g.TimeoutSec}s）：{g.Summary()}"); // RunResult 失败记账由 ExecuteNode 统一写
             }
-            Sleep(Math.Max(50, g.PollIntervalMs));
+            // 含键盘条件时轮询提速（300ms→50ms 档）：300ms 轮询会漏掉 <300ms 的快速点按（键态是瞬时采样非"按下过"）
+            var pollMs = g.Conditions.Any(c => c.Source == TriggerSources.Key)
+                ? Math.Min(g.PollIntervalMs, 50)
+                : g.PollIntervalMs;
+            Sleep(Math.Max(50, pollMs));
         }
     }
 
@@ -1840,6 +1985,22 @@ public sealed class RecordingTaskRunner : IDisposable
                         return value is not null && value != state.Baseline; // 任意变化
                     }
                 }
+
+            case TriggerSources.Key:
+            {
+                // ⌨ 键盘条件：GetAsyncKeyState 全局键态轮询 + 上升沿（按下瞬间触发一次；持续按住不重复）。
+                // 首拍作基线：等待开始前就已按住不算"按下"，须先松开再按。
+                if (!state.HasBaseline)
+                {
+                    state.HasBaseline = true;
+                    state.KeyWasDown = KeyboardHotkey.IsDown(c.KeyCombo);
+                    return false;
+                }
+                var down = KeyboardHotkey.IsDown(c.KeyCombo);
+                var rise = down && !state.KeyWasDown;
+                state.KeyWasDown = down;
+                return rise;
+            }
 
             default:
                 throw new InvalidOperationException($"通用触发器未知触发源: {c.Source}");
@@ -1931,7 +2092,7 @@ public sealed class RecordingTaskRunner : IDisposable
                         try
                         {
                             foreach (var child in node.Children)
-                                ExecuteNode(child, flat, ref index, round: round);
+                                ExecuteNode(child, flat, ref index, round: round, siblings: node.Children);
                         }
                         catch (StepSignalException sig) when (sig.SignalKind is StepKinds.Break or StepKinds.Continue)
                         {

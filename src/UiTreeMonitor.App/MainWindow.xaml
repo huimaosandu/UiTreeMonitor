@@ -210,7 +210,7 @@
                                         <MenuItem Header="快捷键设置…" Click="MenuRecTaskHotkey_Click"/>
                                         <MenuItem Header="固定到托盘" x:Name="MenuRecTaskPin" IsCheckable="True" Click="MenuRecTaskPin_Click"/>
                                         <Separator/>
-                                        <MenuItem Header="移除（仅列表）" Click="MenuRecTaskRemove_Click"/>
+                                        <MenuItem Header="移除（仅列表）" x:Name="MenuRecTaskRemove" Click="MenuRecTaskRemove_Click"/>
                                         <Separator/>
                                         <MenuItem Header="🧹 清空录制任务（保留固定）" x:Name="MenuRecTaskClearAll"
                                                   Click="MenuRecTaskClearAll_Click"
@@ -218,7 +218,8 @@
                                     </ContextMenu>
                                 </GroupBox.ContextMenu>
                                 <!-- Background=White 保证空白区域命中右键；行样式与监控任务列表一致（内容拉伸对齐） -->
-                                <ListView x:Name="RecTaskList" SelectionMode="Single" Background="White"
+                                <!-- 20261230 SelectionMode=Extended：Shift 连选 / Ctrl 点选，移除与停止按整批选中集工作 -->
+                                <ListView x:Name="RecTaskList" SelectionMode="Extended" Background="White"
                                           MouseRightButtonUp="RecTaskList_MouseRightButtonUp"
                                           PreviewMouseLeftButtonDown="RecTaskList_PreviewMouseLeftButtonDown"
                                           MouseDoubleClick="RecTaskList_MouseDoubleClick">

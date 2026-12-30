@@ -120,8 +120,8 @@ public partial class RecordingPanel : UserControl
 
     /// <summary>截图步骤的屏幕高亮（MainWindow 注入：主线程上显示/关闭空心框；on=false 关闭）。</summary>
     public static Action<System.Drawing.Rectangle, bool>? ShowScreenHighlight { get; set; }
-    /// <summary>通知步骤的弹窗通道（MainWindow 注入，主线程 Dispatcher 上弹右下角通知）。</summary>
-    public static Action<string, string, int>? ShowNotify { get; set; }
+    /// <summary>通知步骤的弹窗通道（MainWindow 注入，主线程 Dispatcher 上弹右下角通知；level=NotifyLevels 四级）。</summary>
+    public static Action<string, string, int, string>? ShowNotify { get; set; }
     /// <summary>弹窗步骤的模态应答通道（MainWindow 注入；ShowDialog 阻塞回放线程直至用户应答）。</summary>
     public static Func<StepNode, Core.Tasks.PromptAnswer>? ShowPrompt { get; set; }
 
@@ -1943,7 +1943,7 @@ public partial class RecordingPanel : UserControl
         {
             ScreenHighlight = (r, on) => Dispatcher.Invoke(() => ShowScreenHighlight?.Invoke(r, on)),
             // 通知发后即忘：BeginInvoke 不阻塞回放线程；弹窗必须等用户应答：Invoke 同步阻塞
-            Notify = (t, x, sec) => Dispatcher.BeginInvoke(() => ShowNotify?.Invoke(t, x, sec)),
+            Notify = (t, x, sec, lv) => Dispatcher.BeginInvoke(() => ShowNotify?.Invoke(t, x, sec, lv)),
             Prompt = n => Dispatcher.Invoke(() => ShowPrompt?.Invoke(n) ?? Core.Tasks.PromptAnswer.Cancel()),
         }, locatedResolver: ResolveElementLocated); // 定位缓存 B 方案：读路径带 rid 徽章（快校验+梯度全校验）
         _playRunner.StateChanged += snap => Dispatcher.BeginInvoke(() =>
@@ -2770,6 +2770,16 @@ public partial class RecordingPanel : UserControl
         SepStepC.Visibility = vis;
         MenuToggleEnabled.Visibility = vis;
         MenuDeleteStep.Visibility = vis;
+        // 分支链插入项只在条件行出现（分支必须挂在 if/否则若 后——空白处/其他种类隐藏，少即是明确）
+        var ctxNode = _contextVm?.Node;
+        var branchVis = ctxNode is { Kind: StepKinds.Condition } && ctxNode.CondRole is CondRoles.If or CondRoles.ElseIf
+            ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        MenuInsertElseIf.Visibility = branchVis;
+        MenuInsertElse.Visibility = branchVis;
+        // 插入值只在含字符串参数的动作行出现（键入 SetValue 等）；纯点击动作无文本参数可插
+        var valueVis = ctxNode?.Action is { } act && Array.Exists(act.Parameters ?? [], p => p is string)
+            ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        MenuInsertValue.Visibility = valueVis;
         // 多选激活时删除项显式报数（用户能看出"删的是这一批"而非单行）
         var multiCount = FlattenVms(TvSteps.ItemsSource as List<StepVm>).Count(vm => vm.IsMultiSelected);
         MenuDeleteStep.Header = multiCount > 1 ? $"🗑 删除（已选 {multiCount} 个）" : "🗑 删除";
@@ -2862,13 +2872,14 @@ public partial class RecordingPanel : UserControl
         // 触发器/截图：目标元素来自已保存配置（重配置元素=删除后重新插入捕获）；读值经 ResolveElement 实时解析
         string spec = node.Kind == StepKinds.Screenshot ? node.ScreenshotSpec : node.Trigger?.ElementSpec ?? "";
         string name = node.Kind == StepKinds.Screenshot ? node.ScreenshotName : node.Trigger?.ElementName ?? "";
+        var siblingSteps = FindParentList(node, _steps, out _); // 跳转步骤的候选目标=同层兄弟（引擎契约：只许同层向后跳）
         var dlg = new StepEditDialog(node, spec, name,
             // ★ 方案B（2026-12-23 AppHangB1）：弹窗内"读当前值"按钮同样走有界读——超时回 null（弹窗按读不到处理）
             prop => UiBoundedReader.Read(() =>
                 RecordingTaskRunner.TryReadProperty(ResolveElement, spec, prop, out var v) ? v : null).Value,
             CurrentVariables(), position, isNew,
             // 步骤产出变量目录（20261225）：本步之前的产出才可选（当前步自己的产出在它执行前不可用）
-            StepVarCatalog.Build(_steps, node))
+            StepVarCatalog.Build(_steps, node), siblingSteps)
         { Owner = Window.GetWindow(this) };
         var ok = dlg.ShowDialog() == true;
         if (ok) RegisterStepWrittenVar(node); // 项2：写入型步骤（计算/条件存变量等）确认后自动登记变量表
@@ -3005,6 +3016,48 @@ public partial class RecordingPanel : UserControl
     private void MenuInsertCalc_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Calc);
     private void MenuInsertCondition_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Condition);
 
+    // ---- if/elseif/else 分支链（20261230）：插入否则若/否则=插到选中条件节点所在链的末尾 ----
+
+    private void MenuInsertElseIf_Click(object sender, RoutedEventArgs e) => InsertChainBranch(CondRoles.ElseIf);
+    private void MenuInsertElse_Click(object sender, RoutedEventArgs e) => InsertChainBranch(CondRoles.Else);
+
+    /// <summary>插入分支到选中条件节点所在的 if 链末尾（elseif=最后一个链成员之后、else 之前；else=链尾）。
+    /// 选中行不是 if/否则若=拒绝（分支必须挂链）；链内已有 else 再插 else=拒绝（每链只一个兜底）。</summary>
+    private void InsertChainBranch(string role)
+    {
+        var node = _contextVm?.Node ?? _selectedVm?.Node;
+        if (node is null || node.Kind != StepKinds.Condition
+            || node.CondRole is not (CondRoles.If or CondRoles.ElseIf))
+        {
+            TxtStatus.Text = "⚠ 插入否则若/否则：请先右键一条条件判断（if）或否则若（elseif）行——分支必须挂在它后面";
+            return;
+        }
+        var list = FindParentList(node, _steps, out var idx);
+        if (list is null) { TxtStatus.Text = "⚠ 未找到该步骤所在的列表"; return; }
+
+        // 扫链尾：从选中行向后收集连续的启用条件成员，定位插入点（else 之前 / 链末）
+        var insertAt = idx + 1;
+        var hasElse = false;
+        for (var i = idx + 1; i < list.Count; i++)
+        {
+            var s = list[i];
+            if (s.Kind != StepKinds.Condition || !s.IsEnabled) break;
+            if (s.CondRole == CondRoles.ElseIf) insertAt = i + 1;
+            else if (s.CondRole == CondRoles.Else) { hasElse = true; break; }
+            else break; // 下一个 if=链尽
+        }
+        if (role == CondRoles.Else && hasElse)
+        {
+            TxtStatus.Text = "⚠ 这条分支链已有「否则」（每条链只能一个兜底）——如需多级兜底请改成 否则若";
+            return;
+        }
+        var branch = new StepNode { Kind = StepKinds.Condition, CondRole = role };
+        list.Insert(insertAt, branch);
+        RefreshTree();
+        RefreshUI();
+        TxtStatus.Text = $"已插入 {branch.DisplayText}——右键它编辑配置（否则无需配置；子步骤 Shift 多选按 Tab 移入）";
+    }
+
     /// <summary>插入并行组：无参数可配（子步骤=后续插入/移入），直接落节点不弹编辑。</summary>
     private void MenuInsertParallel_Click(object sender, RoutedEventArgs e)
     {
@@ -3052,6 +3105,42 @@ public partial class RecordingPanel : UserControl
     private void MenuInsertStopTask_Click(object sender, RoutedEventArgs e) => InsertResponseAction(StepKinds.StopTask);
     private void MenuInsertBreak_Click(object sender, RoutedEventArgs e) => InsertResponseAction(StepKinds.Break);
     private void MenuInsertContinue_Click(object sender, RoutedEventArgs e) => InsertResponseAction(StepKinds.Continue);
+
+    /// <summary>插入步骤跳转（20261230）：直接弹编辑弹窗选目标（跳转不配目标没有意义）；
+    /// 取消编辑=放弃插入（与触发器同款流程）。</summary>
+    private void MenuInsertGoto_Click(object sender, RoutedEventArgs e)
+    {
+        var (list, index) = ResolveInsertPosition();
+        var node = new StepNode { Kind = StepKinds.Goto };
+        list.Insert(index, node);
+        if (EditNodeDialog(node, isNew: true))
+        {
+            RefreshTree();
+            RefreshUI();
+            TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）";
+        }
+        else
+            list.RemoveAt(index);
+    }
+
+    /// <summary>插入值（20261230）：编辑动作步骤的首个字符串参数（键入 SetValue 的写入值等），
+    /// 文本框右键可插入 {变量}——运行期动作字符串参数自动做变量替换（引擎既有通道），无需新机制。</summary>
+    private void MenuInsertValue_Click(object sender, RoutedEventArgs e)
+    {
+        var node = _contextVm?.Node;
+        if (node?.Action is null) return;
+        var paramIdx = Array.FindIndex(node.Action.Parameters ?? [], p => p is string);
+        if (paramIdx < 0) return;
+        var dlg = new ActionValueDialog(node.Action, paramIdx, CurrentVariables())
+        { Owner = Window.GetWindow(this) };
+        if (dlg.ShowDialog() != true) return;
+        var ps = (object?[])node.Action.Parameters!.Clone();
+        ps[paramIdx] = dlg.ValueText;
+        node.Action = node.Action with { Parameters = ps }; // ActionRecord 不可变：整体替换
+        RefreshTree();
+        RefreshUI();
+        TxtStatus.Text = $"已更新动作参数（运行时 {{变量}} 会替换为变量值）";
+    }
 
     private void InsertResponseAction(string kind)
     {

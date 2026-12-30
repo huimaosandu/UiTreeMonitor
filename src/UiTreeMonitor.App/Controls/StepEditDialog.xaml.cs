@@ -2,8 +2,10 @@
 // 触发器目标元素由蓝框烧杯捕获（随鼠标捕获/录制中悬停点烧杯），弹窗只读展示 + 实时读值验证
 // pixels 帧差通道（spec v3 阶段④）：监控点由"取鼠标落点"现取（sig[0]+winrect+相对点），阈值/去抖可调
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Input;
 using UiTreeMonitor.Core.Models;
 using UiTreeMonitor.Core.Uia;
 
@@ -21,16 +23,20 @@ public partial class StepEditDialog : Window
     /// <summary>步骤产出变量目录（20261225；20261228 字段英文化）：之前每步的 Result/Ok/StartTime/EndTime + 特有产出；
     /// null/空=无目录（级联步骤下拉只剩「任务变量」项）。</summary>
     private readonly IReadOnlyList<StepVarEntry>? _stepVars;
+    /// <summary>跳转步骤所在层列表（20261230）：候选目标=本步之后启用的兄弟步骤；null=非跳转步骤。</summary>
+    private readonly List<StepNode>? _siblingSteps;
 
     public bool Saved { get; private set; }
 
     /// <summary>触发器节点须传入烧杯捕获的元素定位；循环/延时/定时元素参数可传空；
     /// taskVariables=任务变量声明（编辑弹窗的"选变量"下拉数据源）；
     /// position=步骤序号文案（如 "3" 或 "1.2"，标题里标识编辑的是哪一步）；isNew=插入流程（标题用"新增"）；
-    /// stepVars=步骤产出变量目录（StepVarCatalog.Build 产物，全弹窗"选变量"下拉的步骤条目来源）。</summary>
+    /// stepVars=步骤产出变量目录（StepVarCatalog.Build 产物，全弹窗"选变量"下拉的步骤条目来源）；
+    /// siblingSteps=跳转步骤所在父列表（候选目标来源，只列其后的启用步骤）。</summary>
     public StepEditDialog(StepNode node, string elementSpec = "", string elementName = "",
         Func<string, string?>? readProperty = null, IReadOnlyList<TaskVariable>? taskVariables = null,
-        string position = "", bool isNew = false, IReadOnlyList<StepVarEntry>? stepVars = null)
+        string position = "", bool isNew = false, IReadOnlyList<StepVarEntry>? stepVars = null,
+        List<StepNode>? siblingSteps = null)
     {
         InitializeComponent();
         _node = node;
@@ -39,6 +45,7 @@ public partial class StepEditDialog : Window
         _readProperty = readProperty;
         _taskVars = taskVariables;
         _stepVars = stepVars;
+        _siblingSteps = siblingSteps;
 
         WireVarCombos();
         RebuildVarPickers();      // 统一级联：步骤下拉条目（"选择步骤…"占位 + 各步 + 任务变量）+ bare 下拉任务变量
@@ -60,8 +67,14 @@ public partial class StepEditDialog : Window
             StepKinds.Prompt => "弹窗步骤",
             StepKinds.ReadValue => "读值步骤",
             StepKinds.Calc => "计算步骤",
-            StepKinds.Condition => "条件判断",
+            StepKinds.Condition => node.CondRole switch
+            {
+                CondRoles.ElseIf => "否则若（elseif）",
+                CondRoles.Else => "否则（else）",
+                _ => "条件判断",
+            },
             StepKinds.Parallel => "并行组",
+            StepKinds.Goto => "步骤跳转",
             StepKinds.SetVar => "变量步骤",
             _ => "步骤",
         };
@@ -75,7 +88,7 @@ public partial class StepEditDialog : Window
             StepKinds.Loop => "运行到此步重复执行子步骤，直到结束条件满足；每轮间隔可调",
             StepKinds.Delay => "运行到此步暂停指定时长后继续",
             StepKinds.Timer => "运行到此步等待到指定时刻再继续；时刻已过=立即继续",
-            StepKinds.Trigger when node.GeneralTrigger is not null => "轮询求值触发条件（「条件触发」页签：插入变量与计算符号组合表达式，可手编辑；「定时器」页签：等间隔/到时刻的纯时间触发），成立后执行其子步骤；保存时校验语法并提示错误位置；超时=该步失败并中止任务。元素触发请用「元素监控采样 + 条件判断」组合",
+            StepKinds.Trigger when node.GeneralTrigger is not null => "轮询求值触发条件（「条件触发」页签：插入变量与计算符号组合表达式，可手编辑，或插入 if/否则若/否则 分支模板；「定时器」页签：等间隔/到时刻的纯时间触发；「键盘触发」页签：按下快捷键组合即触发，后台也响应），成立后执行其子步骤；保存时校验语法并提示错误位置；超时=该步失败并中止任务。元素触发请用「元素监控采样 + 条件判断」组合",
             StepKinds.Trigger => "轮询监控目标（元素属性 / pixels 帧差），条件满足后执行其子步骤；超时=该步失败并中止任务（旧版触发器，仍兼容运行）",
             StepKinds.Monitor => "运行到此步读一次目标属性，按提取规则出值（默认不存变量；哪条规则需要引用就在哪条填存入变量名；旧任务按 {首名}/{首名.序} 回落）；重复采样用外层 循环/定时器 控制（单拍语义）",
             StepKinds.Screenshot => "运行到此步按目标元素定位实时截图保存；完整路径存入 {lastResult}，后续步骤可在步骤下拉选 Result 引用",
@@ -83,8 +96,14 @@ public partial class StepEditDialog : Window
             StepKinds.Prompt => "运行到此步暂停任务、弹窗等待用户应答；用户点取消=该步失败、任务中止",
             StepKinds.ReadValue => "按目标元素定位读取属性值存入变量，供后续步骤以 {变量名} 引用",
             StepKinds.Calc => "算术表达式（可引用 {变量}）求值后存入变量，供条件判断与动作参数使用",
-            StepKinds.Condition => "求值两侧并比较：满足=执行子步骤，不满足=整段跳过继续",
+            StepKinds.Condition => node.CondRole switch
+            {
+                CondRoles.ElseIf => "前面的条件都不满足且本条件满足，才执行本分支的子步骤",
+                CondRoles.Else => "前面的条件全都不满足时执行本分支的子步骤（兜底，无条件式可配）",
+                _ => "求值两侧并比较：满足=执行子步骤，不满足=看后面的 否则若/否则 分支，都没有=整段跳过继续",
+            },
             StepKinds.Parallel => "组内子步骤各自线程并发执行，全部结束才继续；任一失败=组失败（编辑入口已拦截：本步骤无参数可配）",
+            StepKinds.Goto => "执行到此步跳过中间步骤、从目标步骤继续；只允许向后跳（同层内；在循环/触发器里可跳到容器外根级目标=提前结束容器）",
             StepKinds.SetVar => "把值按字面文本存入任务变量（先替换 {变量}），供后续步骤引用",
             _ => "",
         };
@@ -199,6 +218,10 @@ public partial class StepEditDialog : Window
                 TxtNotifyTitle.Text = node.NotifyTitle;
                 TxtNotifyText.Text = node.NotifyText;
                 TxtNotifyDuration.Text = node.NotifyDurationSec.ToString();
+                CboNotifyLevel.SelectedIndex = node.NotifyLevel switch
+                {
+                    NotifyLevels.Success => 1, NotifyLevels.Fail => 2, NotifyLevels.Warn => 3, _ => 0,
+                };
                 break;
 
             case StepKinds.Prompt:
@@ -249,6 +272,16 @@ public partial class StepEditDialog : Window
                     CompareModes.Number => 1, CompareModes.Text => 2, CompareModes.TextIgnoreCase => 3,
                     CompareModes.Bool => 4, _ => 0,
                 };
+                // 20261230 分支角色：否则=无条件式（输入区禁用），否则若=正常编辑；角标提示当前角色
+                if (node.CondRole == CondRoles.Else)
+                {
+                    TxtCondRoleHint.Text = "🔀 否则（else 兜底）：前面的条件全都不满足时执行本分支的子步骤——没有条件式可配；子步骤在步骤树 Shift 多选按 Tab 移入";
+                    TxtCondLeft.IsEnabled = CboCondOp.IsEnabled = CboCondMode.IsEnabled = TxtCondRight.IsEnabled = false;
+                    CboInsCondLeft.IsEnabled = CboVarStepCondLeft.IsEnabled = CboInsCondRight.IsEnabled = CboVarStepCondRight.IsEnabled = false;
+                }
+                else if (node.CondRole == CondRoles.ElseIf)
+                    TxtCondRoleHint.Text = "🔀 否则若（elseif）：前面的条件都不满足且本条件满足时，才执行本分支的子步骤";
+                TxtCondRoleHint.Visibility = TxtCondRoleHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
                 break;
 
             case StepKinds.SetVar:
@@ -256,8 +289,35 @@ public partial class StepEditDialog : Window
                 TxtSetVarName.Text = node.VarName;
                 TxtSetValue.Text = node.VarValue;
                 break;
+
+            case StepKinds.Goto:
+                PnlGoto.Visibility = Visibility.Visible;
+                LoadGotoTargets();
+                break;
         }
     }
+
+    /// <summary>跳转候选目标：同层列表里位于本步之后、且启用的步骤（引擎契约：只许同层向后跳；
+    /// 目标是容器步骤也可以——跳进去从头执行）。已配置的目标若不在候选里（如被禁用）仍列出并标注，便于改配。</summary>
+    private void LoadGotoTargets()
+    {
+        _gotoCandidates.Clear();
+        CboGotoTarget.Items.Clear();
+        if (_siblingSteps is null) return;
+        var selfIdx = _siblingSteps.IndexOf(_node);
+        for (var i = selfIdx + 1; i < _siblingSteps.Count; i++)
+        {
+            var s = _siblingSteps[i];
+            if (!s.IsEnabled && s.Id != _node.TargetStepId) continue;
+            _gotoCandidates.Add(s);
+            CboGotoTarget.Items.Add($"[{i - selfIdx}] {(s.IsEnabled ? "" : "（已禁用）")}{s.DisplayText}");
+        }
+        // 反填已配置目标
+        var cur = _gotoCandidates.FindIndex(s => s.Id == _node.TargetStepId);
+        if (cur >= 0) CboGotoTarget.SelectedIndex = cur;
+    }
+
+    private readonly List<StepNode> _gotoCandidates = new();
 
     /// <summary>实际使用的元素 spec（编辑已有触发器时优先其保存值）。</summary>
     private string _elementSpecUsed = "";
@@ -507,6 +567,14 @@ public partial class StepEditDialog : Window
             TxtGenExpr.Text = g.Expression.Length > 0 ? g.Expression : GenExpressionFromConditions(g);
             CboGenVarStep.SelectedIndex = 0; // 占位中性态（表达式框恒可直接编辑，无「手写」条目）
             TabGenMode.SelectedIndex = 0; // 条件触发页签
+            warn = g.Conditions.Any(c => c.Source is TriggerSources.Time or TriggerSources.Element or TriggerSources.Key);
+        }
+        else if (g.Conditions.FirstOrDefault(c => c.Source == TriggerSources.Key) is { } kc)
+        {
+            // ⌨ 键盘条件 → 反填键盘触发页签（多条键盘条件只取第一条，其余保存时丢弃——键盘条件单条）
+            TxtGenKey.Text = kc.KeyCombo;
+            CboGenVarStep.SelectedIndex = 0;
+            TabGenMode.SelectedIndex = 2; // 键盘触发页签
             warn = g.Conditions.Any(c => c.Source is TriggerSources.Time or TriggerSources.Element);
         }
         else if (g.Conditions.FirstOrDefault(c => c.Source == TriggerSources.Time) is { } tc)
@@ -515,7 +583,7 @@ public partial class StepEditDialog : Window
             LoadTimeCondToEditor(tc);
             CboGenVarStep.SelectedIndex = 0;
             TabGenMode.SelectedIndex = 1; // 定时器页签
-            warn = g.Conditions.Any(c => c.Source == TriggerSources.Element);
+            warn = g.Conditions.Any(c => c.Source is TriggerSources.Element or TriggerSources.Key);
         }
         else
         {
@@ -818,6 +886,65 @@ public partial class StepEditDialog : Window
     /// <summary>时:分:秒 解析（兼容 时:分 与 9:5 这样少位写法）。</summary>
     private static readonly string[] TimeFormats = { @"hh\:mm\:ss", @"h\:mm\:ss", @"hh\:mm", @"h\:mm" };
 
+    // ==== 键盘触发页签 + 分支模板（20261230）====
+
+    /// <summary>分支模板插入的子节点（撤销账）：编辑确认前关窗（取消/✕）=原样移除，确认=留在触发器下。</summary>
+    private readonly List<StepNode> _branchTemplateChildren = new();
+
+    /// <summary>「插入分支模板」：在触发器下追加 if / 否则若 / 否则 三个空条件子节点（门槛+分支语义——
+    /// 触发器表达式决定何时触发，触发后由分支链选一组子步骤）。重复点击=再插一组（用户自己删多余的）。</summary>
+    private void BtnGenBranchTemplate_Click(object sender, RoutedEventArgs e)
+    {
+        _branchTemplateChildren.Add(new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.If });
+        _branchTemplateChildren.Add(new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.ElseIf });
+        _branchTemplateChildren.Add(new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.Else });
+        _node.Children.AddRange(_branchTemplateChildren);
+        TxtGenBranchHint.Text = $"已插入 {_branchTemplateChildren.Count / 3} 组分支（共 {_node.Children.Count} 个子步骤）——确认关闭弹窗后，在步骤树右键逐个编辑各分支条件";
+    }
+
+    /// <summary>未确认关窗（取消/✕/系统关机）=移除本次插入的分支模板子节点（插入不残留半成品）。</summary>
+    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (Saved) return;
+        foreach (var n in _branchTemplateChildren) _node.Children.Remove(n);
+    }
+
+    /// <summary>快捷键捕获：输入框内直接按下组合即记入（修饰键单独按不入账，Esc 清空）。</summary>
+    private void TxtGenKey_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        e.Handled = true;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift
+            or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
+            return; // 只按了修饰键：等待主键
+        if (key == Key.Escape) { TxtGenKey.Text = ""; return; }
+        var parts = new List<string>();
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) parts.Add("Ctrl");
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) parts.Add("Shift");
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) parts.Add("Alt");
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Windows)) parts.Add("Win");
+        parts.Add(MainKeyName(key));
+        TxtGenKey.Text = string.Join("+", parts);
+    }
+
+    private void BtnGenKeyClear_Click(object sender, RoutedEventArgs e) => TxtGenKey.Text = "";
+
+    /// <summary>WPF Key → 组合文本主键名（与 KeyboardHotkey 解析表同口径）。</summary>
+    private static string MainKeyName(Key k) => k switch
+    {
+        Key.Space => "Space", Key.Enter or Key.Return => "Enter", Key.Escape => "Esc", Key.Tab => "Tab",
+        Key.Back => "Backspace", Key.Delete => "Delete", Key.Insert => "Insert", Key.Home => "Home", Key.End => "End",
+        Key.PageUp => "PageUp", Key.PageDown => "PageDown",
+        Key.Up => "Up", Key.Down => "Down", Key.Left => "Left", Key.Right => "Right",
+        Key.Pause => "Pause",
+        Key.NumPad0 => "Num0", Key.NumPad1 => "Num1", Key.NumPad2 => "Num2", Key.NumPad3 => "Num3",
+        Key.NumPad4 => "Num4", Key.NumPad5 => "Num5", Key.NumPad6 => "Num6", Key.NumPad7 => "Num7",
+        Key.NumPad8 => "Num8", Key.NumPad9 => "Num9",
+        Key.Add => "Num+", Key.Subtract => "Num-", Key.Multiply => "Num*", Key.Divide => "Num/", Key.Decimal => "Num.",
+        _ when k >= Key.D0 && k <= Key.D9 => ((char)('0' + (k - Key.D0))).ToString(),
+        _ => k.ToString(), // A-Z / F1-F24 的 ToString 即规范名；其余键原样（KeyboardHotkey 校验兜底）
+    };
+
     private void BtnOk_Click(object sender, RoutedEventArgs e)
     {
         TxtError.Foreground = System.Windows.Media.Brushes.Red;
@@ -876,25 +1003,35 @@ public partial class StepEditDialog : Window
                 break;
 
             case StepKinds.Trigger when _node.GeneralTrigger is not null:
-                // 20261229 表达式改版③：定时器=特殊触发器收进「定时器」页签——页签=1 时纯时间触发（存 Time 条件、
-                // 清表达式），页签=0=表达式单源——DryRun 校验语法（错误带位置，留在弹窗不关闭），过关写 Expression 清条件；
+                // 20261229 表达式改版③ + 20261230 页签三选一：页签=0 表达式（DryRun 校验语法）、=1 纯时间、
+                // =2 键盘快捷键——过关写 Expression 清条件（单条件源=当前页签）；
                 // 高级（边沿/防抖/冷却/超时/轮询）编辑区已删——沿用载入值/默认值不覆盖
-                TriggerCondition? timeCond = null;
-                if (TabGenMode.SelectedIndex == 1)
+                TriggerCondition? singleCond = null;
+                switch (TabGenMode.SelectedIndex)
                 {
-                    timeCond = BuildTimeCondFromEditor(out var terr);
-                    if (timeCond is null) { TxtError.Text = terr; return; }
-                }
-                else
-                {
-                    var exprErr = Core.Tasks.TriggerExpression.DryRun(TxtGenExpr.Text);
-                    if (exprErr is not null) { TxtError.Text = $"触发条件有误：{exprErr}"; return; }
+                    case 1: // 定时器页签
+                        singleCond = BuildTimeCondFromEditor(out var terr);
+                        if (singleCond is null) { TxtError.Text = terr; return; }
+                        break;
+                    case 2: // 键盘触发页签
+                        var keyErr = Core.Tasks.KeyboardHotkey.Validate(TxtGenKey.Text);
+                        if (keyErr is not null) { TxtError.Text = $"快捷键无效：{keyErr}"; return; }
+                        singleCond = new TriggerCondition
+                        {
+                            Source = TriggerSources.Key,
+                            KeyCombo = Core.Tasks.KeyboardHotkey.Normalize(TxtGenKey.Text),
+                        };
+                        break;
+                    default: // 条件触发页签（表达式）
+                        var exprErr = Core.Tasks.TriggerExpression.DryRun(TxtGenExpr.Text);
+                        if (exprErr is not null) { TxtError.Text = $"触发条件有误：{exprErr}"; return; }
+                        break;
                 }
                 _node.GeneralTrigger.Conditions.Clear();
-                if (timeCond is not null)
+                if (singleCond is not null)
                 {
                     _node.GeneralTrigger.Expression = "";
-                    _node.GeneralTrigger.Conditions.Add(timeCond);
+                    _node.GeneralTrigger.Conditions.Add(singleCond);
                 }
                 else
                 {
@@ -969,6 +1106,10 @@ public partial class StepEditDialog : Window
                 _node.NotifyTitle = TxtNotifyTitle.Text.Trim();
                 _node.NotifyText = TxtNotifyText.Text.Trim();
                 _node.NotifyDurationSec = nd;
+                _node.NotifyLevel = CboNotifyLevel.SelectedIndex switch
+                {
+                    1 => NotifyLevels.Success, 2 => NotifyLevels.Fail, 3 => NotifyLevels.Warn, _ => NotifyLevels.Info,
+                };
                 break;
 
             case StepKinds.Prompt:
@@ -1019,6 +1160,10 @@ public partial class StepEditDialog : Window
                 _node.CalcExpression = expr;
                 break;
 
+            case StepKinds.Condition when _node.CondRole == CondRoles.Else:
+                // 否则（兜底）分支：无条件式可配，直接确认（子步骤在步骤树里维护）
+                break;
+
             case StepKinds.Condition:
                 if (string.IsNullOrWhiteSpace(TxtCondLeft.Text) || string.IsNullOrWhiteSpace(TxtCondRight.Text))
                 { TxtError.Text = "左值与右值都不能为空"; return; }
@@ -1042,6 +1187,16 @@ public partial class StepEditDialog : Window
                 { TxtError.Text = "变量名不合法：须字母/下划线开头，仅字母数字下划线"; return; }
                 _node.VarName = TxtSetVarName.Text.Trim();
                 _node.VarValue = TxtSetValue.Text;
+                break;
+
+            case StepKinds.Goto:
+                if (CboGotoTarget.SelectedIndex < 0 || CboGotoTarget.SelectedIndex >= _gotoCandidates.Count)
+                { TxtError.Text = "请选择跳转目标步骤（同层、位于本步之后）"; return; }
+                var gotoTarget = _gotoCandidates[CboGotoTarget.SelectedIndex];
+                if (!gotoTarget.IsEnabled)
+                { TxtError.Text = "跳转目标已禁用——请先启用目标步骤或改选其他目标"; return; }
+                _node.TargetStepId = gotoTarget.Id; // 只存 Id：目标改名/插步不断链
+                _node.TargetName = gotoTarget.DisplayText; // 显示名快照（仅树行展示）
                 break;
         }
         Saved = true;

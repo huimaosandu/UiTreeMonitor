@@ -283,6 +283,7 @@ public partial class MainWindow : Window
         if (_trayIcon?.ContextMenuStrip is not { } menu) return;
         menu.Items.Clear();
         menu.Items.Add("打开软件", null, (_, _) => RestoreFromTray());
+        menu.Items.Add("⏹ 停止所有任务", null, (_, _) => Dispatcher.BeginInvoke(StopAllRecTasks)); // 20261230：一键停全部运行中回放
         menu.Items.Add("退出软件", null, (_, _) => ExitFromTray());
         menu.Items.Add(new WinForms.ToolStripSeparator());
         // 只显示固定（📌）的任务：固定=常驻托盘
@@ -446,9 +447,11 @@ public partial class MainWindow : Window
 
     private void RecTaskList_MouseRightButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        // ListView 右键不自动选中：命中测试选中所在行，菜单项按 SelectedItem/选中行工作
+        // ListView 右键不自动选中：命中测试选中所在行，菜单项按 SelectedItem/选中行工作。
+        // 20261230 多选（Extended）：右键已在选中集内的行=保留整批选择（批量移除/停止用）；
+        // 只在点的是未选中行时才单选该行（标准多选语义）
         var item = ItemsControl.ContainerFromElement(RecTaskList, e.OriginalSource as DependencyObject) as ListViewItem;
-        if (item is not null) item.IsSelected = true;
+        if (item is not null && !item.IsSelected) item.IsSelected = true;
     }
 
     private void RecTaskList_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -515,7 +518,15 @@ public partial class MainWindow : Window
         MenuRecTaskPin.IsEnabled = true;
         MenuRecTaskPin.IsChecked = sel.Pinned; // 勾选态跟随当前行（勾上=固定到托盘）
         MenuRecTaskStart.IsEnabled = !running;
-        MenuRecTaskStop.IsEnabled = running;
+        // 20261230 多选：停止/移除按整批工作，菜单头报数（用户能看出"操作的是这一批"）
+        var selCount = RecTaskList.SelectedItems.OfType<RecTaskEntry>().Count();
+        var selRunning = RecTaskList.SelectedItems.OfType<RecTaskEntry>().Count(x => x.Runner is not null
+            && x.Runner.Snapshot.State is Core.Tasks.RecTaskRunState.Running
+                or Core.Tasks.RecTaskRunState.WaitingTimer
+                or Core.Tasks.RecTaskRunState.WaitingTrigger);
+        MenuRecTaskStop.IsEnabled = selRunning > 0;
+        MenuRecTaskStop.Header = selCount > 1 ? $"停止任务（选中 {selCount} 个，运行中 {selRunning} 个）" : "停止任务";
+        MenuRecTaskRemove.Header = selCount > 1 ? $"移除（仅列表，已选 {selCount} 个）" : "移除（仅列表）";
     }
 
     /// <summary>录制任务"固定到托盘"：勾选=常驻（托盘右键可见可启动，重启自动恢复）；取消勾选还原为会话内任务。</summary>
@@ -600,13 +611,41 @@ public partial class MainWindow : Window
 
     private void MenuRecTaskStop_Click(object sender, RoutedEventArgs e)
     {
-        if (RecTaskList.SelectedItem is not RecTaskEntry entry || entry.Runner is null)
+        // 20261230 多选：按整批选中集停止（含右键前的 Shift/Ctrl 多选）
+        var selected = RecTaskList.SelectedItems.OfType<RecTaskEntry>()
+            .Where(x => x.Runner is not null
+                && x.Runner.Snapshot.State is Core.Tasks.RecTaskRunState.Running
+                    or Core.Tasks.RecTaskRunState.WaitingTimer
+                    or Core.Tasks.RecTaskRunState.WaitingTrigger).ToList();
+        if (selected.Count == 0)
         {
-            TxtStatus.Text = "停止录制任务：请先右键单击任务行选中它，且任务已启动";
+            TxtStatus.Text = "停止录制任务：请先选中任务行，且任务已启动";
             return;
         }
-        entry.Runner.Stop();
-        TxtStatus.Text = $"■ 录制任务 '{entry.Name}' 停止中…";
+        foreach (var entry in selected) entry.Runner!.Stop();
+        TxtStatus.Text = selected.Count == 1
+            ? $"■ 录制任务 '{selected[0].Name}' 停止中…"
+            : $"■ {selected.Count} 个录制任务停止中…";
+    }
+
+    /// <summary>停止所有任务（20261230 托盘入口）：逐个停掉活动中的回放，与单任务停止同一 Stop 通道
+    /// （运行中/等待定时/等待触发器三种活动态才算；跑完挂账的 Runner 不动）。</summary>
+    private void StopAllRecTasks()
+    {
+        var n = 0;
+        foreach (var entry in _recTaskEntries)
+        {
+            if (entry.Runner is not null
+                && entry.Runner.Snapshot.State is Core.Tasks.RecTaskRunState.Running
+                    or Core.Tasks.RecTaskRunState.WaitingTimer
+                    or Core.Tasks.RecTaskRunState.WaitingTrigger)
+            {
+                entry.Runner.Stop();
+                n++;
+            }
+        }
+        TxtStatus.Text = n > 0 ? $"■ 已停止 {n} 个运行中的任务" : "没有运行中的任务";
+        Log($"StopAllRecTasks: stopped {n}");
     }
 
     private void RecTaskList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -653,14 +692,16 @@ public partial class MainWindow : Window
 
     // ==== 通知/弹窗步骤的 UI 通道（回放 STA 线程触发，这里负责调度回主线程） ====
 
-    /// <summary>右下角弹 Windows 式通知（autoCloseSec 秒自动关闭，0=常驻点击才关；默认 4 秒，点击关闭，多条堆叠）。</summary>
-    private void ShowNotify(string title, string text, int autoCloseSec = 4) => ToastWindow.Show(title, text, autoCloseSec);
+    /// <summary>右下角弹 Windows 式通知（autoCloseSec 秒自动关闭，0=常驻点击才关；默认 4 秒，点击关闭，多条堆叠；
+    /// level=NotifyLevels 四级着色：信息蓝/成功绿/失败红/警告橙）。</summary>
+    private void ShowNotify(string title, string text, int autoCloseSec = 4, string level = Core.Models.NotifyLevels.Info)
+        => ToastWindow.Show(title, text, autoCloseSec, level);
 
     /// <summary>回放 UI 交互通道：主线程实现 + Dispatcher 调度（通知发后即忘，弹窗同步等应答）。</summary>
     private Core.Tasks.PlaybackUi BuildPlaybackUi(string taskName) => new()
     {
         ScreenHighlight = ShowScreenHighlight,
-        Notify = (t, x, sec) => Dispatcher.BeginInvoke(() => ShowNotify(string.IsNullOrEmpty(t) ? taskName : t, x, sec)),
+        Notify = (t, x, sec, lv) => Dispatcher.BeginInvoke(() => ShowNotify(string.IsNullOrEmpty(t) ? taskName : t, x, sec, lv)),
         Prompt = n => Dispatcher.Invoke(() =>
         {
             var dlg = new PromptStepDialog(n, taskName) { Owner = this };
@@ -685,19 +726,33 @@ public partial class MainWindow : Window
 
     private void MenuRecTaskRemove_Click(object sender, RoutedEventArgs e)
     {
-        if (RecTaskList.SelectedItem is not RecTaskEntry entry) return;
-        entry.Runner?.Stop();
-        entry.Runner?.Dispose();
-        UnregisterTaskHotkey(entry); // 系统热键随列表移除注销（settings 里的记录保留：重新添加同一任务自动恢复热键）
-        // 移除即取消固定（否则重启又自动加载回来，"移除"不彻底）
-        if (entry.Pinned)
+        // 20261230 多选：Shift/Ctrl 选中多个 → 一并移除（>1 时先确认，防误删整批）
+        var targets = RecTaskList.SelectedItems.OfType<RecTaskEntry>().ToList();
+        if (targets.Count == 0) return;
+        if (targets.Count > 1)
         {
-            entry.Pinned = false;
-            _settings.PinnedTasks.Remove(Path.GetFullPath(entry.SourceFile));
-            try { _settings.Save(SettingsFilePath); } catch { /* 保存失败仅影响下次启动 */ }
+            var names = string.Join("\n", targets.Select(x => $"  · {x.Name}"));
+            if (MessageBox.Show(this, $"将移除 {targets.Count} 个录制任务：\n{names}\n\n任务文件保留（可重新添加）。确定移除？",
+                    "移除录制任务", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
+                return;
         }
-        _recTaskEntries.Remove(entry);
-        TxtStatus.Text = $"已从列表移除录制任务 '{entry.Name}'（JSON 文件保留）";
+        foreach (var entry in targets)
+        {
+            entry.Runner?.Stop();
+            entry.Runner?.Dispose();
+            UnregisterTaskHotkey(entry); // 系统热键随列表移除注销（settings 里的记录保留：重新添加同一任务自动恢复热键）
+            // 移除即取消固定（否则重启又自动加载回来，"移除"不彻底）
+            if (entry.Pinned)
+            {
+                entry.Pinned = false;
+                _settings.PinnedTasks.Remove(Path.GetFullPath(entry.SourceFile));
+            }
+            _recTaskEntries.Remove(entry);
+        }
+        try { _settings.Save(SettingsFilePath); } catch { /* 保存失败仅影响下次启动 */ }
+        TxtStatus.Text = targets.Count == 1
+            ? $"已从列表移除录制任务 '{targets[0].Name}'（JSON 文件保留）"
+            : $"已从列表移除 {targets.Count} 个录制任务（JSON 文件保留）";
     }
 
     /// <summary>录制任务"快捷键设置…"：捕获组合键 → 注销旧键 → 持久化 → 注册新键。</summary>

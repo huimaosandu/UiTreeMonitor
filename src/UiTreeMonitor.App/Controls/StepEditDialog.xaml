@@ -3,7 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="编辑步骤" Width="520" SizeToContent="Height"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
-        WindowStyle="ToolWindow" ShowInTaskbar="False">
+        WindowStyle="ToolWindow" ShowInTaskbar="False"
+        Closing="Window_Closing">
     <Window.Resources>
         <!-- 字段标签：常规字重深灰（粗体只留给标题），长说明一律沉到字段下方灰字/ToolTip -->
         <Style x:Key="FieldLabel" TargetType="TextBlock">
@@ -326,6 +327,15 @@
                             <TextBlock x:Name="TxtGenLegacyWarn" Style="{StaticResource Hint}" Foreground="#B26A00" Margin="0,2,0,4"
                                        Visibility="Collapsed" TextWrapping="Wrap"
                                        Text="此触发器含旧版结构化条件——保存后未并入表达式的条件（旧版元素事件等）将移除（运行引擎仍兼容旧任务）。需要元素触发时，请改用「元素监控采样 + 条件判断」组合。"/>
+
+                            <!-- 分支模板（20261230 拍板）：触发器=门槛，触发后由 if/elseif/else 条件子步骤选分支 -->
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <Button x:Name="BtnGenBranchTemplate" Content="🔀 插入分支模板（if / 否则若 / 否则）" Padding="8,3"
+                                        Click="BtnGenBranchTemplate_Click"
+                                        ToolTip="在本触发器下插入三个条件子步骤：if（满足才执行）/ 否则若（elseif）/ 否则（else 兜底）——触发器表达式决定何时触发（门槛），触发后再按各分支条件选择执行哪组子步骤；插完在步骤树右键逐个编辑条件"/>
+                                <TextBlock x:Name="TxtGenBranchHint" Style="{StaticResource Hint}" Margin="8,0,0,0"
+                                           VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </StackPanel>
                         </StackPanel>
                     </TabItem>
 
@@ -372,6 +382,23 @@
                                        Text="定时器=特殊触发器：时间到即满足并执行其子步骤；条件触发请切「条件触发」页签（二者二选一，保存按当前页签生效）"/>
                         </StackPanel>
                     </TabItem>
+
+                    <!-- ⌨ 键盘触发页签（20261230）：按下快捷键组合即满足——GetAsyncKeyState 全局轮询+上升沿，
+                         不注册系统热键（避开与宿主/其他软件的热键冲突），应用后台/无焦点也响应 -->
+                    <TabItem Header="键盘触发">
+                        <StackPanel x:Name="PnlGenKey" Margin="4,8,4,4">
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock Text="快捷键：" Style="{StaticResource FieldLabel}"/>
+                                <Button x:Name="BtnGenKeyClear" Content="清除" Width="56" Padding="0,3" DockPanel.Dock="Right"
+                                        Margin="6,0,0,0" Click="BtnGenKeyClear_Click" ToolTip="清空快捷键"/>
+                                <TextBox x:Name="TxtGenKey" Style="{StaticResource Input}" IsReadOnly="True"
+                                         Background="#F5F8FF" FontFamily="Consolas"
+                                         ToolTip="点进输入框后直接按下想要的组合（如 Ctrl+Shift+1）自动捕获；Esc 清空"/>
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                       Text="按下组合即触发（上升沿：持续按住只触发一次，松开再按可再次触发）；触发器等待期间全局检测——本应用最小化/失焦也响应。修饰键 Ctrl·Shift·Alt·Win + 主键（A-Z / 0-9 / F1-F24 / 方向键 / 数字键盘等）。注意：触发的是此触发器的子步骤，不是唤醒本应用窗口"/>
+                        </StackPanel>
+                    </TabItem>
                 </TabControl>
             </GroupBox>
         </StackPanel>
@@ -403,6 +430,16 @@
                 <TextBlock Text="自动关闭（秒）：" Style="{StaticResource FieldLabel}"/>
                 <TextBox x:Name="TxtNotifyDuration" Text="3" Style="{StaticResource Input}" Width="80"
                          HorizontalAlignment="Left" ToolTip="通知显示该秒数后自动消失（点击可提前关）；0=常驻直到点击；默认 3 秒"/>
+            </DockPanel>
+            <DockPanel Margin="0,4,0,0">
+                <TextBlock Text="通知级别：" Style="{StaticResource FieldLabel}"/>
+                <ComboBox x:Name="CboNotifyLevel" Width="200" HorizontalAlignment="Left" SelectedIndex="0"
+                          ToolTip="通知气泡着色（左侧强调条+标题色）：信息=蓝 / 成功=绿 / 失败=红 / 警告=橙；旧任务未设置=信息">
+                    <ComboBoxItem Content="🔵 信息（默认）"/>
+                    <ComboBoxItem Content="🟢 成功"/>
+                    <ComboBoxItem Content="🔴 失败"/>
+                    <ComboBoxItem Content="🟠 警告"/>
+                </ComboBox>
             </DockPanel>
         </StackPanel>
 
@@ -522,8 +559,11 @@
                        Text="算术 + - * / % 和括号；&amp; 拼接文本；abs / round(值,小数位) / len(文本) 函数；true/false 布尔字面量；可引用 {变量} 与 {N.Result}（N=步骤序号，取该步运行结果）。运行时先替换变量再求值（除以 0=该步失败）；结果类型随表达式（数值/文本/布尔）存入变量"/>
         </StackPanel>
 
-        <!-- 条件判断：左值 运算符 右值（可引用 {变量} 与算式）；满足才执行子步骤 -->
+        <!-- 条件判断：左值 运算符 右值（可引用 {变量} 与算式）；满足才执行子步骤；
+             20261230 分支角色：if=链头本页正常编辑，elseif 同形，else 无条件式（输入区禁用+角标提示） -->
         <StackPanel Grid.Row="1" x:Name="PnlCondition" Visibility="Collapsed">
+            <TextBlock x:Name="TxtCondRoleHint" Style="{StaticResource Hint}" Foreground="#1D4ED8" FontWeight="Bold"
+                       Margin="0,0,0,6" Visibility="Collapsed" TextWrapping="Wrap"/>
             <DockPanel Margin="0,0,0,6">
                 <TextBlock Text="左值：" Style="{StaticResource FieldLabel}"/>
                 <ComboBox x:Name="CboInsCondLeft" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
@@ -586,6 +626,19 @@
             </DockPanel>
             <TextBlock Style="{StaticResource Hint}"
                        Text="按字面文本存入变量（先替换 {变量}，未定义变量=该步失败），供后续步骤引用；算术求值请用计算步骤；留空=存空字符串"/>
+        </StackPanel>
+
+        <!-- 步骤跳转（20261230）：同层内向后跳——目标下拉只列本步之后启用的兄弟步骤（向前跳引擎拒绝=防死循环） -->
+        <StackPanel Grid.Row="1" x:Name="PnlGoto" Visibility="Collapsed">
+            <DockPanel Margin="0,0,0,2">
+                <TextBlock Text="跳转目标：" Style="{StaticResource FieldLabel}"/>
+                <ComboBox x:Name="CboGotoTarget" Width="130" DockPanel.Dock="Right" Margin="6,0,0,0"
+                          ToolTip="只列同一父级列表里位于本步骤之后、且启用的步骤（引擎只允许向后跳）"/>
+                <TextBox x:Name="TxtGotoHint" Style="{StaticResource Input}" IsReadOnly="True"
+                         Text="← 从下拉选择目标步骤"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Hint}"
+                       Text="执行到此步=跳过中间步骤、从目标步骤继续（目标之后的步骤照常执行）。只允许向后跳（向前跳有死循环风险，重复执行请用循环步骤）；目标存在自己的 Id 上，改名/插步不断链；在循环/触发器里可跳到容器外根级步骤=提前结束容器"/>
         </StackPanel>
 
         <TextBlock Grid.Row="2" x:Name="TxtError" Foreground="Red" FontSize="11" Margin="0,2,0,4" TextWrapping="Wrap"/>

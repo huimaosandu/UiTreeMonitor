@@ -22,7 +22,7 @@ public sealed class ToastWindow : Window
     private static readonly List<ToastWindow> Active = new();
     private readonly DispatcherTimer? _timer;
 
-    public ToastWindow(string title, string text, int autoCloseSec = 4)
+    public ToastWindow(string title, string text, int autoCloseSec = 4, string level = UiTreeMonitor.Core.Models.NotifyLevels.Info)
     {
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -34,13 +34,21 @@ public sealed class ToastWindow : Window
         Width = WidthPx;
         SizeToContent = SizeToContent.Height;
 
-        // 卡片：深底、圆角、投影、左侧强调条；标题加粗白字、正文灰白
-        var accent = new Border { Width = 4, Background = new SolidColorBrush(Color.FromRgb(0x2E, 0xA8, 0xE8)), CornerRadius = new CornerRadius(2) };
+        // 卡片：深底、圆角、投影、左侧强调条；标题用级别色、正文灰白（20261230 四级：信息蓝/成功绿/失败红/警告橙，未知=信息蓝）
+        var accentColor = level switch
+        {
+            UiTreeMonitor.Core.Models.NotifyLevels.Success => Color.FromRgb(0x22, 0xC5, 0x5E),
+            UiTreeMonitor.Core.Models.NotifyLevels.Fail => Color.FromRgb(0xEF, 0x44, 0x44),
+            UiTreeMonitor.Core.Models.NotifyLevels.Warn => Color.FromRgb(0xF5, 0x9E, 0x0B),
+            _ => Color.FromRgb(0x2E, 0xA8, 0xE8),
+        };
+        var accentBrush = new SolidColorBrush(accentColor);
+        var accent = new Border { Width = 4, Background = accentBrush, CornerRadius = new CornerRadius(2) };
         var titleBlock = new TextBlock
         {
             Text = string.IsNullOrEmpty(title) ? "通知" : title,
             FontWeight = FontWeights.Bold,
-            Foreground = Brushes.White,
+            Foreground = accentBrush,
             FontSize = 13,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 0, 0, 4),
@@ -98,10 +106,11 @@ public sealed class ToastWindow : Window
         RepositionAll();
     }
 
-    /// <summary>显示一条通知（autoCloseSec：自动关闭秒数，0=常驻；自动堆叠：新条出现在最下方，总宽高避让任务栏）。</summary>
-    public static void Show(string title, string text, int autoCloseSec = 4)
+    /// <summary>显示一条通知（autoCloseSec：自动关闭秒数，0=常驻；level=NotifyLevels 四级着色；
+    /// 自动堆叠：新条出现在最下方，总宽高避让任务栏）。</summary>
+    public static void Show(string title, string text, int autoCloseSec = 4, string level = UiTreeMonitor.Core.Models.NotifyLevels.Info)
     {
-        var toast = new ToastWindow(title, text, autoCloseSec);
+        var toast = new ToastWindow(title, text, autoCloseSec, level);
         Active.Add(toast);
         toast.Show();
         _ = toast.Activate(); // ShowActivated=false：不抢焦点，仅刷新 Z 序

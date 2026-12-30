@@ -28,6 +28,7 @@ public static class StepKinds
     public const string Break = "break";           // 退出循环：终止最近外层 循环/触发器 等待，继续容器后（无外层容器=跳过并记账）
     public const string Continue = "continue";     // 进入下一轮：跳过本轮剩余子步骤，直接到下一轮判定（触发器内=结束等待）
     public const string StopTask = "stop";         // 停止任务：全任务终止（按正常完成记账，不判失败）
+    public const string Goto = "goto";             // 步骤跳转：向前跳到同层更后面的兄弟步骤继续（只许向后跳=防死循环；编辑期+运行期双重 fail-closed）
 }
 
 /// <summary>条件判断的比较运算符（存储值即为 JSON 值；变量/表达式求值后比较，
@@ -160,6 +161,26 @@ public static class TriggerSources
     public const string Time = "time";         // ⏰ 时间：间隔（等够 N ms）或绝对时刻
     public const string Var = "var";           // 📊 变量/状态：{表达式} 与阈值比较（比较符复用 ConditionOps）
     public const string Element = "element";   // ⚡ 元素事件：出现 / 消失 / 属性变化
+    public const string Key = "key";           // ⌨ 键盘：按下快捷键组合即满足（GetAsyncKeyState 全局轮询+上升沿，20261230）
+}
+
+/// <summary>条件步骤的链角色（20261230 if/elseif/else）：if=条件判断（链头，语义与旧版单条件完全一致）；
+/// elseif/else 必须紧跟在链头之后（同一父列表内连续的条件节点构成一条链），单独出现=运行期 fail-closed。
+/// JSON 可选字段，旧任务缺省=if（行为零变化）。</summary>
+public static class CondRoles
+{
+    public const string If = "if";
+    public const string ElseIf = "elseif";
+    public const string Else = "else";
+}
+
+/// <summary>通知级别（20261230 四级颜色）：toast 强调条+标题着色；JSON 可选字段，旧任务/未知值=信息蓝。</summary>
+public static class NotifyLevels
+{
+    public const string Info = "info";         // 🔵 信息（默认）
+    public const string Success = "success";   // 🟢 成功
+    public const string Fail = "fail";         // 🔴 失败
+    public const string Warn = "warn";         // 🟠 警告
 }
 
 /// <summary>时间源模式。</summary>
@@ -215,12 +236,15 @@ public sealed class TriggerCondition
     public string Event { get; set; } = TriggerEvents.Appear;
     public string ExpectedValue { get; set; } = "";  // PropertyChange：空=任意变化，非空=变为该值
 
+    // ---- 键盘源（TriggerSources.Key）：快捷键组合文本（"Ctrl+Shift+1"；解析与按下检测单源=KeyboardHotkey）----
+    public string KeyCombo { get; set; } = "";
+
     public TriggerCondition Clone() => new()
     {
         Source = Source, TimeMode = TimeMode, IntervalMs = IntervalMs, At = At,
         Expression = Expression, Op = Op, Threshold = Threshold, CompareMode = CompareMode,
         ElementSpec = ElementSpec, ElementName = ElementName, Property = Property,
-        Event = Event, ExpectedValue = ExpectedValue,
+        Event = Event, ExpectedValue = ExpectedValue, KeyCombo = KeyCombo,
     };
 
     /// <summary>单条件短描述（触发器行显示/日志/Summary 用）。</summary>
@@ -230,6 +254,7 @@ public sealed class TriggerCondition
             ? $"时间≥{At:HH:mm:ss}"
             : $"时间≥{StepNode.FormatDuration(IntervalMs)}",
         TriggerSources.Var => $"{(Expression.Length > 0 ? Expression : "{空}")} {Op} {(Threshold.Length > 0 ? Threshold : "空")}",
+        TriggerSources.Key => $"⌨ {KeyCombo}",
         _ => Event switch
         {
             TriggerEvents.Disappear => $"「{ElementName}」消失",
@@ -395,6 +420,7 @@ public sealed class StepNode
     public string NotifyTitle { get; set; } = "";        // Kind=notify 通知标题（空=任务名）
     public string NotifyText { get; set; } = "";         // Kind=notify 通知正文（空=默认：任务名 + 执行进度）
     public int NotifyDurationSec { get; set; } = 3;      // Kind=notify 自动关闭秒数（0=常驻，点一下才关；默认 3 秒）
+    public string NotifyLevel { get; set; } = NotifyLevels.Info; // Kind=notify 通知级别（四级颜色：信息蓝/成功绿/失败红/警告橙；旧任务缺省=信息）
     public string PromptMode { get; set; } = PromptModes.Ok;   // Kind=prompt 交互模式（PromptModes）
     public string PromptTitle { get; set; } = "";        // Kind=prompt 弹窗标题（空=任务名）
     public string PromptText { get; set; } = "";         // Kind=prompt 弹窗说明文字
@@ -408,6 +434,9 @@ public sealed class StepNode
     public string ConditionOp { get; set; } = ConditionOps.Equal;   // Kind=condition 比较运算符（ConditionOps）
     public string ConditionRight { get; set; } = "";     // Kind=condition 右值（数值/文本/{变量}）
     public string ConditionMode { get; set; } = CompareModes.Auto;  // Kind=condition 比较类型（项6，Auto=旧行为）
+    public string CondRole { get; set; } = CondRoles.If; // Kind=condition 链角色（if/elseif/else；旧任务缺省=if，行为零变化）
+    public Guid TargetStepId { get; set; } = Guid.Empty; // Kind=goto 跳转目标步骤 Id（存 Id 不存名=改名/插步不断链；只允许同层内向后跳）
+    public string TargetName { get; set; } = "";         // Kind=goto 目标显示名（配置时快照，仅供树行展示；运行期以 Id 为准）
     public List<StepNode> Children { get; set; } = new(); // loop/trigger/condition 子步骤
 
     /// <summary>深拷贝（保存任务=对内存树做快照，克隆漏字段=配置静默丢失。
@@ -424,12 +453,14 @@ public sealed class StepNode
         ScreenshotDir = ScreenshotDir, ScreenshotFile = ScreenshotFile, ScreenshotFastMode = ScreenshotFastMode,
         ScreenshotBeatEveryN = ScreenshotBeatEveryN,
         NotifyTitle = NotifyTitle, NotifyText = NotifyText, NotifyDurationSec = NotifyDurationSec,
+        NotifyLevel = NotifyLevel,
         PromptMode = PromptMode, PromptTitle = PromptTitle, PromptText = PromptText, PromptDefault = PromptDefault,
         ReadValueTarget = ReadValueTarget?.Clone(),
         Monitor = Monitor?.Clone(),
         VarName = VarName, VarValue = VarValue, CalcExpression = CalcExpression,
         ConditionLeft = ConditionLeft, ConditionOp = ConditionOp, ConditionRight = ConditionRight,
-        ConditionMode = ConditionMode,
+        ConditionMode = ConditionMode, CondRole = CondRole,
+        TargetStepId = TargetStepId, TargetName = TargetName,
         Children = Children.ConvertAll(c => c.Clone()),
     };
 
@@ -464,8 +495,8 @@ public sealed class StepNode
             ? "📷 截图（未配置）"
             : $"📷 截图 {ScreenshotName}{(ScreenshotFastMode ? "（快速）" : "")}{(ScreenshotBeatEveryN >= 2 ? $"（每 {ScreenshotBeatEveryN} 拍一张）" : "")}",
         StepKinds.Notification => string.IsNullOrEmpty(NotifyText)
-            ? "🔔 通知（默认：执行进度）"
-            : $"🔔 通知 {Brief(NotifyText)}",
+            ? $"🔔{LevelMark()} 通知（默认：执行进度）"
+            : $"🔔{LevelMark()} 通知 {Brief(NotifyText)}",
         StepKinds.ReadValue => string.IsNullOrEmpty(VarName) ? "📥 读值（未配置）"
             : $"📥 读值 {ReadValueTarget?.ElementName ?? "(元素)"}.{ReadValueTarget?.Property ?? "Value"} → {{{VarName}}}",
         StepKinds.Monitor => Monitor is null || string.IsNullOrEmpty(Monitor.ElementSpec)
@@ -474,7 +505,13 @@ public sealed class StepNode
         StepKinds.Parallel => $"⚡ 并行组（{Children.Count} 个子步骤同时执行）",
         StepKinds.Calc => string.IsNullOrEmpty(VarName) ? "🧮 计算（未配置）"
             : $"🧮 计算 {{{VarName}}} = {Brief(CalcExpression, 40)}",
-        StepKinds.Condition => $"🔀 条件 {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（满足才执行 {Children.Count} 个子步骤）",
+        StepKinds.Condition => CondRole switch
+        {
+            // 20261230 if/elseif/else：链尾分支的显示文本（elseif 仍显示条件式，else 无条件式）
+            CondRoles.ElseIf => $"🔀 否则若 {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（前面不满足且本条件满足才执行 {Children.Count} 个子步骤）",
+            CondRoles.Else => $"🔀 否则（兜底：前面都不满足才执行 {Children.Count} 个子步骤）",
+            _ => $"🔀 条件 {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（满足才执行 {Children.Count} 个子步骤）",
+        },
         StepKinds.SetVar => string.IsNullOrEmpty(VarName) ? "📦 变量（未配置）"
             : $"📦 变量 {{{VarName}}} = {Brief(VarValue, 40)}",
         StepKinds.Prompt => PromptMode switch
@@ -488,6 +525,8 @@ public sealed class StepNode
         StepKinds.Break => "⏭ 退出循环（break：终止最近外层 循环/触发器 等待）",
         StepKinds.Continue => "↪ 进入下一轮（continue：跳过本轮剩余子步骤）",
         StepKinds.StopTask => "⏹ 停止任务（终止整个任务，按正常完成记账）",
+        StepKinds.Goto => TargetStepId == Guid.Empty ? "⤳ 步骤跳转（未配置）"
+            : $"⤳ 跳转到「{Brief(TargetName, 30)}」（从该步继续执行）",
         _ => Action is null ? "(空动作)" : $"{Action.PatternName}.{Action.MethodName} {Brief(Action.ElementName)}",
     };
 
@@ -500,6 +539,15 @@ public sealed class StepNode
         s = System.Text.RegularExpressions.Regex.Replace(s, @" {2,}", " ").Trim();
         return s.Length <= max ? s : string.Concat(s.AsSpan(0, max - 1), "…");
     }
+
+    /// <summary>通知级别标记（树行/通知弹窗文案；信息=无标记，其余=【中文】角标；未知值回落信息）。</summary>
+    private string LevelMark() => NotifyLevel switch
+    {
+        NotifyLevels.Success => "【成功】",
+        NotifyLevels.Fail => "【失败】",
+        NotifyLevels.Warn => "【警告】",
+        _ => "",
+    };
 
     /// <summary>循环结束条件显示（×N 次 / ≤时长 / 至时刻）。</summary>
     private string LoopEndText() => LoopEndMode switch

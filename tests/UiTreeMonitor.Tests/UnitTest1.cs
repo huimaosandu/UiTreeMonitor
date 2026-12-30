@@ -1436,7 +1436,7 @@ public class RecordingTaskTests
                 new StepNode { Kind = StepKinds.Notification, NotifyText = "默认时长" },
             },
         };
-        var ui = new PlaybackUi { Notify = (t, x, sec) => { if (t == "常驻") stickySec = sec; else defaultSec = sec; } };
+        var ui = new PlaybackUi { Notify = (t, x, sec, _) => { if (t == "常驻") stickySec = sec; else defaultSec = sec; } };
         using var runner = new RecordingTaskRunner(task, _ => null, ui);
         var done = new ManualResetEventSlim();
         runner.StateChanged += s => { if (s.State is RecTaskRunState.Completed or RecTaskRunState.Failed) done.Set(); };

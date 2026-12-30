@@ -2,7 +2,38 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-30 if/elseif/else 分支 + 通知四级颜色 + 键盘触发 + 步骤跳转 + 插入值（五项同批）
+
+- **影响面分级留痕（L3 第 4 道判断，逐项）**：①if 链：StepNode.CondRole 可选字段（JSON 缺省=if，旧任务行为零变化）+ Runner.ExecuteCondition 链式化，charter/architecture 均无条目变假话；②通知四级：StepNode.NotifyLevel 可选字段 + PlaybackUi.Notify 委托加级参数（编译门全量覆盖）；③键盘触发：GeneralTriggerSpec.Conditions 加 TriggerSources.Key 源 + KeyCombo 字段=加法扩展；④步骤跳转：StepKinds.Goto + TargetStepId/TargetName 可选字段 + 复用 StepSignalException 信号机制（Break/Continue/StopTask 同族）；⑤插入值：纯编辑器 affordance（运行期动作字符串参数 {变量} 替换是引擎既有通道，RecordingTaskRunner.cs 传参段）。五项均不新增横切规则 → **L3 单 agent（build-and-verify）**，无编排。
+- **方案拍板留痕**：①分支语义=门槛+分支（触发器主表达式决定何时触发不变，触发后 if/elseif/else 链选分支，else=兜底）；②触发器条件页签加"插入分支模板"按钮；③通知四级颜色（信息蓝/成功绿/失败红/警告橙，旧任务默认蓝）；④跳转只许同层向后跳（向前跳=死循环风险 fail-closed，重复执行用循环步骤；目标存 Id 不断链；跨层跳转=跳出容器继续根层目标）；⑤插入值=右键动作步骤编辑文本参数 + 右键插 {变量}。
+- **完成标准**（实施后逐条对账）：
+  1. 条件链：if 不满足→依序 elseif→else 兜底；命中分支跑子步骤且树上命中行有记账；链内其余行记"已随链跳过"；裸 elseif/else fail-closed；并行组禁链分支；旧 JSON 缺省字段=零变化。✅（测试 12 例覆盖）
+  2. 通知四级：NotifyLevel 落盘往返；ToastWindow 按 level 换色；未知回落蓝。✅（JSON 往返+DisplayText 角标测试）
+  3. 键盘触发：第三页签捕获组合→KeyCombo 往返；GetAsyncKeyState 全局轮询+上升沿；含 Key 条件轮询提速 50ms。✅（解析/规范/校验/Summary/静默键态测试；实机按键触发待验）
+  4. 步骤跳转：同层向后跳过中间步继续；容器内跳根层目标=提前结束容器；无目标/向前跳/跨层向下跳/目标禁用=fail-closed 且消息可归因；并行组子树禁跳转。✅（测试 9 例覆盖）
+  5. 插入值：动作行右键"📝 插入值"→编辑文本参数+右键插 {变量}；无字符串参数的行不显示入口。✅（编译门；对话框交互待实机）
+  6. 托盘"⏹ 停止所有任务"：逐个 Stop 活动态 Runner（Running/WaitingTimer/WaitingTrigger 三态，与单任务停止同一通道），状态栏报停止数。✅（编译门；托盘点击待实机）
+  7. 任务管理列表多选：SelectionMode=Extended（Shift 连选/Ctrl 点选）；右键选中集内行保留整批；停止/移除按整批工作且菜单头报数，移除 >1 个先确认。✅（编译门；交互待实机）
+- **命令**：`dotnet test --filter "FullyQualifiedName~BranchChainAndKeyboardTests"`（12 例）→ `--filter "FullyQualifiedName~GotoStepTests"`（9 例）→ `dotnet test`（全量回归）
+- **回执关键行**：新测试首轮 `失败: 4，通过: 8` → 修后 `已通过! - 失败: 0，通过: 12`；goto 首轮 `失败: 1，通过: 8` → 修后 `已通过! - 失败: 0，通过: 9`；**全量 `已通过! - 失败: 0，通过: 442，总计: 442`**（改动前基线 421 + 链/键盘 12 + 跳转 9 = 442 ✓）
+- **失败项与处理（实证链）**：
+  1. `KeyboardHotkey.Validate` 合法组合返回 "" 而非 null → 改 `err.Length > 0 ? err : null`。
+  2. 链测试 3 红（任务 Failed）：临时断言倾倒 LastError → else 节点自己抛"脱离分支链"→ 根因=**命中成员没记账**，容器轮询到它时误判脱链。修复引入第二处 NRE（`_chainHit.Add(matched.Id)` 在判空前，单 if 不满足时 matched=null 崩）——E0 diff 考古定位行号，记账移到判空后。命中成员的 RunResult 还会被容器轮询的"已随链跳过"文本覆盖 → 账分两本（跳过账/命中账），命中成员被轮询时返回空串（ExecuteNode 唯一写点对空串不落笔）。
+  3. `Normalize("F5+ctrl+alt")` 失败 → 解析契约过严（要求主键在最后）。改判：顺序无关——各部分恰一个主键、其余须修饰键；`F1+5`（两主键）仍拒绝。
+  4. goto 跨层逃逸测试红：ExecuteGoto 在最内层校验"目标须同层"→ 跨层跳转在抛信号前就被误拒。**校验移到认领层**（只有认领层知道自己的列表）：ExecuteGoto 只验"已配置目标"；向后跳/禁用/不存在三项在 RunChildrenSequence/根级认领点验。
+  5. CS0165/CS0163/CS9135 各一轮编译错（goto case 赋值贯穿 / 模式匹配 Length 与变量比较）——按报错直修。
+- **未覆盖/残留风险（如实声明）**：①键盘触发的"按下真触发"与"后台也响应"无单测（GetAsyncKeyState 无法造假桩）——靠实机 E2E；50ms 轮询仍可能漏 <50ms 极速点按；GAS 是瞬时采样语义非"按下过"。②通知四色需肉眼验收（颜色值已落代码）。③跳转的循环每轮重复命中分支行为靠 RunChildrenSequence 每轮重定位，"跳转+并行组嵌套组合"由并行组子树前置拒绝兜底，其余组合无专项测试。④插入值对话框无自动化测试（纯 UI）。
+- **过程留痕**：五项判级均 L3 本层（见首条）；实施顺序=Core 链/键盘 → 测试 → goto 引擎 → 测试 → 编辑器（跳转页签/插入值/分支模板按钮/通知级别下拉）→ 全量 → publish 待发。
+
+## 2026-12-30 托盘停止所有任务 + 任务管理列表多选（追加批）
+
+- **影响面分级留痕**：①托盘"停止所有任务"=MainWindow 新增菜单项 + StopAllRecTasks（复用单任务 Stop 通道，无引擎改动）；②列表多选=ListView SelectionMode Single→Extended + 停止/移除处理器按 SelectedItems 批处理（交互契约加严处：移除 >1 加确认）。均不碰 charter/architecture 条目 → L3 本层。
+- **命令**：`dotnet build UiTreeMonitor.sln -v q` → `EXIT=0, 0 个错误`；`dotnet test` → `已通过! - 失败: 0，通过: 442`
+- **失败项与处理**：无（一轮编译绿）。
+- **未覆盖（如实声明）**：多选交互与托盘点击无自动化测试（纯 UI）——实机验证点：①托盘右键"停止所有任务"停掉多个运行中任务且状态栏报数；②Shift 连选后右键"移除"弹确认、确认后整批移出且热键注销；③右键已在选中集内的行不丢失多选。
+
 ## 2026-12-23 值冻结回归修复（新鲜度契约：定位可缓存、数据必须 live）
+
 
 - **完成标准**：定位缓存续命期间，监控/读值/触发器的值与截图矩形每拍活读 raw（LiveRead/LiveRect），不再读 Axe 包装快照；活读失败 fail-closed（value=null，与"属性不可读"同语义）；活读支持集外的固有描述属性（ControlType/ClassName 等）维持 Axe 路径。
 - **命令**：`dotnet build UiTreeMonitor.sln -c Debug` + `dotnet test tests/UiTreeMonitor.Tests/UiTreeMonitor.Tests.csproj -c Debug`
