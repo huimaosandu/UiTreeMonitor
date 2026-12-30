@@ -1759,12 +1759,18 @@ public partial class MainWindow : Window
         var capturedPattern = _detailsA11yElement.Patterns[patIdx];
         string patternName = capturedPattern.Name;
         // [ACTION诊断] 点击时刻的缓存元素身份（pid/name/矩形）——判定 Details 是否被后续悬停换成了别的元素
+        // ★ 整块 try/catch：A11yElement 的 dynamic 属性（Name/BoundingRectangle）缺缓存时读值会抛
+        //   RuntimeBinderException，诊断代码不许成为崩溃点（20261230 ProcessId 裸读崩进程教训）
         {
-            string nm = "";
-            try { nm = TreeSampler.ReadName(_detailsA11yElement) ?? ""; } catch { }
-            var r = _detailsA11yElement.BoundingRectangle;
-            UiTreeMonitor.Core.AppLog.Write("ACTION",
-                $"Actions clicked: detailsEl pid={_detailsPid} name='{Trunc(nm, 40)}' rect=({r.Left},{r.Top},{r.Right - r.Left}x{r.Bottom - r.Top}) patIdx={patIdx} pattern={patternName}");
+            try
+            {
+                string nm = "";
+                try { nm = TreeSampler.ReadName(_detailsA11yElement) ?? ""; } catch { }
+                var r = _detailsA11yElement.BoundingRectangle;
+                UiTreeMonitor.Core.AppLog.Write("ACTION",
+                    $"Actions clicked: detailsEl pid={_detailsPid} name='{Trunc(nm, 40)}' rect=({r.Left},{r.Top},{r.Right - r.Left}x{r.Bottom - r.Top}) patIdx={patIdx} pattern={patternName}");
+            }
+            catch { /* 诊断日志，读不到身份不致命 */ }
         }
 
         // ★ 执行前重解析实时元素：SelectAction 的 POI context 会被下一次捕获替换，

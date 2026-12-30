@@ -628,3 +628,11 @@
 - **测试记录**：Debug 构建 EXIT=0（0 个错误）；全量 `dotnet test -o _buildtmp_paramfix` → `已通过! - 失败: 0，通过: 402`。
 - **顺带落地的观测增强**（E4 插桩，保留）：PatternAction_Click 记录点击时刻 Details 元素身份（pid/name/rect/patternName）+ 三分支判定（FRESH/MIDDLE/STALE，MIDDLE=重解析成功但无同名 Pattern 静默沿用捕获引用——此前完全无观测）；PatternActionDialog 打开时记录实际持有元素身份（UniqueId/pid/name）。
 - **残留与未覆盖**（如实记账，未顺手修）：①MIDDLE 分支静默 fail-open（重解析锚=`_lastHoverResult` 而非 Details 元素，Details 锁定的录制场景会解析到无关元素且误标 FRESH）+ 捕获引用无活性检查（POI 替换 Dispose 后 Invoke 的行为未实证）——待用户下次复现拿到分支日志再归因；②历史 Expand→E_FAIL（provider 拒绝，无 0x80004005 中文解释）；③Collapse→0x80131509（引用失效路径）。
+
+## 【定案+修复】20261230 8:35 崩溃=诊断插桩裸读 dynamic ProcessId
+
+- **现象**：打包版今早 8:35:59 崩溃（.NET Runtime 1026 未处理异常，进程终止）。
+- **根因（置信度：高，事件日志堆栈实锤）**：20261229 A 线插桩在 `PatternActionDialog..ctor` 裸读 `element.ProcessId`——A11yElement 的 ProcessId 是 dynamic（SimpleProperty 缓存），FRESH 分支 `ElementFromPoint` 新建的元素没跑属性填充，缓存缺 ProcessId → 返回 null → `RuntimeBinderException: Cannot convert null to 'int'` → 崩溃。日志链吻合：`Actions clicked (Edge 地址栏) → Resolve branch: FRESH → ctor 读 pid 崩`。
+- **修复（commit 本次）**：①PatternActionDialog ctor：ReadName+ProcessId 诊断读值收进 try/catch（pid 缺省 0）；②MainWindow PatternAction_Click「Actions clicked」诊断块整体 try/catch（BoundingRectangle 同为 dynamic，同类隐患）；③已核查 FRESH 分支 pid/rect 读值原本就在 try 内。
+- **测试记录**：Debug 构建 EXIT=0；`dotnet test UiTreeMonitor.sln` → `已通过! - 失败: 0，通过: 402`；publish EXIT=0（76.8MB 08:38 exe）；实机回归——复刻同场景（悬停 Edge → Actions），且真实使用中连续 3 个弹窗以 `element pid=0`（正是崩溃触发条件）正常打开、Scroll(SmallIncrement,SmallIncrement)→Succeeded，进程存活。
+- **教训落点**：A11yElement 所有 dynamic 属性（ProcessId/Name/BoundingRectangle…）读值必须 try/catch 兜底——诊断/日志代码不许成为崩溃点。

@@ -30,10 +30,19 @@ public partial class PatternActionDialog : Window
         Title = $"{pattern.Name} Actions()";
         // [ACTION诊断] 弹窗实际持有的元素身份：Unique 大于 0=POI 注册元素，=0=本地新建元素；
         // 若 pid/name 与目标软件不符，说明引用被换成了别的元素（"Succeeded 无效果"的一级嫌疑）
+        // ★ A11yElement 的 ProcessId/Name 是 dynamic（SimpleProperty 缓存）：元素数据缺该属性时
+        //   返回 null，裸读 int 会抛 RuntimeBinderException 直接崩进程（20261230 8:35 实锤）——诊断
+        //   读值必须整体 try/catch 兜底，不许让诊断代码成为崩溃点。
         string dlgNm = "";
-        try { dlgNm = TreeSampler.ReadName(element) ?? ""; } catch { }
+        int dlgPid = 0;
+        try
+        {
+            dlgNm = TreeSampler.ReadName(element) ?? "";
+            dlgPid = element.ProcessId;
+        }
+        catch { /* 诊断日志，元素缺属性不致命 */ }
         if (dlgNm.Length > 40) dlgNm = dlgNm[..40];
-        AppLog.Write("ACTION", $"PatternActionDialog opened: element.UniqueId={element.UniqueId}, element pid={element.ProcessId} name='{dlgNm}', pattern={pattern.Name}");
+        AppLog.Write("ACTION", $"PatternActionDialog opened: element.UniqueId={element.UniqueId}, element pid={dlgPid} name='{dlgNm}', pattern={pattern.Name}");
 
         // 获取所有带 [PatternMethodAttribute] 的方法，每个方法一个 Tab
         var methods = PatternActionRunner.GetActionMethods(pattern);
