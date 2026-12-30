@@ -154,3 +154,48 @@ public class ConditionExprTests
         Assert.Equal("", t!.Steps[0].ConditionExpr);
     }
 }
+
+// 20261230 行式分支链编辑器：确认前结构校验单源（CondRoles.ValidateChain）——
+// 1 行=只有 if；2 行=if+else；n 行=if + elif… + else（末行兜底）
+public class CondChainValidationTests
+{
+    [Fact]
+    public void Single_Row_Must_Be_If()
+    {
+        Assert.Null(CondRoles.ValidateChain([CondRoles.If]));
+        Assert.NotNull(CondRoles.ValidateChain([CondRoles.ElseIf]));
+        Assert.NotNull(CondRoles.ValidateChain([CondRoles.Else]));
+    }
+
+    [Fact]
+    public void Two_Rows_If_Else()
+    {
+        Assert.Null(CondRoles.ValidateChain([CondRoles.If, CondRoles.Else]));
+        // 两行不允许 if+elif（没有兜底）——用户拍板的结构契约
+        Assert.NotNull(CondRoles.ValidateChain([CondRoles.If, CondRoles.ElseIf]));
+    }
+
+    [Fact]
+    public void Three_Rows_If_Elif_Else()
+    {
+        Assert.Null(CondRoles.ValidateChain([CondRoles.If, CondRoles.ElseIf, CondRoles.Else]));
+        Assert.NotNull(CondRoles.ValidateChain([CondRoles.If, CondRoles.Else, CondRoles.ElseIf])); // else 不在末行
+        Assert.NotNull(CondRoles.ValidateChain([CondRoles.If, CondRoles.If, CondRoles.Else]));     // 中间混入 if
+    }
+
+    [Fact]
+    public void Head_Must_Be_If()
+    {
+        Assert.NotNull(CondRoles.ValidateChain([CondRoles.ElseIf, CondRoles.Else]));
+        Assert.NotNull(CondRoles.ValidateChain([]));
+    }
+
+    [Fact]
+    public void Long_Chain_Middle_All_Elif()
+    {
+        Assert.Null(CondRoles.ValidateChain(
+            [CondRoles.If, CondRoles.ElseIf, CondRoles.ElseIf, CondRoles.ElseIf, CondRoles.Else]));
+        Assert.NotNull(CondRoles.ValidateChain(
+            [CondRoles.If, CondRoles.ElseIf, CondRoles.Else, CondRoles.ElseIf, CondRoles.Else]));
+    }
+}

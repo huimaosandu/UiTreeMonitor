@@ -172,6 +172,20 @@ public static class CondRoles
     public const string If = "if";
     public const string ElseIf = "elseif";
     public const string Else = "else";
+
+    /// <summary>分支链结构校验（20261230 行式编辑器确认前单源）：n 行必须构成 if → elif… → else。
+    /// 1 行=只有 if；2 行=if+else；3 行及以上=if + elif…（中间全 elif）+ else（末行兜底）。
+    /// 返回 null=通过；否则=给用户看的错误文案（fail-closed：不自动改角色，谁配置谁纠正）。</summary>
+    public static string? ValidateChain(IReadOnlyList<string> roles)
+    {
+        if (roles.Count == 0) return "至少保留一行分支（首行固定为 if）";
+        if (roles[0] != If) return "第 1 行必须是 if（分支链头）";
+        for (var i = 1; i < roles.Count - 1; i++)
+            if (roles[i] != ElseIf) return $"第 {i + 1} 行必须是 elif（中间分支；else 兜底只能在末行）";
+        if (roles.Count >= 2 && roles[^1] != Else)
+            return $"第 {roles.Count} 行必须是 else（末行兜底：在该行角色下拉选 else 即可通过）";
+        return null;
+    }
 }
 
 /// <summary>通知级别（20261230 四级颜色）：toast 强调条+标题着色；JSON 可选字段，旧任务/未知值=信息蓝。</summary>

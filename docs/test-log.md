@@ -2,6 +2,19 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-30 实机反馈批⑤：条件判断行式分支链编辑器
+
+- **影响面分级留痕**：UI 编辑器改版 + CondRoles.ValidateChain 纯函数新增（结构契约单源，5 例单测）；链落点=引擎既有"同层连续 Condition 成员"契约不动（每行对应一个链成员节点）；不碰 charter/architecture 条目 → **L3 单 agent**（编排判据 B1，无 A 项命中）。
+- **完成标准**（用户拍板）：
+  1. 角色下拉不显示中文、不可编辑、无"分支角色"标签、只有 if/elif/else，放行首；表达式单行框居中；右侧 ＋/− 两钮：＋=本行下方加一行（默认 elif 可改），−=删本行。✅（代码建行 AddCondRow/AddRowBelow/RemoveRow；实机待验）
+  2. 确认前 DryRun + 结构校验：1 行=只 if；2 行=if+else；n 行=if+elif…+else。✅（CondRoles.ValidateChain 5 例单测 + SaveCondChain 逐行 DryRun 带行号）
+  3. 首行=链头固定 if 不可删（下拉锁定禁用）。✅（lockRole；实机待验）
+  4. 链落账：＋行=确认时新建链成员节点（插在前行之后，链保持连续），−行=确认时从列表移除；取消弹窗=零变化。✅（SaveCondChain 落账序：先删 _condRemoved 再按行序写回/新建）
+- **命令**：`dotnet test --filter CondChainValidationTests` → 5/5 绿（红步=编译错 ValidateChain 未定义，同批④先例；实现与测试同批落地）→ `dotnet test` 全量
+- **回执关键行**：`已通过! - 失败: 0，通过: 466，总计: 466`（461 + 校验 5）；App 编译门 exit 0（无新增警告）。
+- **失败项与处理**：首版 AddRowBelow 追加后再挪位的写法绕（added_Root_Focus 命名糟糕）→ 收进 AddCondRow(insertAt) 一次落位，自查 diff 时修掉。
+- **未覆盖/残留风险**：①行增删/锁定/插入目标行切换为纯 UI 交互，无单测——实机验收点；②结构契约收紧：if+elif 不带 else 的链在行式编辑器里保存不了（用户拍板的契约；旧任务已存在的这种链不编辑不受影响）；③编辑入口可以是链中间的 elif——行视图从链头 if 开始展示整条链，确认时整链一起写回（编辑任一行即整链提交，需用户知晓）；④被禁用条件节点编辑=单行兜底视图（引擎跳过禁用成员，无链可收）。
+
 ## 2026-12-30 实机反馈批④：触发器超时选项 + Ctrl+Z/Ctrl+S + 触发器/条件判断职责区分 + 条件判断表达式编辑器
 
 - **影响面分级留痕**：①超时=GeneralTriggerSpec.TimeoutSec 既有字段 UI 暴露（秒/分/时单位换算，0=无限等待既有语义）；②Ctrl+Z/Ctrl+S=RecordingPanel 快照式撤销栈（StepNode.Clone 收口深拷贝，无新契约，纯 UI 会话态）；③职责区分=文案/页签名/删分支模板按钮（引擎不动：触发器本就是 TimeoutSec 时限内轮询求值）；④条件表达式编辑器=StepNode.ConditionExpr 可选字段（JSON 缺字段=空串=走 Left/Op/Right 旧路径，行为零变化）+ TriggerExpression 单源复用（DryRun 保存校验 + Runner Evaluate 分支，fail-closed 同口径）+ 旧字段载入自动转表达式文本（不编辑不迁移）。均不碰 charter/architecture 条目 → **L3 单 agent**（编排判据 B1：变更+上下文一窗稳装；无 A 项命中）。

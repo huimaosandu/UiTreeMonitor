@@ -574,27 +574,16 @@
                        Text="算术 + - * / % 和括号；&amp; 拼接文本；abs / round(值,小数位) / len(文本) 函数；true/false 布尔字面量；可引用 {变量} 与 {N.Result}（N=步骤序号，取该步运行结果）。运行时先替换变量再求值（除以 0=该步失败）；结果类型随表达式（数值/文本/布尔）存入变量"/>
         </StackPanel>
 
-        <!-- 条件判断（20261230 表达式改版④，参考触发器「值触发」页签形态）：if 结构——执行到此步才判断一次，
-             满足=执行子步骤，不满足=看后面的 elif/else 分支，都没有=整段跳过继续；
-             分支角色下拉选 if/elif/else（else=兜底无条件式，输入区禁用）；
+        <!-- 条件判断（20261230 行式分支链编辑器）：每行=一个分支（角色下拉 if/elif/else + 单行表达式 + ＋/−）；
+             ＋=本行下方加一行，−=删除本行（首行 if 不可删）；确认时校验结构与各行表达式（DryRun）。
+             行结构契约（CondRoles.ValidateChain 单源）：1 行=if；2 行=if+else；n 行=if+elif…+else（末行兜底）。
+             一行对应步骤树里的一个条件节点（同层连续成员=一条链，引擎契约）；＋行=确认时新建链成员，−行=确认时移除。
              与触发器的职责区分（20261230 拍板）：触发器=when（时限内轮询判断），条件判断=if（执行到才判断一次）；
-             表达式引擎与触发器同一单源（TriggerExpression），保存时 DryRun 校验语法（错误带位置） -->
+             表达式引擎与触发器同一单源（TriggerExpression） -->
         <StackPanel Grid.Row="1" x:Name="PnlCondition" Visibility="Collapsed">
-            <DockPanel Margin="0,0,0,6">
-                <TextBlock Text="分支角色：" Style="{StaticResource FieldLabel}"/>
-                <ComboBox x:Name="CboCondRole" Width="230" HorizontalAlignment="Left" SelectionChanged="CboCondRole_SelectionChanged"
-                          ToolTip="if=条件链头（满足才执行子步骤）；elif=前面不满足且本条件满足（elseif）；else=兜底（前面都不满足才执行，无条件式可配）——elif/else 必须紧跟在同层 if/elif 之后连续排列（步骤树右键条件行可插入）">
-                    <ComboBoxItem Content="if（满足才执行）"/>
-                    <ComboBoxItem Content="elif（否则若·elseif）"/>
-                    <ComboBoxItem Content="else（否则·兜底）"/>
-                </ComboBox>
-            </DockPanel>
-            <TextBox x:Name="TxtCondExpr" AcceptsReturn="True" TextWrapping="Wrap" Height="84"
-                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                     FontFamily="Consolas" Style="{StaticResource Input}"
-                     ToolTip="条件表达式：({变量}) &amp;&amp; ({变量} 包含 '成功') 等；逻辑 &amp;&amp; 且 /|| 或 /! 非/( ) 括号；比较 == != > >= &lt; &lt;= 包含 不包含 正则匹配；保存时自动校验语法并提示错误位置"/>
+            <StackPanel x:Name="PnlCondRows" Margin="0,0,0,4"/>
             <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,6" TextWrapping="Wrap"
-                       Text="示例：({1.Ok}) &amp;&amp; ({total} &gt; 10)；比较类型自动（两侧可解析数值按数值比，否则文本比）；裸写 {N.Ok}=为真；else 分支无条件式；保存时校验格式并提示错误位置"/>
+                       Text="每行=一个分支：首行 if（链头，不可删）→ 中间 elif → 末行 else（兜底，无条件式）；＋=本行下方加一行（默认 elif，可改），−=删除本行；插入的变量/符号进最近点过的表达式框；比较类型自动（两侧可解析数值按数值比，否则文本比）"/>
             <!-- 插入行：与触发器「值触发」页签同款两行同构 Grid（星号列等宽，「插入」按钮恒可见） -->
             <Grid Margin="0,2,0,2">
                 <Grid.ColumnDefinitions>
@@ -613,14 +602,14 @@
                 <ComboBox Grid.Row="0" Grid.Column="2" x:Name="CboCondVar" Margin="0,0,8,4" IsEnabled="False"
                           ToolTip="所选步骤产出的变量：选中后点「插入」填入表达式光标处（基础 Result/Ok/StartTime/EndTime + 该步特有产出）"/>
                 <Button Grid.Row="0" Grid.Column="3" x:Name="BtnCondVarInsert" Content="插入" Padding="14,3" Margin="0,0,0,4"
-                        VerticalAlignment="Center" Click="BtnCondVarInsert_Click" ToolTip="把选中的变量插入上方表达式光标处"/>
+                        VerticalAlignment="Center" Click="BtnCondVarInsert_Click" ToolTip="把选中的变量插入表达式光标处（最近点过的行）"/>
                 <TextBlock Grid.Row="1" Grid.Column="0" Text="计算符号：" Style="{StaticResource FieldLabel}"/>
                 <ComboBox Grid.Row="1" Grid.Column="1" x:Name="CboCondOpClass" Margin="0,0,8,0" SelectionChanged="CboCondOpClass_SelectionChanged"
                           ToolTip="按类型筛选符号：比较（等于/大小/包含类）、计算（加减乘除取余）、布尔（非）、集合（条件间且/或/非/括号）"/>
                 <ComboBox Grid.Row="1" Grid.Column="2" x:Name="CboCondOpSym" Margin="0,0,8,0"
                           ToolTip="选中符号后点「插入」填入表达式光标处（二元符两侧带空格）"/>
                 <Button Grid.Row="1" Grid.Column="3" x:Name="BtnCondOpInsert" Content="插入" Padding="14,3"
-                        VerticalAlignment="Center" Click="BtnCondOpInsert_Click" ToolTip="把选中的符号插入上方表达式光标处"/>
+                        VerticalAlignment="Center" Click="BtnCondOpInsert_Click" ToolTip="把选中的符号插入表达式光标处（最近点过的行）"/>
             </Grid>
             <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
                        Text="满足=执行子步骤（插入后 Shift 多选行按 Tab 移入），不满足=整段跳过继续；触发器请在时限内轮询等待，这里只判断一次"/>
