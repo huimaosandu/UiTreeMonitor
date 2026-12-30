@@ -2,6 +2,25 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-30 实机反馈批：键盘捕获失效修复 + 插入值扩截图行 + 截图时间后缀勾选 + if/elif/else 英文显示 + 分支模板回填触发条件
+
+- **影响面分级留痕**：①键盘捕获修复=XAML 补挂事件（孤立 handler 单点缺陷，无契约变化）；②插入值扩截图行=编辑器入口扩展（运行期替换是既有通道）；③时间后缀=StepNode.ScreenshotAppendTime 可选字段（STJ 缺字段=保持初始器 true，旧任务默认勾选=用户拍板的默认行为）+ ScreenCapture.WithTimestampSuffix 纯函数；④if/elif/else 英文显示=DisplayText 文案；⑤分支模板回填=弹窗内解析（解析不出=留空不猜）。均不碰 charter/architecture 条目 → **L3 单 agent**。
+- **归因留痕（证据通道）**：②插入值未见=E3 读码（门 `ctxNode?.Action is { }` 只认动作行，截图步文件名是步骤字段非 Action 参数 → 按设计隐藏=入口没覆盖用户的场景，属 L1 入口缺口非 bug）；③键盘捕获未显示=E3 读码（`TxtGenKey_PreviewKeyDown` 存在但 XAML 无 PreviewKeyDown 挂线、无代码订阅——孤立 handler）。
+- **完成标准**：
+  1. 键盘触发页签点进输入框按下组合（如 Ctrl+Shift+1）即显示捕获结果；Esc 清空。✅（挂线修复；实机待验）
+  2. 右键截图行出现"📝 插入值"→编辑文件名模板+右键插 {变量}；动作行行为不变。✅（编译门+既有对话框复用；实机待验）
+  3. 截图弹窗勾选框"文件名添加时间后缀"：默认勾选=自定义名每次运行追加 `_yyyyMMdd_HHmmssfff`（不覆盖）；不勾=固定名覆盖（旧行为）；文件名留空=强制勾选且禁用。✅（WithTimestampSuffix 单测 4 例 + 默认值/Clone 单测；旧任务缺字段=true）
+  4. 树行/插入菜单链角色显示 if/elif/else 英文关键字（不再显示"条件/否则若/否则"）。✅（DisplayText 改文案）
+  5. 触发器"插入分支模板"：单条 `A op B` 形式触发表达式自动回填 if 分支（op 映射 == != >= <= > < → = ≠ ≥ ≤ > <）；含 &&/|| 或拆不出=留空手动填（不猜）。✅（UI 逻辑；实机待验）
+- **命令**：新测试先行 `dotnet test --filter ScreenshotTimeSuffixTests` → 红编译错（WithTimestampSuffix/ScreenshotAppendTime 未定义）→ 实现 → `dotnet test` 全量
+- **回执关键行**：`已通过! - 失败: 0，通过: 447，总计: 447`（442 基线 + 后缀 5）
+- **失败项与处理**：无新失败（一次 Edit 误吞 PnlTrigger 开标签，读回校验发现立即补回——XAML 结构改动后必须读回看一眼）。
+- **未覆盖/残留风险**：①时间后缀在 ExecuteScreenshot 内应用，三条捕获路线（快速帧/窗口离屏/区域拷贝）共用同一 `file` 变量已全覆盖，但"勾选+留空文件名"组合实际落盘名靠 BuildFileName 既有链路，无端到端截图落盘测试；②分支模板回填的运算符映射只覆盖六种比较（Contains/为真/正则等触发表达式写法不回填=留空，符合"不猜"纪律）；③键盘捕获、插入值对话框、勾选框交互均为纯 UI，实机验收点：键盘页签按组合显示、截图行右键插入值、时间后缀重复运行生成新文件/不勾覆盖、树行显示 if/elif/else。
+
+## 2026-12-30 跳转向前跳限制的拍板留痕
+
+- 用户问"为什么只允许跳转到后面的步骤"——答：向前跳=跳回已执行过的步骤，天然构成循环，无退出条件改写就是死循环（fail-closed 纪律）；重复执行语义由循环步骤承担（次数/时长/截至时间三档结束条件 + break/continue 精细控制）。用户未提出前跳的真实场景，维持现状；真要"回跳重试"式流程，正确做法是循环步骤+continue，不是 goto。
+
 ## 2026-12-30 if/elseif/else 分支 + 通知四级颜色 + 键盘触发 + 步骤跳转 + 插入值（五项同批）
 
 - **影响面分级留痕（L3 第 4 道判断，逐项）**：①if 链：StepNode.CondRole 可选字段（JSON 缺省=if，旧任务行为零变化）+ Runner.ExecuteCondition 链式化，charter/architecture 均无条目变假话；②通知四级：StepNode.NotifyLevel 可选字段 + PlaybackUi.Notify 委托加级参数（编译门全量覆盖）；③键盘触发：GeneralTriggerSpec.Conditions 加 TriggerSources.Key 源 + KeyCombo 字段=加法扩展；④步骤跳转：StepKinds.Goto + TargetStepId/TargetName 可选字段 + 复用 StepSignalException 信号机制（Break/Continue/StopTask 同族）；⑤插入值：纯编辑器 affordance（运行期动作字符串参数 {变量} 替换是引擎既有通道，RecordingTaskRunner.cs 传参段）。五项均不新增横切规则 → **L3 单 agent（build-and-verify）**，无编排。

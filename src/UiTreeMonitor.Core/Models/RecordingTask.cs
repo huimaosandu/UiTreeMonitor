@@ -416,6 +416,7 @@ public sealed class StepNode
     public string ScreenshotDir { get; set; } = "";      // Kind=screenshot 保存目录（可 {变量}，运行期替换后创建）
     public string ScreenshotFile { get; set; } = "";     // Kind=screenshot 文件名模板（可 {变量}，无扩展名自动补 .png；空=img-时间戳.png）
     public bool ScreenshotFastMode { get; set; } = false; // Kind=screenshot 并行/快速模式：跳过高亮与延时，定位后立即拍（项3：与并行组监控同拍）
+    public bool ScreenshotAppendTime { get; set; } = true; // Kind=screenshot 文件名添加时间后缀（默认勾选：自定义名每次运行追加 _时间戳=不覆盖；不勾=固定名重复运行覆盖；文件名留空时强制按时间命名，本项不生效）
     public int ScreenshotBeatEveryN { get; set; } = 1;    // Kind=screenshot 循环内每 N 拍拍一张（1=每拍；≥2=截图频率与采样频率解耦，2026-12-24 方案A2：取帧 ~7ms 地板=144Hz 一帧合成周期，不拖长采样节拍）
     public string NotifyTitle { get; set; } = "";        // Kind=notify 通知标题（空=任务名）
     public string NotifyText { get; set; } = "";         // Kind=notify 通知正文（空=默认：任务名 + 执行进度）
@@ -451,6 +452,7 @@ public sealed class StepNode
         Trigger = Trigger?.Clone(), GeneralTrigger = GeneralTrigger?.Clone(),
         ScreenshotSpec = ScreenshotSpec, ScreenshotName = ScreenshotName,
         ScreenshotDir = ScreenshotDir, ScreenshotFile = ScreenshotFile, ScreenshotFastMode = ScreenshotFastMode,
+        ScreenshotAppendTime = ScreenshotAppendTime,
         ScreenshotBeatEveryN = ScreenshotBeatEveryN,
         NotifyTitle = NotifyTitle, NotifyText = NotifyText, NotifyDurationSec = NotifyDurationSec,
         NotifyLevel = NotifyLevel,
@@ -507,10 +509,10 @@ public sealed class StepNode
             : $"🧮 计算 {{{VarName}}} = {Brief(CalcExpression, 40)}",
         StepKinds.Condition => CondRole switch
         {
-            // 20261230 if/elseif/else：链尾分支的显示文本（elseif 仍显示条件式，else 无条件式）
-            CondRoles.ElseIf => $"🔀 否则若 {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（前面不满足且本条件满足才执行 {Children.Count} 个子步骤）",
-            CondRoles.Else => $"🔀 否则（兜底：前面都不满足才执行 {Children.Count} 个子步骤）",
-            _ => $"🔀 条件 {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（满足才执行 {Children.Count} 个子步骤）",
+            // 20261230 if/elseif/else：链尾分支的显示文本（elseif 仍显示条件式，else 无条件式）；链角色按用户拍板用英文关键字显示
+            CondRoles.ElseIf => $"🔀 elif {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（前面不满足且本条件满足才执行 {Children.Count} 个子步骤）",
+            CondRoles.Else => $"🔀 else（前面都不满足才执行 {Children.Count} 个子步骤）",
+            _ => $"🔀 if {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（满足才执行 {Children.Count} 个子步骤）",
         },
         StepKinds.SetVar => string.IsNullOrEmpty(VarName) ? "📦 变量（未配置）"
             : $"📦 变量 {{{VarName}}} = {Brief(VarValue, 40)}",

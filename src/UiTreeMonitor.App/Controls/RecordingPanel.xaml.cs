@@ -2776,8 +2776,10 @@ public partial class RecordingPanel : UserControl
             ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         MenuInsertElseIf.Visibility = branchVis;
         MenuInsertElse.Visibility = branchVis;
-        // 插入值只在含字符串参数的动作行出现（键入 SetValue 等）；纯点击动作无文本参数可插
-        var valueVis = ctxNode?.Action is { } act && Array.Exists(act.Parameters ?? [], p => p is string)
+        // 插入值出现在两类行（20261230 从"仅动作行"扩展）：含字符串参数的动作行（键入 SetValue 等）、
+        // 截图行（文件名模板可 {变量}）；纯点击动作无文本参数不出现
+        var valueVis = ctxNode is { Kind: StepKinds.Screenshot }
+            || (ctxNode?.Action is { } act && Array.Exists(act.Parameters ?? [], p => p is string))
             ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         MenuInsertValue.Visibility = valueVis;
         // 多选激活时删除项显式报数（用户能看出"删的是这一批"而非单行）
@@ -3123,12 +3125,26 @@ public partial class RecordingPanel : UserControl
             list.RemoveAt(index);
     }
 
-    /// <summary>插入值（20261230）：编辑动作步骤的首个字符串参数（键入 SetValue 的写入值等），
-    /// 文本框右键可插入 {变量}——运行期动作字符串参数自动做变量替换（引擎既有通道），无需新机制。</summary>
+    /// <summary>插入值（20261230）：编辑动作步骤的首个字符串参数（键入 SetValue 的写入值等）或截图步骤的文件名模板，
+    /// 文本框右键可插入 {变量}——运行期自动做变量替换（引擎既有通道），无需新机制。</summary>
     private void MenuInsertValue_Click(object sender, RoutedEventArgs e)
     {
         var node = _contextVm?.Node;
-        if (node?.Action is null) return;
+        if (node is null) return;
+        // 截图行：编辑文件名模板（目录同理可 {变量}，但目录已有浏览按钮+插入下拉，不重复做入口）
+        if (node.Kind == StepKinds.Screenshot)
+        {
+            var shotDlg = new ActionValueDialog("截图文件名（留空=默认 img-时间戳.png；运行期 {变量} 替换后保存）",
+                node.ScreenshotFile, CurrentVariables())
+            { Owner = Window.GetWindow(this) };
+            if (shotDlg.ShowDialog() != true) return;
+            node.ScreenshotFile = shotDlg.ValueText.Trim();
+            RefreshTree();
+            RefreshUI();
+            TxtStatus.Text = "已更新截图文件名（运行期 {变量} 会替换为变量值）";
+            return;
+        }
+        if (node.Action is null) return;
         var paramIdx = Array.FindIndex(node.Action.Parameters ?? [], p => p is string);
         if (paramIdx < 0) return;
         var dlg = new ActionValueDialog(node.Action, paramIdx, CurrentVariables())

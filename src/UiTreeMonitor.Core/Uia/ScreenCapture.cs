@@ -391,6 +391,18 @@ public static class ScreenCapture
         }
     }
 
+    /// <summary>文件名追加时间后缀（20261230 勾选框"名称添加时间后缀"）：
+    /// 后缀插在扩展名前、保留相对子目录部分；无扩展名只加词干后缀（.png 由 BuildFileName 补）；
+    /// 空名原样返回（空=默认 img-时间戳 命名，不走本 helper）。后缀与 BuildFileName 空名格式同源：yyyyMMdd_HHmmssfff。</summary>
+    public static string WithTimestampSuffix(string fileName)
+    {
+        var name = (fileName ?? "").Trim();
+        if (name.Length == 0) return "";
+        var ext = Path.GetExtension(name);
+        var stem = name.Substring(0, name.Length - ext.Length);
+        return $"{stem}_{DateTime.Now:yyyyMMdd_HHmmssfff}{ext}";
+    }
+
     /// <summary>统一文件名构造：空 = {prefix}-时间戳；自定义名补 .png 扩展、替换非法字符、允许相对子目录。</summary>
     private static string BuildFileName(string prefix, string fileName)
     {

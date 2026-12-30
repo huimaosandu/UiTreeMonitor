@@ -1410,6 +1410,9 @@ public sealed class RecordingTaskRunner : IDisposable
             throw new InvalidOperationException("截图步骤未配置保存目录");
         var dir = SubstituteText(node.ScreenshotDir);
         var file = string.IsNullOrWhiteSpace(node.ScreenshotFile) ? "" : SubstituteText(node.ScreenshotFile).Trim();
+        // 勾选"名称添加时间后缀"（默认勾选）：自定义名每次运行追加 _时间戳=不覆盖；不勾=固定名覆盖（旧行为）；空名本就按时间命名
+        if (file.Length > 0 && node.ScreenshotAppendTime)
+            file = Uia.ScreenCapture.WithTimestampSuffix(file);
 
         var located = Uia.ProfileProbe.Measure("截图.定位", () => ResolveForReadLocated(node.ScreenshotSpec));
         var el = located?.Elem;

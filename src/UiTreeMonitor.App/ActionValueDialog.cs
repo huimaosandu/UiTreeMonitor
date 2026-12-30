@@ -16,23 +16,31 @@ public class ActionValueDialog : Window
     /// <summary>确认后的参数新值。</summary>
     public string ValueText => _txt.Text;
 
+    /// <summary>动作参数入口（20261230 插入值）：取动作首个字符串参数为初始值。</summary>
     public ActionValueDialog(ActionRecord action, int paramIndex, IReadOnlyList<TaskVariable>? taskVars)
+        : this($"动作：{action.PatternName}.{action.MethodName}",
+              action.Parameters is { Length: var len } && len > paramIndex && action.Parameters[paramIndex] is string s ? s : "",
+              taskVars)
+    { }
+
+    /// <summary>通用入口：subject=说明行（步骤名/字段名），initialText=初始文本（20261230 扩展：截图步骤的文件名等）。</summary>
+    public ActionValueDialog(string subject, string initialText, IReadOnlyList<TaskVariable>? taskVars)
     {
-        Title = "编辑动作文本参数（可引用 {变量}）";
+        Title = "编辑文本参数（可引用 {变量}）";
         Width = 540;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SizeToContent = SizeToContent.Height;
 
         var info = new TextBlock
         {
-            Text = $"动作：{action.PatternName}.{action.MethodName}",
+            Text = subject,
             Margin = new Thickness(0, 0, 0, 8),
             TextWrapping = TextWrapping.Wrap,
             FontWeight = FontWeights.Bold,
         };
         _txt = new TextBox
         {
-            Text = action.Parameters is { Length: var len } && len > paramIndex && action.Parameters[paramIndex] is string s ? s : "",
+            Text = initialText,
             TextWrapping = TextWrapping.Wrap,
             VerticalContentAlignment = VerticalAlignment.Center,
             Padding = new Thickness(4),

@@ -136,6 +136,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <TextBlock Grid.Row="0" Grid.Column="0" Text="目标元素：" Style="{StaticResource FieldLabel}" Margin="0,0,6,8"/>
@@ -164,7 +165,7 @@
                           ToolTip="该步产出的变量（或任务变量）：点选即插入到左侧输入框光标处"/>
                 <ComboBox x:Name="CboVarStepShotFile" Width="100" DockPanel.Dock="Right" Margin="6,0,0,0"
                           ToolTip="只列之前各步骤：选中后右边下拉列出该步产出的变量；不选（默认）=全部聚合：ok / startTime / endTime"/>
-                <TextBox x:Name="TxtShotFile" Style="{StaticResource Input}"
+                <TextBox x:Name="TxtShotFile" Style="{StaticResource Input}" TextChanged="TxtShotFile_TextChanged"
                          ToolTip="留空=默认 img-年月日_时分秒毫秒.png；可 {变量}（如 {label}_结果.png，无扩展名自动补 .png）"/>
             </DockPanel>
             <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Hint}"
@@ -183,6 +184,11 @@
                 <TextBlock Text="拍截图一张" VerticalAlignment="Center" Margin="4,0,8,0"/>
                 <TextBlock Text="（1=每拍；循环外恒拍）" VerticalAlignment="Center" Style="{StaticResource Hint}"/>
             </StackPanel>
+
+            <!-- 20261230 名称添加时间后缀：默认勾选（自定义名每次运行追加 _时间戳=不覆盖）；文件名留空=强制按时间命名（禁用本项） -->
+            <CheckBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" x:Name="ChkShotAppendTime"
+                      Content="文件名添加时间后缀（每次运行生成新文件）" IsChecked="True" Margin="0,2,0,2" VerticalAlignment="Center"
+                      ToolTip="勾选：文件名末尾追加 _年月日_时分秒毫秒，重复运行生成新文件不覆盖；不勾：固定文件名，重复运行自动覆盖。文件名留空时本就按时间命名，本项强制勾选且不可改"/>
         </Grid>
 
         <Grid Grid.Row="1" x:Name="PnlTrigger" Visibility="Collapsed">
@@ -330,9 +336,9 @@
 
                             <!-- 分支模板（20261230 拍板）：触发器=门槛，触发后由 if/elseif/else 条件子步骤选分支 -->
                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                <Button x:Name="BtnGenBranchTemplate" Content="🔀 插入分支模板（if / 否则若 / 否则）" Padding="8,3"
+                                <Button x:Name="BtnGenBranchTemplate" Content="🔀 插入分支模板（if / elif / else）" Padding="8,3"
                                         Click="BtnGenBranchTemplate_Click"
-                                        ToolTip="在本触发器下插入三个条件子步骤：if（满足才执行）/ 否则若（elseif）/ 否则（else 兜底）——触发器表达式决定何时触发（门槛），触发后再按各分支条件选择执行哪组子步骤；插完在步骤树右键逐个编辑条件"/>
+                                        ToolTip="在本触发器下插入三个条件子步骤：if（满足才执行）/ elif（elseif）/ else（兜底）——触发器表达式决定何时触发（门槛），触发后再按各分支条件选择执行哪组子步骤；单条『A 运算符 B』形式的触发表达式会自动回填进 if 分支，插完在步骤树右键逐个编辑条件"/>
                                 <TextBlock x:Name="TxtGenBranchHint" Style="{StaticResource Hint}" Margin="8,0,0,0"
                                            VerticalAlignment="Center" TextWrapping="Wrap"/>
                             </StackPanel>
@@ -392,7 +398,7 @@
                                 <Button x:Name="BtnGenKeyClear" Content="清除" Width="56" Padding="0,3" DockPanel.Dock="Right"
                                         Margin="6,0,0,0" Click="BtnGenKeyClear_Click" ToolTip="清空快捷键"/>
                                 <TextBox x:Name="TxtGenKey" Style="{StaticResource Input}" IsReadOnly="True"
-                                         Background="#F5F8FF" FontFamily="Consolas"
+                                         Background="#F5F8FF" FontFamily="Consolas" PreviewKeyDown="TxtGenKey_PreviewKeyDown"
                                          ToolTip="点进输入框后直接按下想要的组合（如 Ctrl+Shift+1）自动捕获；Esc 清空"/>
                             </DockPanel>
                             <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"

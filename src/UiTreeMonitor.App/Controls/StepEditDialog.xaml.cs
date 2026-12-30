@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using UiTreeMonitor.Core.Models;
 using UiTreeMonitor.Core.Uia;
@@ -209,6 +210,8 @@ public partial class StepEditDialog : Window
                 _elementSpecUsed = shotSpec;
                 TxtShotDir.Text = node.ScreenshotDir;
                 TxtShotFile.Text = node.ScreenshotFile;
+                ChkShotAppendTime.IsChecked = node.ScreenshotAppendTime; // 20261230：时间后缀勾选态回显
+                UpdateShotAppendTimeGate(); // 文件名留空=强制勾选且禁用（先于用户改文件名也要成立）
                 ChkShotFastMode.IsChecked = node.ScreenshotFastMode; // 项3：快速捕获勾选态回显
                 TxtShotBeatEveryN.Text = Math.Max(1, node.ScreenshotBeatEveryN).ToString(); // 方案A2：每 N 拍一张回显
                 break;
@@ -891,15 +894,56 @@ public partial class StepEditDialog : Window
     /// <summary>分支模板插入的子节点（撤销账）：编辑确认前关窗（取消/✕）=原样移除，确认=留在触发器下。</summary>
     private readonly List<StepNode> _branchTemplateChildren = new();
 
-    /// <summary>「插入分支模板」：在触发器下追加 if / 否则若 / 否则 三个空条件子节点（门槛+分支语义——
-    /// 触发器表达式决定何时触发，触发后由分支链选一组子步骤）。重复点击=再插一组（用户自己删多余的）。</summary>
+    /// <summary>「插入分支模板」：在触发器下追加 if / elif / else 三个条件子节点（门槛+分支语义——
+    /// 触发器表达式决定何时触发，触发后由分支链选一组子步骤）。重复点击=再插一组（用户自己删多余的）。
+    /// if 分支自动回填触发条件表达式（单条 A op B 形式才可拆；含 &&/|| 或拆不出=留空手动填，不猜）。</summary>
     private void BtnGenBranchTemplate_Click(object sender, RoutedEventArgs e)
     {
-        _branchTemplateChildren.Add(new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.If });
+        var (condLeft, condOp, condRight, backfillNote) = (TxtGenExpr?.Text ?? "", "", "", "");
+        var parsed = ParseSingleCompare(condLeft);
+        if (parsed is { } p)
+        {
+            (condLeft, condOp, condRight) = p;
+            backfillNote = "；if 分支已回填触发条件（可再改）";
+        }
+        else
+        {
+            condLeft = ""; // 表达式不是单条比较（复合/为真式）：不猜拆，留空手动填
+        }
+
+        var ifNode = new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.If };
+        if (parsed is not null)
+        {
+            ifNode.ConditionLeft = condLeft;
+            ifNode.ConditionOp = condOp;
+            ifNode.ConditionRight = condRight;
+        }
+        _branchTemplateChildren.Add(ifNode);
         _branchTemplateChildren.Add(new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.ElseIf });
         _branchTemplateChildren.Add(new StepNode { Kind = StepKinds.Condition, CondRole = CondRoles.Else });
         _node.Children.AddRange(_branchTemplateChildren);
-        TxtGenBranchHint.Text = $"已插入 {_branchTemplateChildren.Count / 3} 组分支（共 {_node.Children.Count} 个子步骤）——确认关闭弹窗后，在步骤树右键逐个编辑各分支条件";
+        TxtGenBranchHint.Text = $"已插入 {_branchTemplateChildren.Count / 3} 组分支（共 {_node.Children.Count} 个子步骤）——确认关闭弹窗后，在步骤树右键逐个编辑各分支条件{backfillNote}";
+    }
+
+    /// <summary>触发器表达式 → 单条比较（左值 运算符 右值）：只拆 == != >= <= > < 六种；
+    /// 空段/含 && || 复合式/无为真式 = null（调用方留空手动填，不猜拆）。</summary>
+    private static (string Left, string Op, string Right)? ParseSingleCompare(string? expr)
+    {
+        var e = (expr ?? "").Trim();
+        if (e.Length == 0 || e.Contains("&&") || e.Contains("||")) return null;
+        // 两字符运算符先于单字符（>= 不可被 > 拦腰截断）；比较符映射到 ConditionOps 存储口径
+        foreach (var (tok, op) in new[] { ("==", ConditionOps.Equal), ("!=", ConditionOps.NotEqual),
+                 (">=", ConditionOps.GreaterOrEqual), ("<=", ConditionOps.LessOrEqual),
+                 (">", ConditionOps.Greater), ("<", ConditionOps.Less) })
+        {
+            var i = e.IndexOf(tok, StringComparison.Ordinal);
+            if (i <= 0) continue;
+            var left = e[..i].Trim();
+            var right = e[(i + tok.Length)..].Trim();
+            if (left.Length == 0 || right.Length == 0) return null;
+            return (left, op, right);
+        }
+        return null;
     }
 
     /// <summary>未确认关窗（取消/✕/系统关机）=移除本次插入的分支模板子节点（插入不残留半成品）。</summary>
@@ -928,6 +972,19 @@ public partial class StepEditDialog : Window
     }
 
     private void BtnGenKeyClear_Click(object sender, RoutedEventArgs e) => TxtGenKey.Text = "";
+
+    // ==== 截图页：名称添加时间后缀（20261230）====
+
+    /// <summary>文件名留空=本就按时间命名（img-时间戳）：勾选框强制勾选并禁用；填了名=用户勾选态自由改。</summary>
+    private void TxtShotFile_TextChanged(object sender, TextChangedEventArgs e) => UpdateShotAppendTimeGate();
+
+    private void UpdateShotAppendTimeGate()
+    {
+        if (ChkShotAppendTime is null) return; // XAML 名,构造期 TextChanged 早于控件字段初始化的兜底
+        var empty = string.IsNullOrWhiteSpace(TxtShotFile.Text);
+        ChkShotAppendTime.IsEnabled = !empty;
+        if (empty) ChkShotAppendTime.IsChecked = true;
+    }
 
     /// <summary>WPF Key → 组合文本主键名（与 KeyboardHotkey 解析表同口径）。</summary>
     private static string MainKeyName(Key k) => k switch
@@ -1094,6 +1151,8 @@ public partial class StepEditDialog : Window
                     : _elementName;
                 _node.ScreenshotDir = dir;
                 _node.ScreenshotFile = TxtShotFile.Text.Trim();
+                // 20261230：时间后缀勾选写回——文件名留空=强制按时间命名（勾选恒真，勾选框此时已禁用）
+                _node.ScreenshotAppendTime = TxtShotFile.Text.Trim().Length == 0 || ChkShotAppendTime.IsChecked == true;
                 _node.ScreenshotFastMode = ChkShotFastMode.IsChecked == true; // 项3：快速捕获随确认写回
                 if (!int.TryParse(TxtShotBeatEveryN.Text.Trim(), out var beatN) || beatN < 1)
                 { TxtError.Text = "每 N 拍一张须为 ≥1 的整数（1=每拍）"; return; }

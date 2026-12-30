@@ -198,10 +198,10 @@
                               ToolTip="算术表达式（可引用 {变量}）求值后存入新变量——变量联动的数据加工原子"/>
                     <MenuItem Header="🔀 插入条件判断（满足才执行子步骤）" Click="MenuInsertCondition_Click"
                               ToolTip="左值 运算符 右值（可引用 {变量}）；插入后 Shift 多选行按 Tab 移入作为子步骤"/>
-                    <MenuItem Header="🔀 插入否则若（elseif）" x:Name="MenuInsertElseIf" Click="MenuInsertElseIf_Click"
+                    <MenuItem Header="🔀 插入 elif（否则若·elseif）" x:Name="MenuInsertElseIf" Click="MenuInsertElseIf_Click"
                               ToolTip="插到当前分支链的末尾（else 之前）：前面的条件都不满足且本条件满足，才执行它的子步骤"/>
-                    <MenuItem Header="🔀 插入否则（else 兜底）" x:Name="MenuInsertElse" Click="MenuInsertElse_Click"
-                              ToolTip="插到当前分支链的末尾：前面的条件全都不满足才执行（每条链只能有一个否则）"/>
+                    <MenuItem Header="🔀 插入 else（否则·兜底）" x:Name="MenuInsertElse" Click="MenuInsertElse_Click"
+                              ToolTip="插到当前分支链的末尾：前面的条件全都不满足才执行（每条链只能有一个 else）"/>
                     <MenuItem Header="⚡ 插入并行组（子步骤同时执行）" Click="MenuInsertParallel_Click"
                               ToolTip="组内子步骤各自线程并发执行（如 采集数据、截图1、截图2 同时跑），全部结束才继续；插入后 Shift 多选行按 Tab 移入作为子步骤；任一子步骤失败=组失败"/>
                     <MenuItem Header="⏱ 插入触发器（时间/变量条件）" Click="MenuInsertGenTrigger_Click"
@@ -223,7 +223,7 @@
                               ToolTip="把选中步骤移出其父容器，插到容器之后（与移入反向；根级步骤无需移出）"/>
                     <Separator x:Name="SepStepC"/>
                     <MenuItem Header="📝 插入值（变量 → 文本参数）" x:Name="MenuInsertValue" Click="MenuInsertValue_Click"
-                              ToolTip="编辑此动作步骤的文本参数（如键入 SetValue 的写入值）：右键文本框选任务变量插入 {名}，运行时自动替换为变量值——把采集到的值写到别的输入框里"/>
+                              ToolTip="编辑此动作步骤的文本参数（如键入 SetValue 的写入值）或截图步骤的文件名：右键文本框选任务变量插入 {名}，运行时自动替换为变量值——把采集到的值写进文本参数/截图文件名里"/>
                     <MenuItem Header="🚦 启用/禁用" x:Name="MenuToggleEnabled" Click="MenuToggleEnabled_Click"/>
                     <MenuItem Header="🗑 删除" x:Name="MenuDeleteStep" Click="MenuDeleteStep_Click"
                               ToolTip="删除选中步骤；Shift+点击多选（从上次单选到本次点击的范围）后删除整批（多选时菜单项显示数量并要求确认）"/>
