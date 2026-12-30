@@ -641,3 +641,10 @@
 
 - **改法**：PatternActionView 删掉一次性 `_executed` 门；Delay=0 路径执行完立即恢复按钮（倒计时路径原本就在 Tick 里恢复）。置灰本意是防重复提交，实际把"调参数重跑"堵死了——Pattern 动作调试需要连续执行。
 - **测试记录**：Debug EXIT=0；402/402 绿；publish EXIT=0（08:42 exe）。实机：打开 ValuePattern 弹窗连点两次 Run action → 日志两条 `Invoking SetValue()` + 两次 `Run() → Succeeded`（08:43:14 / 08:43:25），每次点击后按钮 enabled=true。
+
+## 【分析】20261230 '面板回放' 任务三次运行失败归因（用户日志 20261230_084250.log，只分析未改码）
+
+- **09:42 run**：步骤「Invoke 添加新标签页」(Notepad note-20261230.txt) 第 0 层窗口身份不符（实际候选=无名 Pane / MenuBar 层失配）→ fail-closed 拒绝。目标窗口形态已变（关闭/改名/换实例），具体哪种未定位（缺现场窗口清单）。
+- **09:49 run**：首步即任务栏像素步——录制时已 pixels-fallback（语义定位属性全空，_elem='Microsoft Edge - 1 个运行窗口 已固定'任务栏按钮），回放 capture_invalid 拒绝（设计如此，Win11 任务栏岛窗身份不可读=已知限制）。
+- **09:54 run（关键）**：前两步过（第 2 步定位跳过+effect probe 记 OK），第 3 步「Invoke 输入搜索词」定位 verified 14 层但 live 元素无 InvokePattern → fail-closed「Pattern 不存在」。**录制侧证据（09:53:53.034）**：`[semantic-probe] click 上溯到可交互祖先: '输入搜索词'(Edit) → '输入搜索词'(Group) InvokePattern.Invoke`——录制时点击搜索框被上溯到 Group 祖先记 Invoke；回放时同路径元素的 InvokePattern 不在（Edge 网页控件 pattern 集不稳定）。这正是 planA 记账里的已知残余"定位 verified 命中但元素无 Pattern"的实锤案例。
+- **候选修法（未拍板不动手）**：回放侧对"录制的语义动作源自真实鼠标点击"的步骤加降级链 Invoke缺失→真实鼠标点击元素矩形中心（区别于 DoDefaultAction 空操作问题）；或录制侧对 Edit 点击不上溯 Group 记 Invoke（焦点点击本不需要 Invoke）。
