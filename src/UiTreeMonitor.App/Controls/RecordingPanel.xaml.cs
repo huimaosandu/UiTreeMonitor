@@ -2168,6 +2168,7 @@ public partial class RecordingPanel : UserControl
             CreatedAt = _currentTask.CreatedAt,
             UpdatedAt = _currentTask.UpdatedAt,
             Mode = _currentTask.Mode,
+            FailureContinue = _currentTask.FailureContinue, // 20261230：失败模式随列表同步（启动回放走列表条目实例）
             Variables = CloneVariables(_currentTask.Variables),
             Steps = CloneSteps(_steps),
         };
@@ -3069,6 +3070,20 @@ public partial class RecordingPanel : UserControl
         RefreshTree();
         RefreshUI();
         TxtStatus.Text = $"已插入 {node.DisplayText}（共 {_steps.Count} 个顶层步骤）— Shift 多选步骤按 Tab 移入组内，或右键组内插入子步骤";
+    }
+
+    /// <summary>右键"模式设置"（20261230）：任务失败处理模式——失败截止运行（默认）/ 失败继续运行。
+    /// 模式随任务落盘，需已打开任务；启动回放从任务实例读取（运行中改不影响进行中的这一轮）。</summary>
+    private void MenuFailureMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentTask is null)
+        { TxtStatus.Text = "先打开或保存任务后再设置模式（失败模式随任务保存）"; return; }
+        var dlg = new FailureModeDialog(_currentTask.FailureContinue) { Owner = Window.GetWindow(this) };
+        if (dlg.ShowDialog() != true) return;
+        _currentTask.FailureContinue = dlg.FailureContinue;
+        TxtStatus.Text = _currentTask.FailureContinue
+            ? "已设为失败继续运行（失败步骤跳过继续跑；保存任务后持久化）"
+            : "已设为失败截止运行（默认：任一步骤失败任务中止）";
     }
 
     /// <summary>右键"变量列表"：弹任务变量管理窗（查看/新增/编辑/删除；变量=步骤间的通用数据总线）。</summary>

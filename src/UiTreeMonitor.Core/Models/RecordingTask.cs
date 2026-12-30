@@ -509,10 +509,11 @@ public sealed class StepNode
             : $"🧮 计算 {{{VarName}}} = {Brief(CalcExpression, 40)}",
         StepKinds.Condition => CondRole switch
         {
-            // 20261230 if/elseif/else：链尾分支的显示文本（elseif 仍显示条件式，else 无条件式）；链角色按用户拍板用英文关键字显示
-            CondRoles.ElseIf => $"🔀 elif {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（前面不满足且本条件满足才执行 {Children.Count} 个子步骤）",
+            // 20261230 if/elseif/else：链尾分支的显示文本（elseif 仍显示条件式，else 无条件式）；链角色按用户拍板用英文关键字显示；
+            // 条件式两空=只显示关键字（20261230 追加拍板：不显示悬空的 "if = "）
+            CondRoles.ElseIf => $"🔀 elif{CondExprText()}（前面不满足且本条件满足才执行 {Children.Count} 个子步骤）",
             CondRoles.Else => $"🔀 else（前面都不满足才执行 {Children.Count} 个子步骤）",
-            _ => $"🔀 if {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}（满足才执行 {Children.Count} 个子步骤）",
+            _ => $"🔀 if{CondExprText()}（满足才执行 {Children.Count} 个子步骤）",
         },
         StepKinds.SetVar => string.IsNullOrEmpty(VarName) ? "📦 变量（未配置）"
             : $"📦 变量 {{{VarName}}} = {Brief(VarValue, 40)}",
@@ -541,6 +542,12 @@ public sealed class StepNode
         s = System.Text.RegularExpressions.Regex.Replace(s, @" {2,}", " ").Trim();
         return s.Length <= max ? s : string.Concat(s.AsSpan(0, max - 1), "…");
     }
+
+    /// <summary>条件链行显示文本：条件式非空=" 左 op 右"；两空=空串（不显示悬空的 "if = "）。</summary>
+    private string CondExprText()
+        => string.IsNullOrEmpty(ConditionLeft) && string.IsNullOrEmpty(ConditionRight)
+            ? ""
+            : $" {Brief(ConditionLeft, 30)} {ConditionOp} {Brief(ConditionRight, 30)}";
 
     /// <summary>通知级别标记（树行/通知弹窗文案；信息=无标记，其余=【中文】角标；未知值回落信息）。</summary>
     private string LevelMark() => NotifyLevel switch
@@ -670,6 +677,10 @@ public sealed class RecordingTask
     /// <summary>任务变量声明表（启动时注入初值；编辑经右键"变量列表"对话框）。</summary>
     public List<TaskVariable> Variables { get; set; } = new();
     public List<StepNode> Steps { get; set; } = new();
+    /// <summary>失败模式（20261230 拍板）：false=失败截止运行（默认，任一步骤失败即中止任务）；
+    /// true=失败继续运行（失败步骤记账后跳过，继续跑后面的步骤；任务结束若仍有失败记 Final=失败）。
+    /// 旧任务 JSON 缺字段=false=零变化。</summary>
+    public bool FailureContinue { get; set; } = false;
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOpts);
 

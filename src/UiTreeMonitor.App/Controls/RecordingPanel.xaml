@@ -178,6 +178,8 @@
                               ToolTip="只运行选中步骤（循环/触发器按展开语义执行子树；运行中再点=停止）"/>
                     <MenuItem Header="✏ 编辑…" x:Name="MenuEditStep" Click="MenuEditStep_Click"
                               ToolTip="编辑选中步骤的配置（监控步=与录制时同一弹窗；动作步骤由录制产生，无编辑项）"/>
+                    <MenuItem Header="⚙ 模式设置（失败处理）…" Click="MenuFailureMode_Click"
+                              ToolTip="失败截止运行（默认：任一步骤失败任务立即中止）/ 失败继续运行（失败步骤跳过，继续跑后面的步骤）；设置随任务保存"/>
                     <MenuItem Header="📄 变量列表…" Click="MenuVariables_Click"
                               ToolTip="查看/新增/编辑任务变量（变量=步骤间的通用数据总线：步骤输出存进变量，步骤参数以 {变量名} 引用）；步骤结果在编辑弹窗按步骤选择（{N.Result}/{N.Ok} 等），index/total 只在循环里可用"/>
                     <MenuItem Header="🔍 查看结果…" x:Name="MenuViewResult" Click="MenuViewResult_Click"

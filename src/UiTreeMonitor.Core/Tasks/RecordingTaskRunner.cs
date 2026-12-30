@@ -63,6 +63,8 @@ public sealed class RecordingTaskRunner : IDisposable
     private ParallelBranchPool? _parallelPool; // 并行分支槽位线程池（一次 Run 一套，随任务终止回收）
     private readonly HashSet<Guid> _chainSkipped = new(); // 链内已由链头代理求值且未命中的成员（容器轮询到时短路跳过）
     private readonly HashSet<Guid> _chainHit = new();     // 链内命中的成员（子步骤已由链头代理执行完；轮询到时静默跳过且不覆盖其命中记账）
+    private int _failedSteps;          // 失败继续运行模式的失败计数（收尾定最终态：>0=失败）
+    private string _lastFailure = "";  // 最后一次失败原因（收尾 error 文本）
     private Thread? _thread;
     private volatile TaskRunSnapshot _snapshot = new() { State = RecTaskRunState.Pending };
     private readonly ActionReplayer _replayer = new();
@@ -464,6 +466,8 @@ public sealed class RecordingTaskRunner : IDisposable
     {
         Set(RecTaskRunState.Running, "启动");
         lock (_varsGate) { _vars.Clear(); _stepResults.Clear(); _stepRuns.Clear(); _persisterShotFiles.Clear(); }
+        _failedSteps = 0;
+        _lastFailure = "";
         Uia.ProfileProbe.Reset(); // E5 埋点：每个任务独立样本窗口
         BuildStepNumbering(); // 项10：步骤序号表（{N.Result} 取数与 fail-closed 校验的依据）
         var index = 0;
@@ -515,8 +519,16 @@ public sealed class RecordingTaskRunner : IDisposable
                 }
             }
             if (!endedByStop)
-                Set(_cts.IsCancellationRequested ? RecTaskRunState.Cancelled : RecTaskRunState.Completed,
-                    _cts.IsCancellationRequested ? "已停止" : "完成");
+            {
+                if (_cts.IsCancellationRequested)
+                    Set(RecTaskRunState.Cancelled, "已停止");
+                else if (_failedSteps > 0)
+                    // 失败继续运行：跑完了但仍有失败——最终态如实记失败（不把"继续跑完"洗成"完成"）
+                    Set(RecTaskRunState.Failed, "失败",
+                        error: $"{_failedSteps} 个步骤失败（失败继续运行模式：已跳过并跑完剩余步骤）——最后失败: {_lastFailure}");
+                else
+                    Set(RecTaskRunState.Completed, "完成");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -655,6 +667,16 @@ public sealed class RecordingTaskRunner : IDisposable
             RecordStepRun(node, runStart, DateTime.Now, ok: false); // {N.Ok}=False（失败也是"执行完"）
             SetLastVars(false, ex.Message); // 失败记账：lastOk=False、错误文本进 lastResult（任务随即中止）
             node.LastVarChanges = ComputeVarChanges(node, varsBefore, VarsSnapshot()); // 失败步也记账（引用/改写一并呈现）
+            // 失败继续运行模式（20261230 拍板）：失败记账已完成（RunResult/{N.Ok}/lastOk），吞掉异常=
+            // 序列循环自然走到下一步——根层/循环体/容器子步骤/并行组全通道同一语义（单点吸收，不逐层 catch）。
+            // 取消与控制信号不在此通道（上面的 when 已排除）。
+            if (Task.FailureContinue)
+            {
+                _failedSteps++;
+                _lastFailure = ex.Message;
+                AppLog.Write("TASK", $"步骤 [{node.DisplayText}] 失败（失败继续运行模式，跳过继续）: {ex.Message}");
+                return;
+            }
             if (ex is StepFailureException) throw; // 子步骤失败已带上下文，原样上抛（防逐层包成"步骤[循环]失败: 步骤[子]失败: …"）
             throw new StepFailureException($"步骤 [{node.DisplayText}] 失败: {ex.Message}", ex);
         }
