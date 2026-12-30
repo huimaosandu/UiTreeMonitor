@@ -656,3 +656,10 @@
 - **②**：ExplainHResult 补 0x80004005 E_FAIL 中文解释（provider 未说明原因的通用失败，常见于网页控件拒绝/页面未就绪）。
 - **③改判定案**：0x80131509 = COR_E_INVALIDOPERATION（provider 抛 .NET InvalidOperationException 经 COM 封送）。证据：E5 对照实验中 FRESH 分支刚重解析的新鲜元素对无滚动条文档 Scroll 返回此码（消息"Operation is not valid due to the current state of the object"）——"缓存引用过期"旧解释被推翻（新鲜引用同样返回）。新提示以"当前状态不允许该操作"为主、引用过期降为次要可能；引用失效的主标记改口 0x80040201。两处旧注释同步改口径。
 - **测试记录**：Debug EXIT=0；402/402 绿；publish EXIT=0（10:12 exe，pid 496）。悬停→Actions 的 anchor 标记实机核验被用户侧鼠标活动打断（不抢前台）；锚点机制在未锁定场景行为与原路径等价（同一 rect 源），锁定场景留待用户真实烧杯/截图流程验证（分支行 anchor= 即证据）。
+
+## 【定案+修复】20261230 pixels 步 window_ambiguous 回归——方案A误伤 pixels 唯一性（commit 本次）
+
+- **现象**（用户日志 20261230_101254.log）：'面板回放' pixels 步失败，候选清单里明明有目标窗口（hwnd=2957728「*uamcp 用 ValuePattern 写入这句话。 - Notepad」），却报 `[window_ambiguous] 身份相符的窗口有 53 个`。
+- **根因（置信度：高，E3+日志实锤）**：昨天 3b30de0 方案A把 `PixelRouteWin32.FindTopWindowsBySig` 的窗口层判据整体切到 `WindowIdentityPassed`（标题失配放行）。structure 路线成立（下层元素层提供唯一性），但 **pixels 步只有窗口层一层身份**——所有顶层窗口 type/autoId 全一样（Window/空），标题一降级 → 53 个窗口全部 Passed → ambiguous 拒跑。候选清单里有目标窗口没错，错在判据失去区分力。
+- **修法**：两级匹配。①标题哈希全等（strict）优先——pixels 窗口层唯一区分段；②strict 无命中（标题真变）才方案A降级（type/autoId 锚+记账），降级命中用 spec 录制标题字符串收窄。两级都多命中仍 ambiguous 拒跑（"多开=不猜"拍板不变）。ReplayClick 与 pixels 触发器两个调用点同函数同修。
+- **测试记录**：新增 PixelWindowMatchTests 3 条（真实桌面往返）：strict 精确找回真窗、降级+标题收窄找回真窗、无线索时降级放行仍工作。全量 412/412 绿；publish EXIT=0（10:36 exe，pid 15236）。用户实测路径：重跑 '面板回放'，pixels 步应过（标题未变走 strict；Notepad 改动致 '*' 前缀变化走降级+收窄，日志有记账行）。

@@ -1880,7 +1880,8 @@ public sealed class RecordingTaskRunner : IDisposable
             _cts.Token.ThrowIfCancellationRequested();
 
             // 锚点校验（身份层）：sig[0] 唯一窗 + 尺寸偏差——失败即抛（与 pixels 动作同口径）
-            var candidates = Uia.PixelRouteWin32.FindTopWindowsBySig(f.Sig![0]);
+            var candidates = Uia.PixelRouteWin32.FindTopWindowsBySig(f.Sig![0], f.Title,
+                m => AppLog.Write("TRIGGER", m));
             var (errCode, candMsg) = Uia.PixelRouteChecks.CheckCandidates(candidates.Count, f.Sig[0]);
             if (errCode is not null)
                 throw new InvalidOperationException($"pixels 触发器锚点失败：{candMsg}");

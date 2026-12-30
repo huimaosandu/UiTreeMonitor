@@ -183,28 +183,52 @@ public static class PixelRouteWin32
     private const uint GaRoot = 2;
     private const int SwRestore = 9;
 
-    /// <summary>枚举可见顶层窗口并按 sig[0] 过滤（2026-12-22 拍板：pixels 认窗与 structure 同规则——
-    /// 枚举只是拿句柄的机械动作，身份由窗口层判据统一把关；窗口层走方案A（2026-12-29）：标题失配
-    /// 放行+记账，type/autoId 锚全不符才否决——与 structure 的 FindRawByPathSig 窗口层同判据。
-    /// 每个窗口一个 COM 调用（~0.1ms 级），触发器轮询间隔秒级，开销可忽略。
-    /// 返回身份相符的窗口清单（多命中由调用方 ambiguous 拒跑）。</summary>
-    public static List<IntPtr> FindTopWindowsBySig(string sig0)
+    /// <summary>枚举可见顶层窗口并按 sig[0] 过滤（2026-12-22 拍板：pixels 认窗与 structure 同规则）。
+    /// ★ 匹配分两级（20261230 修复 pixels 唯一性回归）：①精确匹配（type+autoId+name 哈希全等）——
+    ///   pixels 步只有窗口层一层身份、没有下层元素提供唯一性，标题哈希是唯一区分段，必须先走全等；
+    ///   ②精确无命中（标题真变了）才走方案A降级（仅 type/autoId 锚放行+记账），降级命中再用
+    ///   titleClue（spec 录制标题字符串）收窄。20261229 曾把本函数判据整体切到 WindowIdentityPassed——
+    ///   所有顶层窗口 type/autoId 全一样（Window/空），标题一降级 N 个窗全"相符"→ pixels 步必
+    ///   window_ambiguous（实测 53 候选）。两级都多命中仍由调用方 ambiguous 拒跑（多开=不猜）。</summary>
+    public static List<IntPtr> FindTopWindowsBySig(string sig0, string? titleClue = null, Action<string>? log = null)
     {
-        var hits = new List<IntPtr>();
-        if (string.IsNullOrEmpty(sig0) || sig0 == "-") return hits;
+        if (string.IsNullOrEmpty(sig0) || sig0 == "-") return new List<IntPtr>();
         var uia = SpecResolver.CreateUia();
-        if (uia is null) return hits;
+        if (uia is null) return new List<IntPtr>();
+
+        var strict = new List<IntPtr>();                 // 全等命中（含标题哈希）
+        var degraded = new List<(IntPtr H, string? Note)>(); // 方案A降级命中（标题已变）
         EnumWindows((h, _) =>
         {
             if (!IsWindowVisible(h)) return true;
             try
             {
-                if (PathIdentity.WindowIdentityPassed(sig0, SpecResolver.ReadWindowLayer(uia, h)).Passed) hits.Add(h);
+                var layer = SpecResolver.ReadWindowLayer(uia, h);
+                if (PathIdentity.IdentityPassed(sig0, layer)) strict.Add(h);
+                else if (PathIdentity.WindowIdentityPassed(sig0, layer) is { Passed: true } r)
+                    degraded.Add((h, r.Note));
             }
             catch { /* 单窗失败继续枚举 */ }
             return true;
         }, IntPtr.Zero);
-        return hits;
+
+        if (strict.Count > 0) return strict;
+
+        if (degraded.Count > 0)
+        {
+            // 方案A记账：标题失配被放行（放行≠可用，多命中仍会被调用方拒）
+            log?.Invoke($"PixelRoute: sig[0] 无标题哈希全等窗口，方案A降级放行——{degraded[0].Note}");
+            if (degraded.Count > 1 && !string.IsNullOrEmpty(titleClue))
+            {
+                var byTitle = degraded.Where(d => GetTitle(d.H) == titleClue).Select(d => d.H).ToList();
+                if (byTitle.Count > 0)
+                {
+                    log?.Invoke($"PixelRoute: 降级命中 {degraded.Count} 个 → 按录制标题「{titleClue}」收窄到 {byTitle.Count} 个");
+                    return byTitle;
+                }
+            }
+        }
+        return degraded.Select(d => d.H).ToList();
     }
 
     /// <summary>窗口标题（读不到=空串）。</summary>
@@ -293,16 +317,64 @@ public static class PixelRoute
     /// <summary>pixels 动作记录的 PatternName 标记（录制端写、回放端按它分流——不进 UIA 定位通道）。</summary>
     public const string ClickPattern = "(pixels:click)";
 
+    /// <summary>绝对坐标像素步的路由标记与编解码（20261230 拍板：窗口锚读不出→完全退化为纯位置点击）。
+    /// 无窗口锚=回放不做认窗/前台化/遮挡预检，直接 SendInput 屏幕绝对坐标盲点——落点下方现状只记日志不拦截。</summary>
+    public const string AbsRouteTag = "route=pixels-abs";
+
+    /// <summary>绝对坐标像素 spec（录制端写、回放端 TryParseAbsSpec 解）。</summary>
+    public static string BuildAbsSpec(int x, int y) => $"spec:v3|{AbsRouteTag}|at_abs={x},{y}";
+
+    /// <summary>解析绝对坐标像素 spec 的 at_abs 段；格式坏/缺段返回 null。</summary>
+    public static (int X, int Y)? TryParseAbsSpec(string spec)
+    {
+        foreach (var seg in spec.Split('|'))
+        {
+            if (!seg.StartsWith("at_abs=", StringComparison.Ordinal)) continue;
+            var parts = seg["at_abs=".Length..].Split(',');
+            if (parts.Length == 2 && int.TryParse(parts[0], out var x) && int.TryParse(parts[1], out var y))
+                return (x, y);
+            return null;
+        }
+        return null;
+    }
+
+    /// <summary>绝对坐标像素点击（盲点通道）：无锚可认，直接按屏幕绝对坐标 SendInput。</summary>
+    private static ActionResult ReplayAbsClick(string spec, string methodName, Action<string> Say)
+    {
+        var pt = TryParseAbsSpec(spec);
+        if (pt is null)
+            return new ActionResult { Success = false, Error = "[capture_invalid] 绝对坐标像素步 spec 缺 at_abs 或格式坏——请重录该步" };
+        var (x, y) = pt.Value;
+        // 落点下方现状只记日志不拦截（拍板：完全退化，宁可盲点不拒跑）
+        var hitRoot = PixelRouteWin32.RootWindowAtPoint(x, y);
+        var under = hitRoot == IntPtr.Zero ? "该位置没有窗口" : $"根窗「{PixelRouteWin32.GetTitle(hitRoot)}」";
+        Say($"PixelRoute: 绝对坐标盲点 ({x},{y})，落点下方 {under}（只记录不拦截）");
+        try
+        {
+            InputSimulator.MouseClick(x, y, methodName == InputSimulator.RightClickMethod);
+            Say($"PixelRoute: 点击 ({x},{y}) OK（绝对坐标，无窗口锚）");
+            return new ActionResult { Success = true, ReturnValue = $"pixels 绝对坐标点击 ({x},{y})" };
+        }
+        catch (Exception ex)
+        {
+            return new ActionResult { Success = false, Error = $"[send_failed] SendInput 失败: {ex.Message}" };
+        }
+    }
+
     /// <summary>执行一条 pixels 点击：锚点→尺寸→最小化→前台化→遮挡→物理点击，逐层 fail-closed。</summary>
     public static ActionResult ReplayClick(string spec, string methodName, Action<string>? log = null)
     {
         void Say(string m) => log?.Invoke(m);
 
-        // 空 spec = 录制端 LayerHasAnchor 门拒录后留下的"不可执行记录"（2026-12-22：任务栏等
-        // XAML 岛窗口读不出身份）——给可行动文案，不报误导性的"spec 格式过期"。
+        // 绝对坐标步（20261230 拍板：窗口锚失败退化的产物）——无锚可认，直接盲点
+        if (spec is not null && spec.Contains(AbsRouteTag, StringComparison.Ordinal))
+            return ReplayAbsClick(spec, methodName, Say);
+
+        // 空 spec = 20261230 之前旧版录制的"不可执行记录"（当时窗口锚失败=拒录，数据里没有坐标，
+        // 无法事后恢复为绝对坐标步）——给可行动文案，提示重录。
         if (string.IsNullOrWhiteSpace(spec))
         {
-            var emptyMsg = "[capture_invalid] 该像素步录制时窗口读不到身份（Name/AutomationId 全空，如任务栏/XAML 岛窗口），无法回放——请删除该步，或改为点击可语义化（structure）的目标";
+            var emptyMsg = "[capture_invalid] 该像素步录制时窗口读不到身份且未记录坐标（旧版格式），无法回放——请重录该步（新版会自动退化为绝对坐标像素步）";
             Say($"PixelRoute: {emptyMsg}");
             return new ActionResult { Success = false, Error = emptyMsg };
         }
@@ -315,8 +387,8 @@ public static class PixelRoute
             return new ActionResult { Success = false, Error = invalid };
         }
 
-        // ① sig[0] 窗口身份：唯一窗口才继续（多开=停止，拍板不猜）
-        var candidates = PixelRouteWin32.FindTopWindowsBySig(f.Sig![0]);
+        // ① sig[0] 窗口身份：唯一窗口才继续（多开=停止，拍板不猜）；标题线索参匹配（20261230 修复）
+        var candidates = PixelRouteWin32.FindTopWindowsBySig(f.Sig![0], f.Title, m => Say(m));
         var (errCode, candMsg) = PixelRouteChecks.CheckCandidates(candidates.Count, f.Sig[0]);
         Say($"PixelRoute: sig[0]={f.Sig[0]}（「{f.Title}」）候选窗 {candidates.Count} 个 → {candMsg}");
         if (candidates.Count > 1)
