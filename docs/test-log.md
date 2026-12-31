@@ -2,6 +2,15 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-31 实机反馈批⑬：步骤编辑器变量下拉纳入任务级变量（时间变量等不来源于步骤）
+
+- **影响面分级留痕**：问题根因=各级联变量下拉默认态只列“前面步骤产出/聚合”，无前置步骤时显示“← 前面没有步骤”并禁用，任务变量（时间变量 TM 等）根本没入口。修复：`StepVarCatalog.TaskVarEntries` 统一把变量列表声明条目转为可选变量（Insert `{名}`、Kind 按类型映射）；截图/通知/弹窗/计算/变量插入等全部级联下拉默认态与选中步骤后都追加任务变量；触发器/条件判断变量下拉也追加任务变量且未选步骤时默认列任务变量；仅当既无前置步骤又无任务变量时才保留占位。不碰 charter/architecture 条目 → **L3 单 agent**。
+- **完成标准**：步骤编辑器（第一步/截图目录/截图文件名等任意级联变量下拉）能选到变量列表里声明的时间变量 TM 等任务变量，选中后插入 `{TM}`；触发器/条件判断变量下拉同样可选。✅（新增 TimeVariableTests 任务变量条目用例；App 编译门；全量 489 绿）
+- **命令**：`dotnet test` 全量；`dotnet build src/UiTreeMonitor.App` → exit 0
+- **回执关键行**：`已通过! - 失败: 0，通过: 489，总计: 489`（488 + 1）；App 编译门 exit 0。
+- **失败项与处理**：无。
+- **未覆盖/残留风险**：下拉 UI 绑定无单测，实机验收；级联步骤下拉仍只列“步骤N”，任务变量并入第二级变量下拉列表末尾。
+
 ## 2026-12-31 实机反馈批⑫：播放速度加 0.1x + 变量类型新增「时间」（运行期当前时间，默认 YYYY-MM-DD hh:mm:ss.SSS）
 
 - **影响面分级留痕**：①速度下拉加 0.1x 项并同步索引映射（默认仍 1x）；②变量类型新增 `VarTypes.Time="time"` + `TaskVariable.TimeFormat`（默认 `YYYY-MM-DD hh:mm:ss.SSS`）；`VarTypes.FormatTime` 支持 YYYY/YY/MM/M/DD/d/hh/HH/mm/ss/SSS/fff 等 token；`RecordingTaskRunner.VarsSnapshotForSubstitution` 在每次 `{变量}` 替换时给时间变量填运行此刻 `DateTime.Now` 格式化值（引用即取当前时间），时间变量禁止步骤写入 fail-closed；变量列表对话框加「时间」类型，选时间时初值框显示默认完整格式并禁用，点新增/保存修改弹时间戳格式弹窗（实时预览+非空校验）；`CloneVariables` 补 Type/TimeFormat。不碰 charter/architecture 条目 → **L3 单 agent**。

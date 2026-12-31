@@ -520,8 +520,8 @@ public partial class StepEditDialog : Window
         CboGenSecond.SelectedIndex = Math.Min(tod.Seconds, 59);
     }
 
-    /// <summary>触发变量下拉选中（级联第一级）：占位=中性态（变量下拉禁用，表达式框恒可直接编辑）；
-    /// 实际步骤=启用变量下拉刷新出该步产出的变量（「插入」按钮填入光标处）。
+    /// <summary>触发变量下拉选中（级联第一级）：占位=列出任务级变量（时间变量等）；
+    /// 实际步骤=刷新出该步产出变量 + 任务级变量（「插入」按钮填入光标处）。
     /// 纯时间触发走「定时器」页签，与本下拉无关。</summary>
     private void CboGenVarStep_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
@@ -536,9 +536,8 @@ public partial class StepEditDialog : Window
         }
         else
         {
-            // 「步骤」占位：中性态（新建默认落在这里——表达式框空且可编辑，不预写变量）
-            CboGenVar.IsEnabled = false;
-            CboGenVar.SelectedIndex = -1;
+            // 「步骤」占位：也列出任务级变量（时间变量等不来源于步骤；没有任务变量时禁用品）
+            FillGenVarCombo("");
         }
     }
 
@@ -767,41 +766,51 @@ public partial class StepEditDialog : Window
         return null;
     }
 
-    /// <summary>级联第二级：步骤下拉选中 → 变量下拉刷新出该步产出；未选（默认态，20261228 用户定口径）→
-    /// 列聚合三件套（见 FillAggregateVarCombo）。</summary>
+    /// <summary>级联第二级：步骤下拉选中 → 变量下拉刷新出该步产出（并始终追加任务变量）；未选（默认态）→
+    /// 列聚合条目 + 任务变量（见 FillAggregateVarCombo）。</summary>
     private void FillCascadeVarCombo(System.Windows.Controls.ComboBox varCombo, System.Windows.Controls.ComboBox stepCombo)
     {
         varCombo.Items.Clear();
         varCombo.SelectedIndex = -1;
         if (stepCombo.SelectedItem is not System.Windows.Controls.ComboBoxItem it || it.Tag is not string pos || _stepVars is null)
         {
-            FillAggregateVarCombo(varCombo); // 默认态：不特意选步骤=聚合结果变量
+            FillAggregateVarCombo(varCombo); // 默认态：不特意选步骤=聚合结果变量 + 任务变量
             return;
         }
         foreach (var e in _stepVars.Where(e => e.StepPos == pos))
             varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
             { Content = e.VarLabel, Tag = e.Insert, ToolTip = $"{e.Desc}，点选插入 {e.Insert}" });
+        AddTaskVarsToCascade(varCombo);
         varCombo.IsEnabled = true;
     }
 
-    /// <summary>默认态（未特意选步骤）变量下拉：聚合三件套 {ok}=前面已执行步骤全部成功（截图以保存完成为准）、
-    /// {startTime}=第一步骤开始、{endTime}=上一步骤（最近完成步骤）结束（20261228 用户定口径）。
-    /// 前面没有任何步骤时（编辑第一步）聚合引用无从取数，保持灰字占位（空下拉会渲染成白条，看着像坏了）。</summary>
+    /// <summary>把任务级变量（变量列表声明）追加到级联变量下拉：时间变量等不来源于步骤，任何步骤都可选。</summary>
+    private void AddTaskVarsToCascade(System.Windows.Controls.ComboBox varCombo)
+    {
+        if (_taskVars is null) return;
+        foreach (var v in _taskVars)
+            varCombo.Items.Add(TaskVarItem(v));
+    }
+
+    /// <summary>默认态（未特意选步骤）变量下拉：有前置步骤时列聚合三件套（{ok}/{startTime}/{endTime}），
+    /// 并始终追加任务级变量（时间变量等）；仅当两者都没有时才显示灰字占位“← 前面没有步骤”。</summary>
     private void FillAggregateVarCombo(System.Windows.Controls.ComboBox varCombo)
     {
         var hasPrior = _stepVars?.Any(e => e.StepPos.Length > 0) == true;
-        if (!hasPrior)
+        if (hasPrior && _stepVars is not null)
+            foreach (var e in _stepVars.Where(e => e.StepPos.Length == 0))
+                varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
+                { Content = e.VarLabel, Tag = e.Insert, ToolTip = $"{e.Desc}，点选插入 {e.Insert}" });
+        AddTaskVarsToCascade(varCombo);
+        if (varCombo.Items.Count > 0)
         {
-            varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
-            { Content = "← 前面没有步骤", Foreground = System.Windows.Media.Brushes.Gray, Tag = "(PLACEHOLDER)" });
-            varCombo.SelectedIndex = 0;
-            varCombo.IsEnabled = false;
+            varCombo.IsEnabled = true;
             return;
         }
-        foreach (var e in _stepVars!.Where(e => e.StepPos.Length == 0))
-            varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
-            { Content = e.VarLabel, Tag = e.Insert, ToolTip = $"{e.Desc}，点选插入 {e.Insert}" });
-        varCombo.IsEnabled = true;
+        varCombo.Items.Add(new System.Windows.Controls.ComboBoxItem
+        { Content = "← 前面没有步骤", Foreground = System.Windows.Media.Brushes.Gray, Tag = "(PLACEHOLDER)" });
+        varCombo.SelectedIndex = 0;
+        varCombo.IsEnabled = false;
     }
 
     /// <summary>任务变量下拉条目（名字 + 类型/说明/初值 tooltip），级联「任务变量」与 bare 下拉共用。</summary>
@@ -860,15 +869,21 @@ public partial class StepEditDialog : Window
         CboGenVarStep.SelectedIndex = 0; // 默认占位：表达式框空且可编辑（新建不预写变量，用户草图）
     }
 
-    /// <summary>级联第二级：触发变量下拉填充所选步骤（pos）产出的条目；清上一选中。</summary>
+    /// <summary>级联第二级：触发变量下拉填充所选步骤（pos）产出的条目 + 任务级变量（时间变量等不来源于步骤）；
+    /// 未选步骤（pos 空）时也列任务变量，保证第一步也能选时间变量。</summary>
     private void FillGenVarCombo(string pos)
     {
         CboGenVar.Items.Clear();
         CboGenVar.SelectedIndex = -1;
-        if (_stepVars is null) return;
-        foreach (var e in _stepVars.Where(e => e.StepPos == pos))
-            CboGenVar.Items.Add(new System.Windows.Controls.ComboBoxItem
-            { Content = e.VarLabel, Tag = e, ToolTip = $"{e.Desc}，点选填入 {e.Insert}" });
+        if (!string.IsNullOrEmpty(pos) && _stepVars is not null)
+            foreach (var e in _stepVars.Where(e => e.StepPos == pos))
+                CboGenVar.Items.Add(new System.Windows.Controls.ComboBoxItem
+                { Content = e.VarLabel, Tag = e, ToolTip = $"{e.Desc}，点选填入 {e.Insert}" });
+        if (_taskVars is not null)
+            foreach (var e in StepVarCatalog.TaskVarEntries(_taskVars))
+                CboGenVar.Items.Add(new System.Windows.Controls.ComboBoxItem
+                { Content = e.VarLabel, Tag = e, ToolTip = $"{e.Desc}，点选填入 {e.Insert}" });
+        CboGenVar.IsEnabled = CboGenVar.Items.Count > 0;
     }
 
     /// <summary>把文本插入输入框光标处（光标停在其后）。</summary>
@@ -903,16 +918,21 @@ public partial class StepEditDialog : Window
         FillCondVarCombo(pos);
     }
 
-    /// <summary>级联第二级：条件变量下拉填充所选步骤（pos）产出的条目；pos 空=聚合三件套。</summary>
+    /// <summary>级联第二级：条件变量下拉填充所选步骤（pos）产出的条目（pos 空=聚合三件套）+ 任务级变量
+    /// （时间变量等不来源于步骤，前面没有步骤也可选）。</summary>
     private void FillCondVarCombo(string pos)
     {
         CboCondVar.Items.Clear();
         CboCondVar.SelectedIndex = -1;
-        if (_stepVars is null) return;
-        foreach (var e in _stepVars.Where(e => e.StepPos == pos))
-            CboCondVar.Items.Add(new System.Windows.Controls.ComboBoxItem
-            { Content = e.VarLabel, Tag = e, ToolTip = $"{e.Desc}，点「插入」填入 {e.Insert}" });
-        CboCondVar.IsEnabled = true;
+        if (_stepVars is not null)
+            foreach (var e in _stepVars.Where(e => e.StepPos == pos))
+                CboCondVar.Items.Add(new System.Windows.Controls.ComboBoxItem
+                { Content = e.VarLabel, Tag = e, ToolTip = $"{e.Desc}，点「插入」填入 {e.Insert}" });
+        if (_taskVars is not null)
+            foreach (var e in StepVarCatalog.TaskVarEntries(_taskVars))
+                CboCondVar.Items.Add(new System.Windows.Controls.ComboBoxItem
+                { Content = e.VarLabel, Tag = e, ToolTip = $"{e.Desc}，点「插入」填入 {e.Insert}" });
+        CboCondVar.IsEnabled = CboCondVar.Items.Count > 0;
     }
 
     /// <summary>「插入」按钮：把选中的条件变量引用插到表达式光标处（最近点过的行；不整替——可多次插入组合条件）。</summary>

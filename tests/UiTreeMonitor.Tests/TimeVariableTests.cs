@@ -94,6 +94,22 @@ public class TimeVariableTests
     }
 
     [Fact]
+    public void TaskVarEntries_TimeVariable_AvailableEvenWithNoPriorSteps()
+    {
+        var vars = new[]
+        {
+            new TaskVariable { Name = "TM", Type = VarTypes.Time, TimeFormat = "YYYY-MM-DD hh:mm:ss.SSS" },
+            new TaskVariable { Name = "n", Type = VarTypes.Number, DefaultValue = "3" },
+        };
+        var entries = StepVarCatalog.TaskVarEntries(vars);
+        Assert.Contains(entries, e => e.Insert == "{TM}" && e.VarLabel == "TM" && e.Kind == StepVarKind.Time);
+        Assert.Contains(entries, e => e.Insert == "{n}" && e.Kind == StepVarKind.Number);
+        Assert.Contains(entries, e => e.VarLabel == "TM" && e.Desc.Contains("YYYY-MM-DD hh:mm:ss.SSS"));
+        // 第一步（无前置步骤）的步骤产出目录为空，但任务变量条目仍可独立提供
+        Assert.Empty(StepVarCatalog.Build(new List<StepNode>(), stopAt: null).Where(e => e.StepPos.Length > 0));
+    }
+
+    [Fact]
     public void Runner_TimeVariable_CustomFormatAndWriteRejected()
     {
         var task = new RecordingTask

@@ -47,6 +47,30 @@ public static class StepVarCatalog
         return result;
     }
 
+    /// <summary>任务级变量（变量列表声明：时间/数值/布尔/字符串）→ 步骤编辑器可选变量条目（20261231 用户反馈：
+    /// 变量不一定来源于步骤，时间变量/TM 等任务变量即使前面没有步骤也必须可选）。Insert 统一 {变量名}。</summary>
+    public static List<StepVarEntry> TaskVarEntries(IEnumerable<TaskVariable> variables)
+    {
+        var result = new List<StepVarEntry>();
+        foreach (var v in variables)
+        {
+            if (string.IsNullOrWhiteSpace(v.Name)) continue;
+            var kind = v.Type switch
+            {
+                VarTypes.Number => StepVarKind.Number,
+                VarTypes.Bool => StepVarKind.Bool,
+                VarTypes.Time => StepVarKind.Time,
+                _ => StepVarKind.Text,
+            };
+            var desc = v.Type == VarTypes.Time
+                ? $"任务变量（时间，引用时取运行此刻时间，格式 {v.TimeFormat}）{(v.Note.Length > 0 ? $"：{v.Note}" : "")}"
+                : $"任务变量（{VarTypes.DisplayName(v.Type)}）{(v.Note.Length > 0 ? $"：{v.Note}" : "")}" +
+                  (v.DefaultValue.Length > 0 ? $"（初值 {v.DefaultValue}）" : "");
+            result.Add(new StepVarEntry($"{{{v.Name}}}", kind, "", "任务变量", v.Name, desc));
+        }
+        return result;
+    }
+
     /// <summary>单步骤的可选变量：基础 4 项（英文字段）+ 按类型的特有产出（VarName 空=未配置，不产变量）。</summary>
     private static IEnumerable<StepVarEntry> ForStep(StepNode node, string pos)
     {
