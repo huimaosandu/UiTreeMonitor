@@ -410,6 +410,9 @@ public sealed record VarChange(string Name, string Before, string After)
 public sealed class StepNode
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    /// <summary>稳定步骤引用号（20261231 用户拍板 C 方案）：配置文本用 {@RefId.Field} 引用本步（如 {@3.Ok}），
+    /// 插入/删除/移动步骤不改变原步骤的 RefId，引用天然跟随；0=旧任务未分配（载入/运行前由 StepRefs.EnsureRefIds 补齐）。</summary>
+    public int RefId { get; set; }
     public string Kind { get; set; } = StepKinds.Action;
     public bool IsEnabled { get; set; } = true;
     /// <summary>spec v3 双路线声明（Routes）：录制时判定并固化（structure=UIA 逐层身份 / pixels=窗口锚点物理点击），
@@ -463,7 +466,7 @@ public sealed class StepNode
     /// ★ 新增属性必须同步加进此处——这是字段清单与模型定义唯一的就近对照点）。</summary>
     public StepNode Clone() => new()
     {
-        Id = Id, Kind = Kind, IsEnabled = IsEnabled, Route = Route,
+        Id = Id, RefId = RefId, Kind = Kind, IsEnabled = IsEnabled, Route = Route,
         Action = Action,                       // ActionRecord 不可变使用：录制后不再改写，共享引用安全
         LoopCount = LoopCount, LoopIntervalMs = LoopIntervalMs,
         LoopEndMode = LoopEndMode, LoopDurationMs = LoopDurationMs, LoopDeadline = LoopDeadline,

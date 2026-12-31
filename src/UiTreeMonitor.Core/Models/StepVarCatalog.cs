@@ -23,6 +23,7 @@ public static class StepVarCatalog
     /// stopAt=null=全树；禁用步骤不产出变量（运行时被跳过）但占编号位（后续步骤序号与树显示一致）。</summary>
     public static List<StepVarEntry> Build(List<StepNode> steps, StepNode? stopAt)
     {
+        StepRefs.EnsureRefIds(steps); // 稳定引用号（20261231 C 方案）：插入的引用 {@RefId.Field} 依赖它
         var result = new List<StepVarEntry>();
         // 聚合条目（StepPos=""，不属于任何一步——步骤下拉按 StepPos 分组不会列出；默认态=不选步骤时的变量列表，
         // 20261228 用户定口径）：{ok}=前面已执行步骤全部成功（截图以保存完成为准）/ {startTime}=第一步骤开始 /
@@ -50,10 +51,11 @@ public static class StepVarCatalog
     private static IEnumerable<StepVarEntry> ForStep(StepNode node, string pos)
     {
         var label = BriefLabel(node);
-        yield return new($"{{{pos}.Result}}", StepVarKind.Text, pos, label, "Result", $"步骤 {pos} 的结果文本（成功摘要或失败原因）");
-        yield return new($"{{{pos}.Ok}}", StepVarKind.Bool, pos, label, "Ok", $"步骤 {pos} 是否执行成功（True/False）");
-        yield return new($"{{{pos}.StartTime}}", StepVarKind.Time, pos, label, "StartTime", $"步骤 {pos} 开始执行的时刻（HH:mm:ss）");
-        yield return new($"{{{pos}.EndTime}}", StepVarKind.Time, pos, label, "EndTime", $"步骤 {pos} 执行结束的时刻（HH:mm:ss）");
+        var id = node.RefId;
+        yield return new($"{{@{id}.Result}}", StepVarKind.Text, pos, label, "Result", $"步骤 {pos}（@{id}）的结果文本（成功摘要或失败原因）");
+        yield return new($"{{@{id}.Ok}}", StepVarKind.Bool, pos, label, "Ok", $"步骤 {pos}（@{id}）是否执行成功（True/False）");
+        yield return new($"{{@{id}.StartTime}}", StepVarKind.Time, pos, label, "StartTime", $"步骤 {pos}（@{id}）开始执行的时刻（HH:mm:ss）");
+        yield return new($"{{@{id}.EndTime}}", StepVarKind.Time, pos, label, "EndTime", $"步骤 {pos}（@{id}）执行结束的时刻（HH:mm:ss）");
 
         switch (node.Kind)
         {

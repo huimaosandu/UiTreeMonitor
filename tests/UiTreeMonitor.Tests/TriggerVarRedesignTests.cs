@@ -51,10 +51,10 @@ public class TriggerVarRedesignTests
 
         var cat = StepVarCatalog.Build(steps, stopAt: null);
 
-        Assert.Contains(cat, e => e.StepPos == "1" && e.Insert == "{1.Ok}");
-        Assert.Contains(cat, e => e.StepPos == "2" && e.Insert == "{2.Ok}");
-        Assert.Contains(cat, e => e.StepPos == "2.1" && e.Insert == "{2.1.Ok}");
-        Assert.Contains(cat, e => e.StepPos == "3" && e.Insert == "{3.Ok}");
+        Assert.Contains(cat, e => e.StepPos == "1" && e.Insert == "{@1.Ok}");
+        Assert.Contains(cat, e => e.StepPos == "2" && e.Insert == "{@2.Ok}");
+        Assert.Contains(cat, e => e.StepPos == "2.1" && e.Insert == "{@3.Ok}"); // 子步骤也有独立稳定 Id（DFS 分配）
+        Assert.Contains(cat, e => e.StepPos == "3" && e.Insert == "{@4.Ok}");
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public class TriggerVarRedesignTests
         foreach (var field in new[] { "Result", "Ok", "StartTime", "EndTime" })
         {
             var e = Assert.Single(cat, x => x.StepPos == "1" && x.VarLabel == field);
-            Assert.Equal($"{{1.{field}}}", e.Insert);
+            Assert.Equal($"{{@1.{field}}}", e.Insert);
         }
         Assert.Equal(StepVarKind.Text, cat.First(e => e.VarLabel == "Result").Kind);
         Assert.Equal(StepVarKind.Bool, cat.First(e => e.VarLabel == "Ok").Kind);
@@ -144,6 +144,7 @@ public class TriggerVarRedesignTests
         {
             ("{1.Result}", "1", "Result"), ("{2.3.Ok}", "2.3", "Ok"),
             ("{10.StartTime}", "10", "StartTime"), ("{1.1.EndTime}", "1.1", "EndTime"),
+            ("{@3.Ok}", "@3", "Ok"), ("{@12.Result}", "@12", "Result"), // 稳定引用语法 {@id.Field}
         })
         {
             var m = TaskExpression.StepResultPattern.Match(text);

@@ -261,7 +261,7 @@ public class Batch3TypedCompareCalcStepRefTests
 
         Assert.Equal(RecTaskRunState.Failed, snap.State);
         Assert.Contains("不存在", snap.LastError);
-        Assert.Contains("插入/删除步骤后序号会漂移", snap.LastError);
+        Assert.Contains("请重新核对引用", snap.LastError);
     }
 
     [Fact]

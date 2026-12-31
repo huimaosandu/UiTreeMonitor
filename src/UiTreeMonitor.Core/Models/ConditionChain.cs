@@ -22,11 +22,19 @@ public static class ConditionChain
 
     /// <summary>把旧版平铺条件链（同层连续 Kind=condition 节点）原地归并为嵌套条件结构：
     /// 每个链 → 一个 Condition 容器，链成员原 Id/字段/子步骤转为 ConditionBranch 子级。
-    /// 递归处理所有子列表；已是嵌套结构的节点不动（幂等）。</summary>
+    /// 递归处理所有子列表；已是嵌套结构的节点不动（幂等）。
+    /// 旧位置引用 {N.Field} 先按原序号迁移为稳定引用 {@RefId.Field}（步骤引用跟随原节点）；RefId 随节点保留。</summary>
     public static void Normalize(List<StepNode> steps)
     {
+        StepRefs.MigrateNumericRefsToStable(steps);
+        NormalizeCore(steps);
+        StepRefs.EnsureRefIds(steps); // 新建的链头分支行补唯一 RefId
+    }
+
+    private static void NormalizeCore(List<StepNode> steps)
+    {
         foreach (var n in steps)
-            Normalize(n.Children);
+            NormalizeCore(n.Children);
 
         var i = 0;
         while (i < steps.Count)
@@ -45,14 +53,23 @@ public static class ConditionChain
                    && steps[end].CondRole != CondRoles.If)
                 end++;
 
-            var container = new StepNode { Kind = StepKinds.Condition, IsEnabled = true, CondRole = CondRoles.If };
+            // 容器沿用链头节点 Id/RefId（旧引用链头 → 仍指向条件结构整体；其余分支保留各自 Id/RefId）
+            var container = new StepNode
+            {
+                Id = steps[start].Id,
+                RefId = steps[start].RefId,
+                Kind = StepKinds.Condition,
+                IsEnabled = true,
+                CondRole = CondRoles.If,
+            };
             for (var k = start; k < end; k++)
             {
                 var old = steps[k];
                 var role = old.CondRole is null or "" ? CondRoles.If : old.CondRole;
                 container.Children.Add(new StepNode
                 {
-                    Id = old.Id,
+                    Id = k == start ? Guid.NewGuid() : old.Id,
+                    RefId = k == start ? 0 : old.RefId, // 链头分支行由 EnsureRefIds 补新号；容器已接管旧链头 RefId
                     Kind = StepKinds.ConditionBranch,
                     IsEnabled = old.IsEnabled,
                     CondRole = role,

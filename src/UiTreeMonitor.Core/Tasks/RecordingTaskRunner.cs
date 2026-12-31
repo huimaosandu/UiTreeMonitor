@@ -282,6 +282,9 @@ public sealed class RecordingTaskRunner : IDisposable
     /// <summary>节点引用 → 步骤树序号（IndexText 同款编号：根级 1、2…；子级 1.1、1.1.1…，与步骤树显示一致）。
     /// Run() 启动时对全树（含禁用步骤，编号口径与 UI 显示一致）一次性构建。</summary>
     private readonly Dictionary<StepNode, string> _nodeIndexText = new();
+    /// <summary>稳定引用号 RefId → 本次运行步骤序号：{@id.Field} 取数源（20261231 C 方案）。
+    /// 序号表仍以树位置为内部记账键；稳定引用在求值时经此表定位到原节点，插入/删除/移动不改变引用目标。</summary>
+    private readonly Dictionary<string, string> _refIdToIndex = new(StringComparer.Ordinal);
     /// <summary>已执行步骤的结果（序号 → RunResult 文本）：{N.Result} 的取数源。
     /// 序号不在表里=该步尚未执行（条件跳过/在引用点之后）→ 替换处 fail-closed 报错，绝不静默空串。</summary>
     private readonly Dictionary<string, string> _stepResults = new(StringComparer.Ordinal);
@@ -314,12 +317,15 @@ public sealed class RecordingTaskRunner : IDisposable
     private void BuildStepNumbering()
     {
         _nodeIndexText.Clear();
+        _refIdToIndex.Clear();
+        StepRefs.EnsureRefIds(Task.Steps); // 旧任务缺 RefId 时补齐（稳定引用前提；数值引用兼容路径不受影响）
         void Walk(List<StepNode> list, string prefix)
         {
             for (var i = 0; i < list.Count; i++)
             {
                 var idx = prefix.Length == 0 ? $"{i + 1}" : $"{prefix}{i + 1}";
                 _nodeIndexText[list[i]] = idx;
+                if (list[i].RefId > 0) _refIdToIndex[list[i].RefId.ToString()] = idx;
                 Walk(list[i].Children, idx + ".");
             }
         }
@@ -357,23 +363,38 @@ public sealed class RecordingTaskRunner : IDisposable
         text = TaskExpression.Substitute(text, VarsSnapshot());
         return TaskExpression.StepResultPattern.Replace(text, m =>
         {
-            var idx = m.Groups[1].Value;
+            var idText = m.Groups[1].Value;
             var field = m.Groups[2].Value;
+            var token = $"{{{idText}.{field}}}";
             lock (_varsGate)
             {
-                if (field == "Result") // {N.Result} 既有通道（RunResult 文本，执行完即落账）
+                string idx;
+                if (idText.StartsWith("@", StringComparison.Ordinal))
+                {
+                    // 稳定引用 {@RefId.Field}：按 RefId 查当前步骤序号（步骤位置变化不影响目标）
+                    var key = idText[1..];
+                    if (!_refIdToIndex.TryGetValue(key, out idx!))
+                        throw new InvalidOperationException(
+                            $"引用的步骤 {idText} 不存在（稳定 Id 未找到——该步骤可能已被删除，请重新选择变量）");
+                }
+                else
+                {
+                    idx = idText; // 旧位置型引用 {N.Field}：兼容未迁移任务，按当前树序号解析
+                }
+
+                if (field == "Result") // {N.Result}/{@id.Result}（RunResult 文本，执行完即落账）
                 {
                     if (!_stepResults.TryGetValue(idx, out var r))
                         throw new InvalidOperationException(_nodeIndexText.ContainsValue(idx)
-                            ? $"步骤 {idx} 尚未执行（被条件跳过，或排在引用它的步骤之后），{{{idx}.Result}} 不可用"
-                            : $"引用的步骤序号 {{{idx}.Result}} 不存在（步骤树没有第 {idx} 步——插入/删除步骤后序号会漂移，请重新核对引用）");
+                            ? $"步骤 {idText} 尚未执行（被条件跳过，或排在引用它的步骤之后），{token} 不可用"
+                            : $"引用的步骤 {token} 不存在（步骤树没有该步骤——请重新核对引用）");
                     return r ?? "";
                 }
                 // {N.Ok}/{N.StartTime}/{N.EndTime}：整步执行完才落账
                 if (!_nodeIndexText.ContainsValue(idx))
-                    throw new InvalidOperationException($"引用的步骤序号 {{{idx}.{field}}} 不存在（步骤树没有第 {idx} 步——插入/删除步骤后序号会漂移，请重新核对引用）");
+                    throw new InvalidOperationException($"引用的步骤 {token} 不存在（步骤树没有该步骤——请重新核对引用）");
                 if (!_stepRuns.TryGetValue(idx, out var run))
-                    throw new InvalidOperationException($"步骤 {idx} 尚未执行完（被禁用/条件跳过/正在执行/排在引用点之后），{{{idx}.{field}}} 不可用");
+                    throw new InvalidOperationException($"步骤 {idText} 尚未执行完（被禁用/条件跳过/正在执行/排在引用点之后），{token} 不可用");
                 return field == "Ok" ? (run.Ok ? "True" : "False")
                     : field == "StartTime" ? run.Start.ToString("HH:mm:ss")
                     : run.End.ToString("HH:mm:ss");

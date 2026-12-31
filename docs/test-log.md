@@ -2,6 +2,17 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-31 实机反馈批⑨：步骤引用改稳定 Id（C 方案 {@id.Field}）
+
+- **影响面分级留痕**：用户拍板 C 方案——步骤引用不再依赖会漂移的位置序号，改为节点稳定整型 `RefId`，配置文本统一 `{@id.Field}`（如 `{@3.Ok}`）；`StepNode` 新增持久化 `RefId`（Clone 同步）；`StepRefs` 统一负责 Id 分配/旧 `{N.Field}` 迁移/全字段改写；`StepVarCatalog` 变量下拉插入 `{@RefId.Field}`；Runner 同时解析稳定引用与旧位置引用（`_refIdToIndex`），稳定引用找不到目标 fail-closed；旧任务在面板打开归一化时迁移，弹窗手打旧写法保存时也迁移。不碰 charter/architecture 条目 → **L3 单 agent**。
+- **完成标准**：
+  1. UI 变量下拉/条件/触发器表达式用 `{@id.Field}`（如 `{@3.Ok}`），步骤插入/删除/移动后引用仍指向原节点。✅（StepRefsTests：插入前置步骤后 `{@1.Ok}` 仍指向原步骤；迁移全字段；删除目标 fail-closed；归一化迁移并保留链头 RefId；TriggerVarRedesignTests 更新目录断言）
+  2. 旧任务位置型 `{N.Field}` 兼容运行不炸，面板打开/编辑保存后迁移为稳定引用。✅（Runner_StableRef + 既有 470+ 回归）
+- **命令**：`dotnet build src/UiTreeMonitor.App` → exit 0；`dotnet test` 全量
+- **回执关键行**：`已通过! - 失败: 0，通过: 482，总计: 482`（477 + StepRefsTests 5）；App 编译门 exit 0（无新增警告）。
+- **失败项与处理**：首次测试 2 失败：StepRefsTests 唯一 Id 数笔误断言 3→4；Batch3 旧错误文案断言“序号会漂移”→改为“请重新核对引用”，修复后 482 绿。
+- **未覆盖/残留风险**：①手改 JSON 直接写不存在/重复 `@id` 不会自动修复（运行期稳定 Id 未找到 fail-closed 报错）；②旧任务不经面板直接用旧 `{N.Field}` 跑仍按当前位置解析（未自动迁移，需打开面板保存后转为稳定引用）；③UI 步骤下拉展示仍为树位置“步骤N·标签”，插入的引用为 `{@id.Field}`（位置与稳定 Id 可在引用文本区分）。
+
 ## 2026-12-31 实机反馈批⑧：计算符号分类下拉修复 + 条件结构容器化 + 通知按级别改背景色
 
 - **影响面分级留痕**：①计算符号分类下拉（触发器/条件共用 `PopulateOpClasses` 填 比较/计算/布尔/集合，之前 XAML 无条目且代码未填 → 下拉空）；②条件结构容器化：新增 `StepKinds.ConditionBranch` 分支行 + `ConditionChain.Normalize` 把旧平铺链迁为嵌套结构（一个结构=一个容器步骤，子级 if/elif/else 分支行，孙级动作），Runner 新增嵌套执行路径并保留旧平铺兼容；UI 载入归一化、编辑入口/插入位置/移动删除按结构约束适配；③ToastWindow 成功/失败/警告改为彩色背景+白字可读。不碰 charter/architecture 条目 → **L3 单 agent**。

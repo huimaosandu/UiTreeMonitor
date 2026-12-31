@@ -22,7 +22,7 @@ public static class TaskExpression
     /// 替换不在本类做——运行期由 RecordingTaskRunner 把已执行步骤的记账并入替换表（未执行/不存在序号
     /// 在 Runner 侧 fail-closed 报错，错误文案要指出"哪一步没执行"，通用变量报错说不清）。</summary>
     public static readonly Regex StepResultPattern = new(
-        @"\{([0-9]+(?:\.[0-9]+)*)\.(Result|Ok|StartTime|EndTime)\}", RegexOptions.Compiled);
+        @"\{(@?[0-9]+(?:\.[0-9]+)*)\.(Result|Ok|StartTime|EndTime)\}", RegexOptions.Compiled);
 
     /// <summary>聚合步骤变量 {ok}/{startTime}/{endTime}（20261228 用户定口径："默认不特意选步骤"的引用目标）：
     /// ok=前面已执行步骤全部成功才 True（截图步骤以保存完成为准）、startTime=第一步骤开始、endTime=最近完成步骤结束。

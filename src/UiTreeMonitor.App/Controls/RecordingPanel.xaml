@@ -182,7 +182,7 @@
                     <MenuItem Header="⚙ 模式设置（失败处理）…" Click="MenuFailureMode_Click"
                               ToolTip="失败截止运行（默认：任一步骤失败任务立即中止）/ 失败继续运行（失败步骤跳过，继续跑后面的步骤）；设置随任务保存"/>
                     <MenuItem Header="📄 变量列表…" Click="MenuVariables_Click"
-                              ToolTip="查看/新增/编辑任务变量（变量=步骤间的通用数据总线：步骤输出存进变量，步骤参数以 {变量名} 引用）；步骤结果在编辑弹窗按步骤选择（{N.Result}/{N.Ok} 等），index/total 只在循环里可用"/>
+                              ToolTip="查看/新增/编辑任务变量（变量=步骤间的通用数据总线：步骤输出存进变量，步骤参数以 {变量名} 引用）；步骤结果在编辑弹窗按步骤选择（{@id.Result}/{@id.Ok} 等，@id=稳定步骤编号，换序不漂移），index/total 只在循环里可用"/>
                     <MenuItem Header="🔍 查看结果…" x:Name="MenuViewResult" Click="MenuViewResult_Click"
                               ToolTip="查看该步骤最近一次执行：结果文本、变量变化（传入=引用到的值 / 传出=被它改写的值）、数据产物（截图/监控文件可打开所在文件夹）"/>
                     <Separator x:Name="SepStepA"/>

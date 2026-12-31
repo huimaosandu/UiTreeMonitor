@@ -2590,6 +2590,7 @@ public partial class RecordingPanel : UserControl
 
     private void RefreshTree()
     {
+        StepRefs.EnsureRefIds(_steps); // 稳定引用号（C 方案）：新插入/恢复的节点补齐唯一 RefId（已有的不变）
         _vmById.Clear();
         TvSteps.ItemsSource = BuildVmListWithMarks(_steps, "");
         if (_currentTask is not null) RefreshTaskTitle(); // 步骤树一动即重评"（未保存）"标记（20261230 需求②）
@@ -2955,7 +2956,12 @@ public partial class RecordingPanel : UserControl
             StepVarCatalog.Build(_steps, node), siblingSteps)
         { Owner = Window.GetWindow(this) };
         var ok = dlg.ShowDialog() == true;
-        if (ok) RegisterStepWrittenVar(node); // 项2：写入型步骤（计算/条件存变量等）确认后自动登记变量表
+        if (ok)
+        {
+            // 20261231 C 方案：编辑弹窗可能录入/保留旧位置型引用 {N.Field}（含新加的条件分支行）→ 统一迁移为稳定引用 {@id.Field}
+            StepRefs.MigrateNumericRefsToStable(_steps);
+            RegisterStepWrittenVar(node); // 项2：写入型步骤（计算/条件存变量等）确认后自动登记变量表
+        }
         return ok;
     }
 
@@ -3188,6 +3194,7 @@ public partial class RecordingPanel : UserControl
             if (shotDlg.ShowDialog() != true) return;
             PushUndo();
             node.ScreenshotFile = shotDlg.ValueText.Trim();
+            StepRefs.MigrateNumericRefsToStable(_steps); // 手打 {N.Field} 也迁移为稳定引用 {@id.Field}
             RefreshTree();
             RefreshUI();
             TxtStatus.Text = "已更新截图文件名（运行期 {变量} 会替换为变量值）";
@@ -3203,6 +3210,7 @@ public partial class RecordingPanel : UserControl
         var ps = (object?[])node.Action.Parameters!.Clone();
         ps[paramIdx] = dlg.ValueText;
         node.Action = node.Action with { Parameters = ps }; // ActionRecord 不可变：整体替换
+        StepRefs.MigrateNumericRefsToStable(_steps); // 手打 {N.Field} 也迁移为稳定引用 {@id.Field}
         RefreshTree();
         RefreshUI();
         TxtStatus.Text = $"已更新动作参数（运行时 {{变量}} 会替换为变量值）";
