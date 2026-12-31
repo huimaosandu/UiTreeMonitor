@@ -2721,7 +2721,8 @@ public partial class RecordingPanel : UserControl
     }
 
     /// <summary>↑↓：上下移动选中步骤（用户指定直按方向键=移动；Shift 多选/删除不受影响）。
-    /// Tab：把多选（或单选）步骤批量移入上方最近的循环/触发器容器；
+    /// Tab / →：把多选（或单选）步骤批量移入上方最近的循环/触发器容器；
+    /// Shift+Tab / ←：移出上层容器（插到容器之后）；
     /// Del：删除多选（或单选）步骤——直接删无确认弹窗（项4 用户拍板；右键菜单删除保留确认）。</summary>
     private void TvSteps_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
@@ -2732,7 +2733,16 @@ public partial class RecordingPanel : UserControl
             MoveSelected(e.Key == System.Windows.Input.Key.Up ? -1 : 1);
             return;
         }
-        if (e.Key == System.Windows.Input.Key.Tab)
+        var shift = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0;
+        if (e.Key == System.Windows.Input.Key.Tab && shift || e.Key == System.Windows.Input.Key.Left)
+        {
+            var targets = MultiOrSingleNodes();
+            if (targets.Count == 0) return;
+            e.Handled = true;
+            MoveNodesOutOfContainer(targets);
+            return;
+        }
+        if (e.Key == System.Windows.Input.Key.Tab || e.Key == System.Windows.Input.Key.Right)
         {
             var targets = MultiOrSingleNodes();
             if (targets.Count == 0) return;
@@ -3481,7 +3491,7 @@ public partial class RecordingPanel : UserControl
         PushUndo(before);
         RefreshTree();
         TxtStatus.Text = moved > 0
-            ? $"已把 {moved} 个步骤移入上方容器{(blocked > 0 ? $"（{blocked} 个无上方容器/不可移）" : "")}{(fastSwitched > 0 ? $"（{fastSwitched} 个截图步已切快速模式）" : "")}（Tab=移入，多选生效）"
+            ? $"已把 {moved} 个步骤移入上方容器{(blocked > 0 ? $"（{blocked} 个无上方容器/不可移）" : "")}{(fastSwitched > 0 ? $"（{fastSwitched} 个截图步已切快速模式）" : "")}（Tab/→=移入，Shift+Tab/←=移出，多选生效）"
             : "上方没有循环/条件判断/并行组/触发器容器";
     }
 
@@ -3502,7 +3512,7 @@ public partial class RecordingPanel : UserControl
         PushUndo(before);
         RefreshTree();
         TxtStatus.Text = moved > 0
-            ? $"已把 {moved} 个步骤移出上层容器（插到容器之后）{(blocked > 0 ? $"（{blocked} 个已在根级，无需移出）" : "")}"
+            ? $"已把 {moved} 个步骤移出上层容器（插到容器之后）{(blocked > 0 ? $"（{blocked} 个已在根级，无需移出）" : "")}（Shift+Tab/←=移出）"
             : "选中步骤不在容器内（根级无需移出）";
     }
 

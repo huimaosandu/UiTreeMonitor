@@ -216,10 +216,10 @@
                     <Separator x:Name="SepStepB"/>
                     <MenuItem Header="⬆ 上移" x:Name="MenuMoveUp" Click="MenuMoveUp_Click"/>
                     <MenuItem Header="⬇ 下移" x:Name="MenuMoveDown" Click="MenuMoveDown_Click"/>
-                    <MenuItem Header="📂 移入上方循环/条件/并行组/触发器" x:Name="MenuMoveInto" Click="MenuMoveIntoContainer_Click"
-                              ToolTip="把选中步骤移动到其上方最近的 循环/条件判断/并行组/触发器 容器内"/>
-                    <MenuItem Header="📤 移出上层循环/条件/并行组/触发器" x:Name="MenuMoveOut" Click="MenuMoveOutContainer_Click"
-                              ToolTip="把选中步骤移出其父容器，插到容器之后（与移入反向；根级步骤无需移出）"/>
+                    <MenuItem Header="📂 移入上方循环/条件/并行组/触发器（Tab / →）" x:Name="MenuMoveInto" Click="MenuMoveIntoContainer_Click"
+                              ToolTip="把选中步骤移动到其上方最近的 循环/条件判断/并行组/触发器 容器内（快捷键：Tab 或 →）"/>
+                    <MenuItem Header="📤 移出上层循环/条件/并行组/触发器（Shift+Tab / ←）" x:Name="MenuMoveOut" Click="MenuMoveOutContainer_Click"
+                              ToolTip="把选中步骤移出其父容器，插到容器之后（与移入反向；根节点无需移出；快捷键：Shift+Tab 或 ←）"/>
                     <Separator x:Name="SepStepC"/>
                     <MenuItem Header="📝 插入值（变量 → 文本参数）" x:Name="MenuInsertValue" Click="MenuInsertValue_Click"
                               ToolTip="编辑此动作步骤的文本参数（如键入 SetValue 的写入值）或截图步骤的文件名：右键文本框选任务变量插入 {名}，运行时自动替换为变量值——把采集到的值写进文本参数/截图文件名里"/>
