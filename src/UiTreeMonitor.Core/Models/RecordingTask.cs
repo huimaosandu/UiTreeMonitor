@@ -492,6 +492,11 @@ public sealed class StepNode
     [JsonIgnore]
     public string RunResult { get; set; } = "";
 
+    /// <summary>UI 显示投影表（RefId → 当前步骤序号）：非序列化。稳定引用存储为 {@RefId.Field}，
+    /// 显示/编辑时经此表投影成当前步骤序号 {@3.Ok}（步骤换序后显示自动跟随，数据仍指向原节点）。</summary>
+    [JsonIgnore]
+    public IReadOnlyDictionary<int, string>? RefDisplayMap { get; set; }
+
     /// <summary>最近一次执行的变量变化（传入=引用到的旧值 / 传出=被本步改写的新值；项2 查看结果弹窗）。
     /// Runner 在 ExecuteNode 前后各取 VarsSnapshot 比对产出；会话态不入任务文件。</summary>
     [JsonIgnore]
@@ -503,8 +508,12 @@ public sealed class StepNode
 
     /// <summary>列表显示主文本（TreeView 行）。</summary>
     [JsonIgnore]
-    public string DisplayText => Kind switch
+    public string DisplayText
     {
+        get
+        {
+            var text = Kind switch
+            {
         StepKinds.Loop => LoopEndText() + (LoopIntervalMs > 0 ? $"（每轮间隔 {LoopIntervalMs}ms）" : ""),
         StepKinds.Delay => $"⏱ 延时 {DelayMs}ms",
         StepKinds.Timer => $"⏰ 定时 {TriggerAt:yyyy-MM-dd HH:mm:ss}",
@@ -561,7 +570,10 @@ public sealed class StepNode
         StepKinds.Goto => TargetStepId == Guid.Empty ? "⤳ 步骤跳转（未配置）"
             : $"⤳ 跳转到「{Brief(TargetName, 30)}」（从该步继续执行）",
         _ => Action is null ? "(空动作)" : $"{Action.PatternName}.{Action.MethodName} {Brief(Action.ElementName)}",
-    };
+            };
+            return ProjectDisplayRefs(text);
+        }
+    }
 
     /// <summary>元素名压成单行并截断：UIA 的 Name 可能是整篇文档（带成百上千个换行），
     /// 直接拼进 TreeView 行会把行高撑到几千像素、整窗布局变形。</summary>
@@ -618,7 +630,11 @@ public sealed class StepNode
     /// ★ 灰字列与日志一致性契约：跑过的步骤显示真实运行结果（RunResult/Action.Result），
     /// 没跑过才显示中性配置提示——运行结果只进日志不回写节点的缺陷已两度出现（截图 520d3b0、本批五类）。</summary>
     [JsonIgnore]
-    public string DetailText => Kind == StepKinds.Action
+    public string DetailText
+    {
+        get
+        {
+            var text = Kind == StepKinds.Action
         // 灰字列带路线名（spec v3 契约：structure/pixels 一眼可辨）
         ? $"[{Routes.DisplayName(Route)}] " + (Action?.Result
             ?? (Action?.Parameters is { Length: > 0 } ? string.Join(", ", Action.Parameters) : ""))
@@ -642,6 +658,15 @@ public sealed class StepNode
             : Kind == StepKinds.Parallel ? RunOr($"子步骤 {Children.Count} 个（同时执行，全部结束才继续）")
             : Kind is StepKinds.Delay or StepKinds.Timer
                 or StepKinds.Break or StepKinds.Continue or StepKinds.StopTask ? RunResult : "";
+            return ProjectDisplayRefs(text);
+        }
+    }
+
+    /// <summary>UI 显示投影：把存储的稳定引用 {@RefId.Field} 显示成当前步骤序号 {@path.Field}（不改存储数据）。</summary>
+    private string ProjectDisplayRefs(string text)
+        => RefDisplayMap is { Count: > 0 } map && !string.IsNullOrEmpty(text) && text.Contains('{')
+            ? StepRefs.ProjectTextForDisplay(text, map)
+            : text;
 
     /// <summary>RunResult 非空=跑过 → 显示真实结果；空=没跑过 → 配置提示。</summary>
     private string RunOr(string fallback) => RunResult.Length > 0 ? RunResult : fallback;

@@ -2591,6 +2591,7 @@ public partial class RecordingPanel : UserControl
     private void RefreshTree()
     {
         StepRefs.EnsureRefIds(_steps); // 稳定引用号（C 方案）：新插入/恢复的节点补齐唯一 RefId（已有的不变）
+        StepRefs.ApplyDisplayMap(_steps); // 存储稳定引用 → 树行显示当前步骤序号（如 {@3.Ok}；换序后显示自动跟随）
         _vmById.Clear();
         TvSteps.ItemsSource = BuildVmListWithMarks(_steps, "");
         if (_currentTask is not null) RefreshTaskTitle(); // 步骤树一动即重评"（未保存）"标记（20261230 需求②）
@@ -2947,6 +2948,9 @@ public partial class RecordingPanel : UserControl
         string spec = node.Kind == StepKinds.Screenshot ? node.ScreenshotSpec : node.Trigger?.ElementSpec ?? "";
         string name = node.Kind == StepKinds.Screenshot ? node.ScreenshotName : node.Trigger?.ElementName ?? "";
         var siblingSteps = FindParentList(node, _steps, out _); // 跳转步骤的候选目标=同层兄弟（引擎契约：只许同层向后跳）
+        // C 方案 UI 投影：编辑弹窗显示当前步骤序号引用 {@3.Ok}；关闭后（确认/取消）回写存储的稳定 RefId 引用
+        var idToPath = StepRefs.BuildIdToPath(_steps);
+        StepRefs.ProjectStableToPositional(node, idToPath);
         var dlg = new StepEditDialog(node, spec, name,
             // ★ 方案B（2026-12-23 AppHangB1）：弹窗内"读当前值"按钮同样走有界读——超时回 null（弹窗按读不到处理）
             prop => UiBoundedReader.Read(() =>
@@ -2955,13 +2959,19 @@ public partial class RecordingPanel : UserControl
             // 步骤产出变量目录（20261225）：本步之前的产出才可选（当前步自己的产出在它执行前不可用）
             StepVarCatalog.Build(_steps, node), siblingSteps)
         { Owner = Window.GetWindow(this) };
-        var ok = dlg.ShowDialog() == true;
-        if (ok)
+        var ok = false;
+        try
         {
-            // 20261231 C 方案：编辑弹窗可能录入/保留旧位置型引用 {N.Field}（含新加的条件分支行）→ 统一迁移为稳定引用 {@id.Field}
-            StepRefs.MigrateNumericRefsToStable(_steps);
-            RegisterStepWrittenVar(node); // 项2：写入型步骤（计算/条件存变量等）确认后自动登记变量表
+            ok = dlg.ShowDialog() == true;
         }
+        finally
+        {
+            // 无论确认还是取消都回写为稳定引用（弹窗内新增条件分支行/手打 {@N.Field} 均按当前序号映射回原节点 RefId）
+            StepRefs.EnsureRefIds(_steps);
+            StepRefs.ProjectPositionalToStable(node, StepRefs.BuildPathToId(_steps));
+        }
+        if (ok)
+            RegisterStepWrittenVar(node); // 项2：写入型步骤（计算/条件存变量等）确认后自动登记变量表
         return ok;
     }
 
@@ -3188,13 +3198,14 @@ public partial class RecordingPanel : UserControl
         // 截图行：编辑文件名模板（目录同理可 {变量}，但目录已有浏览按钮+插入下拉，不重复做入口）
         if (node.Kind == StepKinds.Screenshot)
         {
+            var idToPath = StepRefs.BuildIdToPath(_steps);
             var shotDlg = new ActionValueDialog("截图文件名（留空=默认 img-时间戳.png；运行期 {变量} 替换后保存）",
-                node.ScreenshotFile, CurrentVariables())
+                StepRefs.ProjectTextForDisplay(node.ScreenshotFile, idToPath), CurrentVariables())
             { Owner = Window.GetWindow(this) };
             if (shotDlg.ShowDialog() != true) return;
             PushUndo();
-            node.ScreenshotFile = shotDlg.ValueText.Trim();
-            StepRefs.MigrateNumericRefsToStable(_steps); // 手打 {N.Field} 也迁移为稳定引用 {@id.Field}
+            StepRefs.EnsureRefIds(_steps);
+            node.ScreenshotFile = StepRefs.ProjectTextPositionalToStable(shotDlg.ValueText.Trim(), StepRefs.BuildPathToId(_steps));
             RefreshTree();
             RefreshUI();
             TxtStatus.Text = "已更新截图文件名（运行期 {变量} 会替换为变量值）";
@@ -3203,14 +3214,18 @@ public partial class RecordingPanel : UserControl
         if (node.Action is null) return;
         var paramIdx = Array.FindIndex(node.Action.Parameters ?? [], p => p is string);
         if (paramIdx < 0) return;
-        var dlg = new ActionValueDialog(node.Action, paramIdx, CurrentVariables())
+        var pathMap = StepRefs.BuildIdToPath(_steps);
+        var initial = node.Action.Parameters![paramIdx] as string ?? "";
+        var dlg = new ActionValueDialog(
+            $"动作：{node.Action.PatternName}.{node.Action.MethodName}",
+            StepRefs.ProjectTextForDisplay(initial, pathMap), CurrentVariables())
         { Owner = Window.GetWindow(this) };
         if (dlg.ShowDialog() != true) return;
         PushUndo();
+        StepRefs.EnsureRefIds(_steps);
         var ps = (object?[])node.Action.Parameters!.Clone();
-        ps[paramIdx] = dlg.ValueText;
+        ps[paramIdx] = StepRefs.ProjectTextPositionalToStable(dlg.ValueText, StepRefs.BuildPathToId(_steps));
         node.Action = node.Action with { Parameters = ps }; // ActionRecord 不可变：整体替换
-        StepRefs.MigrateNumericRefsToStable(_steps); // 手打 {N.Field} 也迁移为稳定引用 {@id.Field}
         RefreshTree();
         RefreshUI();
         TxtStatus.Text = $"已更新动作参数（运行时 {{变量}} 会替换为变量值）";

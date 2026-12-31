@@ -51,11 +51,11 @@ public static class StepVarCatalog
     private static IEnumerable<StepVarEntry> ForStep(StepNode node, string pos)
     {
         var label = BriefLabel(node);
-        var id = node.RefId;
-        yield return new($"{{@{id}.Result}}", StepVarKind.Text, pos, label, "Result", $"步骤 {pos}（@{id}）的结果文本（成功摘要或失败原因）");
-        yield return new($"{{@{id}.Ok}}", StepVarKind.Bool, pos, label, "Ok", $"步骤 {pos}（@{id}）是否执行成功（True/False）");
-        yield return new($"{{@{id}.StartTime}}", StepVarKind.Time, pos, label, "StartTime", $"步骤 {pos}（@{id}）开始执行的时刻（HH:mm:ss）");
-        yield return new($"{{@{id}.EndTime}}", StepVarKind.Time, pos, label, "EndTime", $"步骤 {pos}（@{id}）执行结束的时刻（HH:mm:ss）");
+        // UI 插入的引用按当前步骤序号显示（@pos，如 {@3.Ok}）；编辑弹窗保存时再回写为稳定 RefId 引用
+        yield return new($"{{@{pos}.Result}}", StepVarKind.Text, pos, label, "Result", $"步骤 {pos} 的结果文本（成功摘要或失败原因）");
+        yield return new($"{{@{pos}.Ok}}", StepVarKind.Bool, pos, label, "Ok", $"步骤 {pos} 是否执行成功（True/False）");
+        yield return new($"{{@{pos}.StartTime}}", StepVarKind.Time, pos, label, "StartTime", $"步骤 {pos} 开始执行的时刻（HH:mm:ss）");
+        yield return new($"{{@{pos}.EndTime}}", StepVarKind.Time, pos, label, "EndTime", $"步骤 {pos} 执行结束的时刻（HH:mm:ss）");
 
         switch (node.Kind)
         {

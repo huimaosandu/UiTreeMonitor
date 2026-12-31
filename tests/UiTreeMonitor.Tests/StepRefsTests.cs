@@ -167,4 +167,39 @@ public class StepRefsTests
         Assert.NotEqual(branchIf.RefId, container.RefId); // 容器接管原链头 RefId，分支行另有稳定 Id
         Assert.NotEqual(branchIf.RefId, container.Children[1].RefId);
     }
+
+    [Fact]
+    public void DisplayProjection_ShowsCurrentStepNumbers_AndRoundTripsToStableIds()
+    {
+        // 触发器插到步骤 2 后：原截图（RefId=2）现在位于步骤 3；条件表达式存储的是稳定引用 {@2.Ok}
+        var branch = new StepNode
+        {
+            Kind = StepKinds.ConditionBranch, RefId = 4, CondRole = CondRoles.If,
+            ConditionExpr = "{@1.Ok} && {@2.Ok}",
+        };
+        var container = new StepNode { Kind = StepKinds.Condition, RefId = 3, Children = { branch } };
+        var steps = new List<StepNode>
+        {
+            Set("a", "1", 1),
+            new StepNode { Kind = StepKinds.Trigger, RefId = 8 },
+            Set("shot", "x", 2),
+            container,
+        };
+
+        StepRefs.EnsureRefIds(steps);
+        StepRefs.ApplyDisplayMap(steps);
+
+        // 树行显示：按当前步骤序号（截图在步骤 3）→ {@1.Ok} && {@3.Ok}
+        Assert.Contains("{@1.Ok} && {@3.Ok}", branch.DisplayText);
+        Assert.DoesNotContain("{@2.Ok}", branch.DisplayText);
+
+        // 打开编辑弹窗：存储稳定引用 → 显示当前序号
+        var idToPath = StepRefs.BuildIdToPath(steps);
+        StepRefs.ProjectStableToPositional(container, idToPath);
+        Assert.Equal("{@1.Ok} && {@3.Ok}", branch.ConditionExpr);
+
+        // 关闭弹窗（确认/取消）：显示当前序号 → 回写存储稳定引用（仍指向 RefId=2 的截图）
+        StepRefs.ProjectPositionalToStable(container, StepRefs.BuildPathToId(steps));
+        Assert.Equal("{@1.Ok} && {@2.Ok}", branch.ConditionExpr);
+    }
 }

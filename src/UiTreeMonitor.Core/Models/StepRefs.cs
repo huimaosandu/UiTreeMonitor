@@ -43,8 +43,8 @@ public static class StepRefs
         }
     }
 
-    /// <summary>建立 树形序号（1 / 1.1 / 1.1.1）→ 节点RefId 映射（迁移旧 {N.Field} 引用用）。</summary>
-    private static Dictionary<string, int> BuildPathToRefId(List<StepNode> steps)
+    /// <summary>建立 树形序号（1 / 1.1 / 1.1.1）→ 节点RefId 映射（迁移旧 {N.Field} / 弹窗回写用）。</summary>
+    public static Dictionary<string, int> BuildPathToId(List<StepNode> steps)
     {
         var map = new Dictionary<string, int>(StringComparer.Ordinal);
         void Walk(List<StepNode> list, string prefix)
@@ -60,13 +60,30 @@ public static class StepRefs
         return map;
     }
 
+    /// <summary>节点RefId → 当前树形序号（UI 显示/弹窗投影用）。</summary>
+    public static Dictionary<int, string> BuildIdToPath(List<StepNode> steps)
+    {
+        var map = new Dictionary<int, string>();
+        void Walk(List<StepNode> list, string prefix)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                var path = prefix.Length == 0 ? $"{i + 1}" : $"{prefix}{i + 1}";
+                map[list[i].RefId] = path;
+                Walk(list[i].Children, path + ".");
+            }
+        }
+        Walk(steps, "");
+        return map;
+    }
+
     /// <summary>把整棵步骤树配置文本里的历史位置型引用 {N.Field} 就地迁移为稳定引用 {@RefId.Field}。
     /// 已带 @ 的引用不重复处理；序号在原树中不存在的引用保持原样（运行期仍 fail-closed 报错）。
     /// 返回改写的引用数量。</summary>
     public static int MigrateNumericRefsToStable(List<StepNode> steps)
     {
         EnsureRefIds(steps);
-        var pathToRefId = BuildPathToRefId(steps);
+        var pathToRefId = BuildPathToId(steps);
         return RewriteAll(steps, raw => TaskExpression.StepResultPattern.Replace(raw, m =>
         {
             var idText = m.Groups[1].Value;
@@ -77,19 +94,72 @@ public static class StepRefs
         }));
     }
 
-    /// <summary>对单个配置文本做位置引用→稳定引用迁移（编辑弹窗保存时用；返回改写后文本）。</summary>
-    public static string MigrateText(string? text, List<StepNode> rootSteps)
+    /// <summary>刷新全树节点的 UI 显示投影表（RefId → 当前步骤序号），供 DisplayText/DetailText 把稳定引用显示成当前序号。</summary>
+    public static void ApplyDisplayMap(List<StepNode> steps)
     {
-        if (string.IsNullOrEmpty(text) || !text.Contains('{')) return text ?? "";
-        EnsureRefIds(rootSteps);
-        var pathToRefId = BuildPathToRefId(rootSteps);
+        EnsureRefIds(steps);
+        var idToPath = BuildIdToPath(steps);
+        void Walk(List<StepNode> list)
+        {
+            foreach (var n in list)
+            {
+                n.RefDisplayMap = idToPath;
+                Walk(n.Children);
+            }
+        }
+        Walk(steps);
+    }
+
+    /// <summary>把存储的稳定引用 {@RefId.Field} 投影成当前步骤序号 {@path.Field}（UI 显示/编辑弹窗用）。
+    /// 找不到 RefId 的引用原样保留（运行期会 fail-closed 报错）。</summary>
+    public static string ProjectTextForDisplay(string text, IReadOnlyDictionary<int, string> idToPath)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains('{') || idToPath.Count == 0) return text ?? "";
         return TaskExpression.StepResultPattern.Replace(text, m =>
         {
             var idText = m.Groups[1].Value;
-            if (idText.StartsWith("@", StringComparison.Ordinal)) return m.Value;
-            var field = m.Groups[2].Value;
-            return pathToRefId.TryGetValue(idText, out var refId) ? $"{{@{refId}.{field}}}" : m.Value;
+            if (!idText.StartsWith("@", StringComparison.Ordinal)) return m.Value;
+            var idPart = idText[1..];
+            if (idPart.Contains('.') || !int.TryParse(idPart, out var id)) return m.Value;
+            return idToPath.TryGetValue(id, out var path) ? $"{{@{path}.{m.Groups[2].Value}}}" : m.Value;
         });
+    }
+
+    /// <summary>对单个节点子树做“存储稳定引用 → UI 序号引用”投影（编辑弹窗打开前调用；同时清掉旧显示映射避免二次投影）。</summary>
+    public static void ProjectStableToPositional(StepNode node, IReadOnlyDictionary<int, string> idToPath)
+    {
+        void Walk(StepNode n)
+        {
+            n.RefDisplayMap = null;
+            RewriteNode(n, raw => ProjectTextForDisplay(raw, idToPath));
+            foreach (var c in n.Children) Walk(c);
+        }
+        Walk(node);
+    }
+
+    /// <summary>对单个配置文本做 UI 序号引用 {@path.Field}（及旧 {N.Field}）→ 存储稳定引用 {@RefId.Field} 的回写。
+    /// 当前树里找不到该序号 → 落 {@0.Field}（运行期 fail-closed）；返回改写后文本。</summary>
+    public static string ProjectTextPositionalToStable(string? text, IReadOnlyDictionary<string, int> pathToId)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains('{')) return text ?? "";
+        return TaskExpression.StepResultPattern.Replace(text, m =>
+        {
+            var idText = m.Groups[1].Value;
+            var path = idText.StartsWith("@", StringComparison.Ordinal) ? idText[1..] : idText;
+            var field = m.Groups[2].Value;
+            return pathToId.TryGetValue(path, out var refId) ? $"{{@{refId}.{field}}}" : $"{{@0.{field}}}";
+        });
+    }
+
+    /// <summary>对单个节点子树做 UI 序号引用 → 存储稳定引用的回写（编辑弹窗关闭后调用，确认与取消都要调）。</summary>
+    public static void ProjectPositionalToStable(StepNode node, IReadOnlyDictionary<string, int> pathToId)
+    {
+        void Walk(StepNode n)
+        {
+            RewriteNode(n, raw => ProjectTextPositionalToStable(raw, pathToId));
+            foreach (var c in n.Children) Walk(c);
+        }
+        Walk(node);
     }
 
     /// <summary>改写全树所有可含步骤引用的配置字段（与 Runner 实际替换范围一致）。</summary>

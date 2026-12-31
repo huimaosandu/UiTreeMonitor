@@ -53,8 +53,8 @@ public class TriggerVarRedesignTests
 
         Assert.Contains(cat, e => e.StepPos == "1" && e.Insert == "{@1.Ok}");
         Assert.Contains(cat, e => e.StepPos == "2" && e.Insert == "{@2.Ok}");
-        Assert.Contains(cat, e => e.StepPos == "2.1" && e.Insert == "{@3.Ok}"); // 子步骤也有独立稳定 Id（DFS 分配）
-        Assert.Contains(cat, e => e.StepPos == "3" && e.Insert == "{@4.Ok}");
+        Assert.Contains(cat, e => e.StepPos == "2.1" && e.Insert == "{@2.1.Ok}"); // UI 显示按当前步骤序号（嵌套路径）
+        Assert.Contains(cat, e => e.StepPos == "3" && e.Insert == "{@3.Ok}");
     }
 
     [Fact]
