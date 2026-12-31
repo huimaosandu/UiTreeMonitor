@@ -153,6 +153,40 @@ public class TriggerExpressionTests
         Assert.NotNull(TriggerExpression.DryRun("   "));                            // 空条件
     }
 
+    // ==== DryRunBool（20261231 条件判断：if/elif 行必须最终出 bool）====
+
+    [Fact]
+    public void DryRunBool_ComparisonAndLogic_ReturnNull()
+    {
+        Assert.Null(TriggerExpression.DryRunBool("{1.Ok} == '1'"));                 // 比较
+        Assert.Null(TriggerExpression.DryRunBool("({total} > 10) && ({v} 包含 'ok')")); // 逻辑组合
+        Assert.Null(TriggerExpression.DryRunBool("!({ok})"));                       // 一元非
+        Assert.Null(TriggerExpression.DryRunBool("({a}+1)*2 > 10"));                // 算术参与比较
+    }
+
+    [Fact]
+    public void DryRunBool_BareBoolVar_Allowed()
+    {
+        Assert.Null(TriggerExpression.DryRunBool("{3.Ok}")); // 裸布尔变量=为真口径（Truthy）
+    }
+
+    [Fact]
+    public void DryRunBool_BareLiteralOrArith_Rejected()
+    {
+        Assert.Contains("不是布尔值", TriggerExpression.DryRunBool("123")!);         // 裸数字
+        Assert.Contains("不是布尔值", TriggerExpression.DryRunBool("'hello'")!);     // 裸字符串
+        Assert.Contains("不是布尔值", TriggerExpression.DryRunBool("hello")!);       // 裸词
+        Assert.Contains("不是布尔值", TriggerExpression.DryRunBool("({a}+1)")!);     // 裸算术单独成句
+        Assert.Contains("不是布尔值", TriggerExpression.DryRunBool("true")!);        // 裸词字面量（无真布尔关键字）
+    }
+
+    [Fact]
+    public void DryRunBool_EmptyOrSyntaxError_Reported()
+    {
+        Assert.NotNull(TriggerExpression.DryRunBool("   "));
+        Assert.Contains("位置", TriggerExpression.DryRunBool("({a} ==")!);           // 语法错误仍带位置
+    }
+
     // ==== Runner 端到端：表达式触发 ====
 
     [Fact]

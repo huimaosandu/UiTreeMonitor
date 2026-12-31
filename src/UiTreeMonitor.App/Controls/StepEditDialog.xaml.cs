@@ -1101,14 +1101,12 @@ public partial class StepEditDialog : Window
         if (list is null) { TxtError.Text = "找不到分支所在的步骤列表（无法保存）"; return false; }
         if (_condRows[0].Node is null) { TxtError.Text = "链头缺失（异常状态，无法保存）"; return false; }
 
-        // 逐行表达式校验：非 else 行必须非空 + DryRun（错误带行号与位置）
+        // 逐行表达式校验：非 else 行必须非空 + 最终为 bool（DryRunBool：语法 + 根节点布尔型判定，错误带行号与位置）
         for (var i = 0; i < _condRows.Count; i++)
         {
             if (roles[i] == CondRoles.Else) continue; // else 兜底无条件式
             var expr = _condRows[i].Expr.Text.Trim();
-            if (expr.Length == 0)
-            { TxtError.Text = $"第 {i + 1} 行（{roles[i]}）条件表达式为空（插入条件变量与计算符号组合）"; return false; }
-            var dryErr = Core.Tasks.TriggerExpression.DryRun(expr);
+            var dryErr = Core.Tasks.TriggerExpression.DryRunBool(expr);
             if (dryErr is not null) { TxtError.Text = $"第 {i + 1} 行表达式有误：{dryErr}"; return false; }
         }
 

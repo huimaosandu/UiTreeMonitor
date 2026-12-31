@@ -2823,14 +2823,9 @@ public partial class RecordingPanel : UserControl
         SepStepC.Visibility = vis;
         MenuToggleEnabled.Visibility = vis;
         MenuDeleteStep.Visibility = vis;
-        // 分支链插入项只在条件行出现（分支必须挂在 if/否则若 后——空白处/其他种类隐藏，少即是明确）
-        var ctxNode = _contextVm?.Node;
-        var branchVis = ctxNode is { Kind: StepKinds.Condition } && ctxNode.CondRole is CondRoles.If or CondRoles.ElseIf
-            ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
-        MenuInsertElseIf.Visibility = branchVis;
-        MenuInsertElse.Visibility = branchVis;
         // 插入值出现在两类行（20261230 从"仅动作行"扩展）：含字符串参数的动作行（键入 SetValue 等）、
         // 截图行（文件名模板可 {变量}）；纯点击动作无文本参数不出现
+        var ctxNode = _contextVm?.Node;
         var valueVis = ctxNode is { Kind: StepKinds.Screenshot }
             || (ctxNode?.Action is { } act && Array.Exists(act.Parameters ?? [], p => p is string))
             ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
@@ -3072,49 +3067,6 @@ public partial class RecordingPanel : UserControl
     private void MenuInsertPrompt_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Prompt);
     private void MenuInsertCalc_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Calc);
     private void MenuInsertCondition_Click(object sender, RoutedEventArgs e) => InsertNode(StepKinds.Condition);
-
-    // ---- if/elseif/else 分支链（20261230）：插入否则若/否则=插到选中条件节点所在链的末尾 ----
-
-    private void MenuInsertElseIf_Click(object sender, RoutedEventArgs e) => InsertChainBranch(CondRoles.ElseIf);
-    private void MenuInsertElse_Click(object sender, RoutedEventArgs e) => InsertChainBranch(CondRoles.Else);
-
-    /// <summary>插入分支到选中条件节点所在的 if 链末尾（elseif=最后一个链成员之后、else 之前；else=链尾）。
-    /// 选中行不是 if/否则若=拒绝（分支必须挂链）；链内已有 else 再插 else=拒绝（每链只一个兜底）。</summary>
-    private void InsertChainBranch(string role)
-    {
-        var node = _contextVm?.Node ?? _selectedVm?.Node;
-        if (node is null || node.Kind != StepKinds.Condition
-            || node.CondRole is not (CondRoles.If or CondRoles.ElseIf))
-        {
-            TxtStatus.Text = "⚠ 插入否则若/否则：请先右键一条条件判断（if）或否则若（elseif）行——分支必须挂在它后面";
-            return;
-        }
-        var list = FindParentList(node, _steps, out var idx);
-        if (list is null) { TxtStatus.Text = "⚠ 未找到该步骤所在的列表"; return; }
-
-        // 扫链尾：从选中行向后收集连续的启用条件成员，定位插入点（else 之前 / 链末）
-        var insertAt = idx + 1;
-        var hasElse = false;
-        for (var i = idx + 1; i < list.Count; i++)
-        {
-            var s = list[i];
-            if (s.Kind != StepKinds.Condition || !s.IsEnabled) break;
-            if (s.CondRole == CondRoles.ElseIf) insertAt = i + 1;
-            else if (s.CondRole == CondRoles.Else) { hasElse = true; break; }
-            else break; // 下一个 if=链尽
-        }
-        if (role == CondRoles.Else && hasElse)
-        {
-            TxtStatus.Text = "⚠ 这条分支链已有「否则」（每条链只能一个兜底）——如需多级兜底请改成 否则若";
-            return;
-        }
-        var branch = new StepNode { Kind = StepKinds.Condition, CondRole = role };
-        PushUndo();
-        list.Insert(insertAt, branch);
-        RefreshTree();
-        RefreshUI();
-        TxtStatus.Text = $"已插入 {branch.DisplayText}——右键它编辑配置（否则无需配置；子步骤 Shift 多选按 Tab 移入）";
-    }
 
     /// <summary>插入并行组：无参数可配（子步骤=后续插入/移入），直接落节点不弹编辑。</summary>
     private void MenuInsertParallel_Click(object sender, RoutedEventArgs e)

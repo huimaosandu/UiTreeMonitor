@@ -2,6 +2,27 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-31 实机反馈批⑦：删除 if 步骤右键「插入 elif/else」菜单项
+
+- **影响面分级留痕**：删右键菜单「插入 elif/否则若」与「插入 else/否则」两项（MenuInsertElseIf/MenuInsertElse + InsertChainBranch 私有方法 + MenuSteps_Opened 分派块）——链成员增删已收口到行式编辑器的 SaveCondChain（编辑界面可直接加减行），右键入口冗余。不碰 charter/architecture 条目 → **L3 单 agent**。
+- **完成标准**：if/elif 条件行右键菜单不再出现「插入 elif」「插入 else」两项；分支增删走编辑界面（行式编辑器 ＋/−）。✅（编译门；实机待验）
+- **命令**：`dotnet build src/UiTreeMonitor.App` → exit 0；`dotnet test` 全量
+- **回执关键行**：`已通过! - 失败: 0，通过: 470，总计: 470`；App 编译门 exit 0（无新增警告）。
+- **失败项与处理**：无。
+- **未覆盖/残留风险**：右键菜单项删除为纯 UI 改动无单测；CondRoles.If/ElseIf/Else 常量仍被编辑器（RoleIndexOf/RoleValueOf）与引擎引用，未受影响。
+
+## 2026-12-31 实机反馈批⑥：条件变量级联挂线修复 + 表达式 bool 型校验
+
+- **影响面分级留痕**：①`{2.Ok}` 不显示=E3 读码定位（条件编辑器步骤下拉 `CboCondVarStep` 缺 `SelectionChanged` 挂线，触发器同款 `CboGenVarStep` 有——孤立 handler，选了步骤不触发级联填充）；②bool 校验=TriggerExpression 新增 `DryRunBool`（语法 + 根节点布尔型判定）+ SaveCondChain 换用；结构校验上一轮已落地（ValidateChain）。均不碰 charter/architecture 条目 → **L3 单 agent**。
+- **完成标准**：
+  1. 条件编辑器步骤下拉选「步骤2」→ 变量下拉级联出 `{2.Result}/{2.Ok}/{2.StartTime}/{2.EndTime}`（挂线修复）。✅（编译门；实机待验）
+  2. 确认时结构校验：if / if+else / if+elif(多个)+else 三者任一，否则报错（上一轮 ValidateChain 已实现，本轮确认无改动）。✅（CondChainValidationTests 5 例既有）
+  3. if/elif 行表达式最终必须 bool：比较/逻辑/裸布尔变量（{3.Ok}）放行；裸数字/字符串/裸词/裸算术（如 `({a}+1)`）报错带行号。✅（DryRunBool 4 例单测）
+- **命令**：`dotnet test --filter DryRunBool` → 4/4 绿（红步=编译错 DryRunBool 未定义）→ `dotnet test` 全量
+- **回执关键行**：`已通过! - 失败: 0，通过: 470，总计: 470`（466 + DryRunBool 4）；App 编译门 exit 0。
+- **失败项与处理**：无。
+- **未覆盖/残留风险**：①裸变量引用（{某变量}）单写仍放行——运行期按 Truthy 口径（非 bool 值=不成立），保存期无法从表达式文本推知其运行时类型（若要更严可接入变量目录类型，本轮未做）；②级联挂线为纯 UI 交互无单测，实机验收点。
+
 ## 2026-12-30 实机反馈批⑤：条件判断行式分支链编辑器
 
 - **影响面分级留痕**：UI 编辑器改版 + CondRoles.ValidateChain 纯函数新增（结构契约单源，5 例单测）；链落点=引擎既有"同层连续 Condition 成员"契约不动（每行对应一个链成员节点）；不碰 charter/architecture 条目 → **L3 单 agent**（编排判据 B1，无 A 项命中）。

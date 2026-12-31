@@ -271,6 +271,41 @@ public static class TriggerExpression
         }
     }
 
+    /// <summary>条件判断专用保存校验（20261231 用户指令）：if/elif 行的表达式最终必须出 bool——
+    /// 语法（DryRun 同口径）+ 根节点类型判定。bool=逻辑组合（&&/||/!）、比较（== != &gt; &gt;= &lt; &lt;= 包含 不包含 正则匹配）、
+    /// 或裸变量引用（{3.Ok} 单写=为真，运行期按 Truthy 口径）；非 bool=裸字面量（数字/字符串/裸词）或裸算术
+    /// （如 ({a}+1) 单独成句，运行期本就 fail-closed）——这两类在保存时直接拦截，给出加比较符的提示。
+    /// null=通过；否则=带位置的错误说明。</summary>
+    public static string? DryRunBool(string expression)
+    {
+        if (string.IsNullOrWhiteSpace(expression)) return "条件表达式为空（插入条件变量与计算符号组合）";
+        try
+        {
+            var toks = Tokenize(expression);
+            var p = 0;
+            var root = ParseOr(toks, ref p);
+            if (toks[p].Kind != K.End)
+                throw new FormatException($"位置 {toks[p].Pos + 1}：多余的内容「{toks[p].Text}」（括号不匹配或运算符缺操作数）");
+            return IsBoolNode(root) ? null
+                : "条件表达式最终不是布尔值——请加比较符（== != > >= < <= 包含 不包含 正则匹配）或逻辑组合（&& || !）"
+                + "，例如 ({1.Ok} == '1')；只判断布尔变量时可单写 {3.Ok}";
+        }
+        catch (FormatException ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>根节点是否布尔型：逻辑/比较=true；裸变量=true（{3.Ok} 为真口径）；裸字面量/裸算术=false。</summary>
+    private static bool IsBoolNode(Node n) => n switch
+    {
+        LogicNode => true,
+        CmpNode => true,
+        ArithNode => false,
+        OperandNode o => o.Kind == K.Var,
+        _ => false,
+    };
+
     private static bool Eval(Node node, Func<string, string> resolve, Func<string, string, string, bool> compare) => node switch
     {
         LogicNode l => l.Op == "!"

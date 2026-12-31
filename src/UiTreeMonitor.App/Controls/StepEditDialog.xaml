@@ -597,7 +597,7 @@
                     <RowDefinition/>
                 </Grid.RowDefinitions>
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="条件变量：" Style="{StaticResource FieldLabel}"/>
-                <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CboCondVarStep" Margin="0,0,8,4"
+                <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CboCondVarStep" Margin="0,0,8,4" SelectionChanged="CboCondVarStep_SelectionChanged"
                           ToolTip="步骤=级联列出之前各步产出的变量；表达式框可直接手编"/>
                 <ComboBox Grid.Row="0" Grid.Column="2" x:Name="CboCondVar" Margin="0,0,8,4" IsEnabled="False"
                           ToolTip="所选步骤产出的变量：选中后点「插入」填入表达式光标处（基础 Result/Ok/StartTime/EndTime + 该步特有产出）"/>
