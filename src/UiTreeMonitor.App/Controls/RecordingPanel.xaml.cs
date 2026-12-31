@@ -2239,7 +2239,10 @@ public partial class RecordingPanel : UserControl
 
     /// <summary>任务变量深拷贝（会话缓冲 → 新任务；避免两处列表共享同一对象）。</summary>
     private static List<TaskVariable> CloneVariables(List<TaskVariable> src) =>
-        src.Select(v => new TaskVariable { Name = v.Name, DefaultValue = v.DefaultValue, Note = v.Note }).ToList();
+        src.Select(v => new TaskVariable
+        {
+            Name = v.Name, DefaultValue = v.DefaultValue, Note = v.Note, Type = v.Type, TimeFormat = v.TimeFormat,
+        }).ToList();
 
     /// <summary>保存为新任务：输入名称 → 步骤树快照存 JSON。</summary>
     private void BtnCreateTask_Click(object sender, RoutedEventArgs e)
@@ -2398,10 +2401,11 @@ public partial class RecordingPanel : UserControl
 
     private double GetSpeedMultiplier() => CboSpeed.SelectedIndex switch
     {
-        0 => 0.5,
-        1 => 1.0,
-        2 => 2.0,
-        3 => 5.0,
+        0 => 0.1,
+        1 => 0.5,
+        2 => 1.0,
+        3 => 2.0,
+        4 => 5.0,
         _ => 1.0
     };
 

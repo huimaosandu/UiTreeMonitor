@@ -701,6 +701,10 @@ public sealed class TaskVariable
     /// <summary>变量类型（VarTypes）：赋值侧按类型 fail-closed 校验——数值变量被写入文本时
     /// 在写入那一步立即失败，而不是静默存错传到条件判断才炸出难懂的错。</summary>
     public string Type { get; set; } = VarTypes.Text;
+
+    /// <summary>时间变量的时间戳格式（20261231 用户需求）：默认完整年月日时分秒毫秒
+    /// "YYYY-MM-DD hh:mm:ss.SSS"；仅 Type=time 时生效，引用该变量时按运行此刻的 DateTime.Now 格式化取值。</summary>
+    public string TimeFormat { get; set; } = VarTypes.DefaultTimeFormat;
 }
 
 /// <summary>变量类型常量与校验（值仍以字符串存储，类型约束写入格式）。</summary>
@@ -709,22 +713,79 @@ public static class VarTypes
     public const string Text = "string";
     public const string Number = "number";
     public const string Bool = "bool";
+    public const string Time = "time";
+
+    public const string DefaultTimeFormat = "YYYY-MM-DD hh:mm:ss.SSS";
 
     /// <summary>类型中文名（UI 显示/报错文案）。</summary>
     public static string DisplayName(string type) => type switch
     {
-        Number => "数值", Bool => "布尔", _ => "字符串",
+        Number => "数值", Bool => "布尔", Time => "时间", _ => "字符串",
     };
 
-    /// <summary>校验 value 是否符合声明类型：null=合法；否则错误说明（如"须为数值（如 42、-1.5）"）。</summary>
+    /// <summary>校验 value 是否符合声明类型：null=合法；否则错误说明（如"须为数值（如 42、-1.5）"）。
+    /// 时间类型不校验初值（其值是运行期动态时钟，由 TimeFormat 决定格式）。</summary>
     public static string? Validate(string type, string value) => type switch
     {
         Number => double.TryParse(value, System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out _)
                 ? null : "须为数值（如 42、-1.5）",
         Bool => bool.TryParse(value, out _) ? null : "须为 True/False",
-        _ => null, // 字符串=任意文本
+        _ => null, // 字符串=任意文本；时间=运行期时钟
     };
+
+    /// <summary>校验时间戳格式：null=合法；否则错误说明（仅要求非空，未知字符按字面量保留）。</summary>
+    public static string? ValidateTimeFormat(string? format)
+        => string.IsNullOrWhiteSpace(format) ? "时间戳格式不能为空（默认 YYYY-MM-DD hh:mm:ss.SSS）" : null;
+
+    /// <summary>按时间戳格式格式化给定时间（20261231 时间变量）：支持
+    /// YYYY/yyyy=四位年，YY/yy=两位年，MM/M=月，DD/dd/D/d=日，hh/HH/H/h=时（24 小时制），
+    /// mm/m=分，ss/s=秒，SSS/fff=毫秒；其余字符按字面量原样保留（如 - : 空格 T）。
+    /// format 为空=默认完整格式 YYYY-MM-DD hh:mm:ss.SSS。</summary>
+    public static string FormatTime(DateTime time, string? format)
+    {
+        var fmt = string.IsNullOrWhiteSpace(format) ? DefaultTimeFormat : format;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var sb = new System.Text.StringBuilder(fmt.Length + 8);
+        var i = 0;
+        while (i < fmt.Length)
+        {
+            string? token = null;
+            string replacement = "";
+            foreach (var (tok, val) in new[]
+            {
+                ("YYYY", time.Year.ToString("D4", inv)), ("yyyy", time.Year.ToString("D4", inv)),
+                ("YY", (time.Year % 100).ToString("D2", inv)), ("yy", (time.Year % 100).ToString("D2", inv)),
+                ("SSS", time.Millisecond.ToString("D3", inv)), ("fff", time.Millisecond.ToString("D3", inv)),
+                ("MM", time.Month.ToString("D2", inv)), ("DD", time.Day.ToString("D2", inv)),
+                ("dd", time.Day.ToString("D2", inv)), ("HH", time.Hour.ToString("D2", inv)),
+                ("hh", time.Hour.ToString("D2", inv)), ("mm", time.Minute.ToString("D2", inv)),
+                ("ss", time.Second.ToString("D2", inv)),
+                ("M", time.Month.ToString(inv)), ("D", time.Day.ToString(inv)), ("d", time.Day.ToString(inv)),
+                ("H", time.Hour.ToString(inv)), ("h", time.Hour.ToString(inv)),
+                ("m", time.Minute.ToString(inv)), ("s", time.Second.ToString(inv)),
+            })
+            {
+                if (string.CompareOrdinal(fmt, i, tok, 0, tok.Length) == 0)
+                {
+                    token = tok;
+                    replacement = val;
+                    break;
+                }
+            }
+            if (token is not null)
+            {
+                sb.Append(replacement);
+                i += token.Length;
+            }
+            else
+            {
+                sb.Append(fmt[i]);
+                i++;
+            }
+        }
+        return sb.ToString();
+    }
 }
 
 /// <summary>录制任务（树形步骤脚本，JSON 落盘于 exe 目录 RecordingTasks\）。</summary>

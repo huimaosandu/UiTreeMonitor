@@ -312,6 +312,19 @@ public sealed class RecordingTaskRunner : IDisposable
         }
     }
 
+    /// <summary>替换用快照：在普通变量快照基础上，把时间类型变量填成“此刻”按各自 TimeFormat 格式化的时间
+    /// （20261231 用户需求：引用时间变量的步骤取运行时当前时间；同一替换调用内同一时点，下一次替换取新时刻）。</summary>
+    private Dictionary<string, string> VarsSnapshotForSubstitution()
+    {
+        var snap = VarsSnapshot();
+        if (Task.Variables.Count == 0) return snap;
+        var now = DateTime.Now;
+        foreach (var v in Task.Variables)
+            if (v.Type == VarTypes.Time)
+                snap[v.Name] = VarTypes.FormatTime(now, v.TimeFormat);
+        return snap;
+    }
+
     /// <summary>构建步骤序号表（项10）：树形递归编号——根级 1..n，子级父号.j，与步骤树 IndexText 显示同款。
     /// 全树含禁用步骤都编号（编号是"位置"，与 UI 显示一致，禁用与否不影响后面步骤的序号）。</summary>
     private void BuildStepNumbering()
@@ -360,7 +373,7 @@ public sealed class RecordingTaskRunner : IDisposable
             var name = m.Groups[1].Value.ToLowerInvariant();
             return name == "ok" ? EvalAggregateOk() : EvalAggregateTime(name == "starttime");
         });
-        text = TaskExpression.Substitute(text, VarsSnapshot());
+        text = TaskExpression.Substitute(text, VarsSnapshotForSubstitution());
         return TaskExpression.StepResultPattern.Replace(text, m =>
         {
             var idText = m.Groups[1].Value;
@@ -655,8 +668,19 @@ public sealed class RecordingTaskRunner : IDisposable
             var typeErr = VarTypes.Validate(v.Type, v.DefaultValue);
             if (typeErr is not null)
                 throw new InvalidOperationException($"任务变量 {v.Name} 的初值 '{v.DefaultValue}' 不符合声明类型{VarTypes.DisplayName(v.Type)}（{typeErr}）");
-            // 布尔初值规范化（true→True），与运行期 SetTaskVar 的布尔写入口径一致
-            var seeded = v.Type == VarTypes.Bool && bool.TryParse(v.DefaultValue, out var b0) ? b0.ToString() : v.DefaultValue;
+            string seeded;
+            if (v.Type == VarTypes.Time)
+            {
+                var fmtErr = VarTypes.ValidateTimeFormat(v.TimeFormat);
+                if (fmtErr is not null)
+                    throw new InvalidOperationException($"任务变量 {v.Name} 的时间戳格式无效：{fmtErr}");
+                seeded = VarTypes.FormatTime(DateTime.Now, v.TimeFormat); // 运行期每次引用仍按此刻时钟重取
+            }
+            else
+            {
+                // 布尔初值规范化（true→True），与运行期 SetTaskVar 的布尔写入口径一致
+                seeded = v.Type == VarTypes.Bool && bool.TryParse(v.DefaultValue, out var b0) ? b0.ToString() : v.DefaultValue;
+            }
             lock (_varsGate) _vars[v.Name] = seeded;
         }
         if (Task.Variables.Count > 0)
@@ -1075,6 +1099,9 @@ public sealed class RecordingTaskRunner : IDisposable
         var decl = Task.Variables.FirstOrDefault(v => v.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (decl is not null)
         {
+            if (decl.Type == VarTypes.Time)
+                throw new InvalidOperationException(
+                    $"变量 {{{name}}} 声明为时间类型（引用时自动取运行时当前时间），不能被步骤写入");
             var err = VarTypes.Validate(decl.Type, value);
             if (err is not null)
                 throw new InvalidOperationException($"变量 {{{name}}} 声明为{VarTypes.DisplayName(decl.Type)}，但被写入 '{value}'（{err}）");

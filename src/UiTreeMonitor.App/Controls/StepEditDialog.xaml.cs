@@ -808,7 +808,9 @@ public partial class StepEditDialog : Window
     private static System.Windows.Controls.ComboBoxItem TaskVarItem(TaskVariable v) => new()
     {
         Content = v.Name,
-        ToolTip = $"任务变量（{VarTypes.DisplayName(v.Type)}）{(v.Note.Length > 0 ? $"：{v.Note}" : "")}{(v.DefaultValue.Length > 0 ? $"（初值 {v.DefaultValue}）" : "")}",
+        ToolTip = v.Type == VarTypes.Time
+            ? $"任务变量（时间，引用时取运行此刻时间，格式 {v.TimeFormat}）{(v.Note.Length > 0 ? $"：{v.Note}" : "")}"
+            : $"任务变量（{VarTypes.DisplayName(v.Type)}）{(v.Note.Length > 0 ? $"：{v.Note}" : "")}{(v.DefaultValue.Length > 0 ? $"（初值 {v.DefaultValue}）" : "")}",
     };
 
     /// <summary>初始化全部注册表下拉：级联步骤下拉填条目（默认「选择步骤…」占位），bare 下拉填任务变量。</summary>

@@ -2,6 +2,18 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-31 实机反馈批⑫：播放速度加 0.1x + 变量类型新增「时间」（运行期当前时间，默认 YYYY-MM-DD hh:mm:ss.SSS）
+
+- **影响面分级留痕**：①速度下拉加 0.1x 项并同步索引映射（默认仍 1x）；②变量类型新增 `VarTypes.Time="time"` + `TaskVariable.TimeFormat`（默认 `YYYY-MM-DD hh:mm:ss.SSS`）；`VarTypes.FormatTime` 支持 YYYY/YY/MM/M/DD/d/hh/HH/mm/ss/SSS/fff 等 token；`RecordingTaskRunner.VarsSnapshotForSubstitution` 在每次 `{变量}` 替换时给时间变量填运行此刻 `DateTime.Now` 格式化值（引用即取当前时间），时间变量禁止步骤写入 fail-closed；变量列表对话框加「时间」类型，选时间时初值框显示默认完整格式并禁用，点新增/保存修改弹时间戳格式弹窗（实时预览+非空校验）；`CloneVariables` 补 Type/TimeFormat。不碰 charter/architecture 条目 → **L3 单 agent**。
+- **完成标准**：
+  1. 速度下拉有 `0.1x`（顺序 0.1/0.5/1/2/5，默认 1x）。✅（App 编译门；实机待验）
+  2. 变量类型下拉有「时间」；选择时间类型点击新增/保存修改弹格式弹窗，默认 `YYYY-MM-DD hh:mm:ss.SSS`，可修改并实时预览。✅（App 编译门；实机待验）
+  3. 引用时间变量 `{t}` 的步骤运行时取得此刻时间并按格式输出；时间变量 JSON 往返保留格式；写入时间变量 fail-closed。✅（TimeVariableTests 5 例 + 全量绿）
+- **命令**：`dotnet test` 全量；`dotnet build src/UiTreeMonitor.App` → exit 0
+- **回执关键行**：`已通过! - 失败: 0，通过: 488，总计: 488`（483 + TimeVariableTests 5）；App 编译门 exit 0。
+- **失败项与处理**：首次 App 编译报 `CS1628`（lambda 不能直接使用 out 参数）→ 改本地变量 chosen 后写回，编译绿。
+- **未覆盖/残留风险**：①时间变量弹窗为纯 WPF 交互无单测，实机验收；②播放速度下拉目前仅选项/倍率映射（`GetSpeedMultiplier` 既有未接线到 Runner 延迟逻辑，本轮按需求只补 0.1x 选项，未改运行节奏）；③时间格式支持常用 token，不识别转义引号等高级写法，未知字符按字面量保留；④时间变量被步骤写入会报错中止。
+
 ## 2026-12-31 实机反馈批⑪：移入/移出容器菜单加键盘快捷键（Tab/→ 移入，Shift+Tab/← 移出）
 
 - **影响面分级留痕**：右键菜单两项标题/提示补快捷键说明；`TvSteps_PreviewKeyDown` 在既有 Tab 移入基础上加 → 同效，新增 Shift+Tab 与 ← 触发 `MoveNodesOutOfContainer`（复用既有批量移出逻辑与撤销/状态提示）。不碰 charter/architecture 条目 → **L3 单 agent**。

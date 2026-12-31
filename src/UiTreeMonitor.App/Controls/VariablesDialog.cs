@@ -33,9 +33,9 @@ public static class VariablesDialog
         var txtName = new TextBox { Padding = new Thickness(2) };
         var txtDefault = new TextBox { Padding = new Thickness(2) };
         var txtNote = new TextBox { Padding = new Thickness(2) };
-        // 类型下拉（字符串/数值/布尔）：赋值侧按类型 fail-closed 校验（数值变量被写文本=写入那步失败）
+        // 类型下拉（字符串/数值/布尔/时间）：赋值侧按类型 fail-closed 校验（数值变量被写文本=写入那步失败）
         var cboType = new ComboBox { Width = 120, HorizontalAlignment = HorizontalAlignment.Left, SelectedIndex = 0 };
-        foreach (var t in new[] { VarTypes.Text, VarTypes.Number, VarTypes.Bool })
+        foreach (var t in new[] { VarTypes.Text, VarTypes.Number, VarTypes.Bool, VarTypes.Time })
             cboType.Items.Add(new ComboBoxItem
             {
                 Content = VarTypes.DisplayName(t),
@@ -43,15 +43,35 @@ public static class VariablesDialog
                 {
                     VarTypes.Number => "初值与运行期写入值都须为数值（如 42、-1.5）",
                     VarTypes.Bool => "初值与运行期写入值都须为 True/False（写入时自动规范化大小写）",
+                    VarTypes.Time => "时间：引用该变量的步骤自动取运行时刻当前时间；新增/保存修改时弹窗确认时间戳格式（默认 YYYY-MM-DD hh:mm:ss.SSS）",
                     _ => "任意文本（默认）",
                 },
             });
-        string SelectedType() => cboType.SelectedIndex switch { 1 => VarTypes.Number, 2 => VarTypes.Bool, _ => VarTypes.Text };
+        string SelectedType() => cboType.SelectedIndex switch
+        {
+            1 => VarTypes.Number, 2 => VarTypes.Bool, 3 => VarTypes.Time, _ => VarTypes.Text,
+        };
         void SelectType(string type) => cboType.SelectedIndex = type switch
         {
-            VarTypes.Number => 1, VarTypes.Bool => 2, _ => 0,
+            VarTypes.Number => 1, VarTypes.Bool => 2, VarTypes.Time => 3, _ => 0,
         };
         var lblMsg = new TextBlock { Foreground = System.Windows.Media.Brushes.Red, FontSize = 11, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+
+        // 初值框：时间类型的值不是静态初值而是时间戳格式——禁用文本框（弹窗修改），切换类型时同步状态
+        void SyncDefaultBox()
+        {
+            var isTime = SelectedType() == VarTypes.Time;
+            txtDefault.IsEnabled = !isTime;
+            txtDefault.ToolTip = isTime ? "时间类型：点「新增」或「保存修改」弹窗修改时间戳格式" : null;
+            if (isTime && string.IsNullOrWhiteSpace(txtDefault.Text))
+                txtDefault.Text = VarTypes.DefaultTimeFormat;
+        }
+        cboType.SelectionChanged += (_, _) =>
+        {
+            if (SelectedType() == VarTypes.Time)
+                txtDefault.Text = VarTypes.DefaultTimeFormat; // 选时间类型即显示默认完整格式（新增/保存时弹窗可改）
+            SyncDefaultBox();
+        };
 
         var list = new ListBox { Height = 180, Margin = new Thickness(0, 8, 0, 0) };
         var rows = new List<TaskVariable>(); // 与 list.Items 平行的原始对象引用（选中行反填用）
@@ -62,7 +82,9 @@ public static class VariablesDialog
             rows.Clear();
             foreach (var v in variables)
             {
-                var head = v.DefaultValue.Length > 0 ? $" = {v.DefaultValue}" : "（无初值）";
+                var head = v.Type == VarTypes.Time
+                    ? $" 格式={v.TimeFormat}"
+                    : v.DefaultValue.Length > 0 ? $" = {v.DefaultValue}" : "（无初值）";
                 list.Items.Add($"{v.Name}（{VarTypes.DisplayName(v.Type)}）{head}{(v.Note.Length > 0 ? $"   — {v.Note}" : "")}");
                 rows.Add(v);
                 if (selectName is not null && v.Name == selectName)
@@ -72,9 +94,10 @@ public static class VariablesDialog
 
         void ClearInputs()
         {
-            txtName.Text = txtDefault.Text = txtNote.Text = "";
             cboType.SelectedIndex = 0;
+            txtName.Text = txtDefault.Text = txtNote.Text = "";
             list.SelectedIndex = -1;
+            SyncDefaultBox();
         }
 
         // 新增（校验后写入列表；列表就地修改，调用方持有同一引用 → 任务 JSON 自动带上）
@@ -89,6 +112,20 @@ public static class VariablesDialog
             if (variables.Any(v => v.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
             { lblMsg.Text = $"变量重名：'{name}'（任务内须唯一）"; return; }
             var addType = SelectedType();
+            if (addType == VarTypes.Time)
+            {
+                var initial = string.IsNullOrWhiteSpace(txtDefault.Text) ? VarTypes.DefaultTimeFormat : txtDefault.Text.Trim();
+                if (!PromptTimeFormat(dlg, initial, out var fmt)) return;
+                variables.Add(new TaskVariable
+                {
+                    Name = name, Type = VarTypes.Time, TimeFormat = fmt, DefaultValue = "", Note = txtNote.Text.Trim(),
+                });
+                ReloadList(selectName: name);
+                ClearInputs();
+                lblMsg.Foreground = System.Windows.Media.Brushes.Green;
+                lblMsg.Text = $"已新增时间变量 {{{name}}}（引用时取运行此刻时间，格式 {fmt}）";
+                return;
+            }
             var addErr = VarTypes.Validate(addType, txtDefault.Text);
             if (addErr is not null)
             { lblMsg.Text = $"初值不符合{VarTypes.DisplayName(addType)}类型（{addErr}）"; return; }
@@ -113,6 +150,24 @@ public static class VariablesDialog
             { lblMsg.Text = $"变量重名：'{name}'（任务内须唯一）"; return; }
             var v = rows[list.SelectedIndex];
             var saveType = SelectedType();
+            if (saveType == VarTypes.Time)
+            {
+                var initial = v.Type == VarTypes.Time && !string.IsNullOrWhiteSpace(v.TimeFormat)
+                    ? v.TimeFormat
+                    : (string.IsNullOrWhiteSpace(txtDefault.Text) ? VarTypes.DefaultTimeFormat : txtDefault.Text.Trim());
+                if (!PromptTimeFormat(dlg, initial, out var fmt)) return;
+                if (variables.Any(x => !ReferenceEquals(x, v) && x.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                { lblMsg.Text = $"变量重名：'{name}'（任务内须唯一）"; return; }
+                v.Name = name;
+                v.Type = VarTypes.Time;
+                v.TimeFormat = fmt;
+                v.DefaultValue = "";
+                v.Note = txtNote.Text.Trim();
+                ReloadList(selectName: name);
+                lblMsg.Foreground = System.Windows.Media.Brushes.Green;
+                lblMsg.Text = $"已更新时间变量 {{{name}}}（格式 {fmt}）";
+                return;
+            }
             var saveErr = VarTypes.Validate(saveType, txtDefault.Text);
             if (saveErr is not null)
             { lblMsg.Text = $"初值不符合{VarTypes.DisplayName(saveType)}类型（{saveErr}）"; return; }
@@ -147,8 +202,9 @@ public static class VariablesDialog
             var v = rows[list.SelectedIndex];
             txtName.Text = v.Name;
             SelectType(v.Type);
-            txtDefault.Text = v.DefaultValue;
+            txtDefault.Text = v.Type == VarTypes.Time ? v.TimeFormat : v.DefaultValue;
             txtNote.Text = v.Note;
+            SyncDefaultBox();
         };
 
         // 编辑行：变量名 / 类型 / 初值 / 说明（标签列固定宽，输入框占满）
@@ -182,6 +238,7 @@ public static class VariablesDialog
                    "输入侧（动作参数、通知文案、计算表达式、条件两侧、截图目录/文件名）以 {变量名} 引用。" +
                    "声明了类型的变量按类型校验：数值变量被步骤写入文本、布尔变量被写入非 True/False 时，写入那一步立即失败" +
                    "（错误会显示在该步骤灰字与日志里），避免静默存错值一路传到后面才炸。" +
+                   "时间类型变量引用时自动取运行时刻当前时间，按声明的时间戳格式输出（默认 YYYY-MM-DD hh:mm:ss.SSS）；" +
                    "步骤结果不靠全局内置变量：在编辑弹窗的变量选择里先选步骤再选变量（{@id.Result}/{@id.Ok}/{@id.StartTime}/{@id.EndTime}，@id=稳定步骤编号，步骤换序引用仍跟随）；" +
                    "index/total 只在循环步骤里由运行器写入（当前轮次/目标轮数）。",
         };
@@ -212,6 +269,86 @@ public static class VariablesDialog
 
         ReloadList();
         dlg.ShowDialog();
+    }
+
+    /// <summary>时间变量时间戳格式弹窗（选择时间类型点新增/保存修改触发）：默认完整格式 YYYY-MM-DD hh:mm:ss.SSS，
+    /// 可修改并实时预览此刻格式化结果；确定返回 true（format 非空已校验）。</summary>
+    private static bool PromptTimeFormat(Window owner, string initial, out string format)
+    {
+        format = initial;
+        var txt = new TextBox
+        {
+            Text = initial,
+            Padding = new Thickness(4),
+            FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+        };
+        var preview = new TextBlock
+        {
+            Foreground = System.Windows.Media.Brushes.Gray,
+            FontSize = 11,
+            Margin = new Thickness(0, 6, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var err = new TextBlock
+        {
+            Foreground = System.Windows.Media.Brushes.Red,
+            FontSize = 11,
+            Margin = new Thickness(0, 4, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        void UpdatePreview()
+        {
+            preview.Text = "当前时间预览：" + VarTypes.FormatTime(DateTime.Now, txt.Text);
+        }
+        txt.TextChanged += (_, _) => { err.Text = ""; UpdatePreview(); };
+        UpdatePreview();
+
+        var win = new Window
+        {
+            Title = "时间变量：确认时间戳格式",
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStyle = WindowStyle.ToolWindow,
+            ShowInTaskbar = false,
+            Owner = owner,
+        };
+        var hint = new TextBlock
+        {
+            Text = "默认完整格式：YYYY-MM-DD hh:mm:ss.SSS（年-月-日 时:分:秒.毫秒）；" +
+                   "支持 YYYY/YY 年、MM/M 月、DD/D/d 日、hh/HH 时(24小时制)、mm/m 分、ss/s 秒、SSS/fff 毫秒，其余字符按字面量保留",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 11,
+            Foreground = System.Windows.Media.Brushes.Gray,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        var chosen = initial;
+        var ok = new Button { Content = "确定", Width = 70, Padding = new Thickness(0, 5, 0, 5), IsDefault = true };
+        ok.Click += (_, _) =>
+        {
+            var fmtErr = VarTypes.ValidateTimeFormat(txt.Text);
+            if (fmtErr is not null) { err.Text = fmtErr; return; }
+            chosen = txt.Text.Trim();
+            win.DialogResult = true;
+            win.Close();
+        };
+        var cancel = new Button { Content = "取消", Width = 70, Padding = new Thickness(0, 5, 0, 5), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        btns.Children.Add(ok);
+        btns.Children.Add(cancel);
+
+        var root = new StackPanel { Margin = new Thickness(14) };
+        root.Children.Add(new TextBlock { Text = "时间戳格式：", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 4) });
+        root.Children.Add(txt);
+        root.Children.Add(hint);
+        root.Children.Add(preview);
+        root.Children.Add(err);
+        root.Children.Add(btns);
+        win.Content = root;
+        if (win.ShowDialog() != true) return false;
+        format = chosen;
+        return true;
     }
 
     private static TextBlock MakeLabel(string text, int row)
