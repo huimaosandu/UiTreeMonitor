@@ -612,7 +612,7 @@
                         VerticalAlignment="Center" Click="BtnCondOpInsert_Click" ToolTip="把选中的符号插入表达式光标处（最近点过的行）"/>
             </Grid>
             <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
-                       Text="满足=执行子步骤（插入后 Shift 多选行按 Tab 移入），不满足=整段跳过继续；触发器请在时限内轮询等待，这里只判断一次"/>
+                       Text="一个条件结构=一个步骤（容器），其中每行=一个分支（if/elif/else），分支下的动作即该分支子步骤；选中分支行右键插入可直接加子步骤；不满足=整段跳过继续；触发器请在时限内轮询等待，这里只判断一次"/>
         </StackPanel>
 
         <!-- 设置变量：值（字面值，可引用 {变量}）直接存入任务变量（编辑入口保留：变量声明走右键"变量列表"） -->

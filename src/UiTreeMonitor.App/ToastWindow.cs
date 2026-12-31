@@ -34,13 +34,17 @@ public sealed class ToastWindow : Window
         Width = WidthPx;
         SizeToContent = SizeToContent.Height;
 
-        // 卡片：深底、圆角、投影、左侧强调条；标题用级别色、正文灰白（20261230 四级：信息蓝/成功绿/失败红/警告橙，未知=信息蓝）
-        var accentColor = level switch
+        // 卡片：圆角、投影、左侧强调条；20261231 用户指令——成功/失败/警告改为**背景色**区分（不再只改标题文字色），
+        // 信息保持深色卡片+蓝色强调条；各背景用深色调保证白字可读。
+        var (cardBg, accentColor, titleColor, bodyColor) = level switch
         {
-            UiTreeMonitor.Core.Models.NotifyLevels.Success => Color.FromRgb(0x22, 0xC5, 0x5E),
-            UiTreeMonitor.Core.Models.NotifyLevels.Fail => Color.FromRgb(0xEF, 0x44, 0x44),
-            UiTreeMonitor.Core.Models.NotifyLevels.Warn => Color.FromRgb(0xF5, 0x9E, 0x0B),
-            _ => Color.FromRgb(0x2E, 0xA8, 0xE8),
+            UiTreeMonitor.Core.Models.NotifyLevels.Success =>
+                (Color.FromRgb(0x16, 0x5C, 0x3A), Color.FromRgb(0x4A, 0xDE, 0x80), Colors.White, Color.FromRgb(0xDC, 0xFC, 0xE7)),
+            UiTreeMonitor.Core.Models.NotifyLevels.Fail =>
+                (Color.FromRgb(0x7F, 0x1D, 0x1D), Color.FromRgb(0xF8, 0x71, 0x71), Colors.White, Color.FromRgb(0xFE, 0xE2, 0xE2)),
+            UiTreeMonitor.Core.Models.NotifyLevels.Warn =>
+                (Color.FromRgb(0x7A, 0x45, 0x0E), Color.FromRgb(0xFB, 0xBF, 0x24), Colors.White, Color.FromRgb(0xFE, 0xF3, 0xC7)),
+            _ => (Color.FromRgb(0x22, 0x22, 0x26), Color.FromRgb(0x2E, 0xA8, 0xE8), (Color)Color.FromRgb(0x2E, 0xA8, 0xE8), Color.FromRgb(0xD8, 0xD8, 0xD8)),
         };
         var accentBrush = new SolidColorBrush(accentColor);
         var accent = new Border { Width = 4, Background = accentBrush, CornerRadius = new CornerRadius(2) };
@@ -48,7 +52,7 @@ public sealed class ToastWindow : Window
         {
             Text = string.IsNullOrEmpty(title) ? "通知" : title,
             FontWeight = FontWeights.Bold,
-            Foreground = accentBrush,
+            Foreground = new SolidColorBrush(titleColor),
             FontSize = 13,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 0, 0, 4),
@@ -56,7 +60,7 @@ public sealed class ToastWindow : Window
         var textBlock = new TextBlock
         {
             Text = string.IsNullOrEmpty(text) ? " " : text,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xD8, 0xD8, 0xD8)),
+            Foreground = new SolidColorBrush(bodyColor),
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 96,
@@ -64,7 +68,7 @@ public sealed class ToastWindow : Window
         };
         var card = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x22, 0x22, 0x26)),
+            Background = new SolidColorBrush(cardBg),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14, 10, 14, 12),
             Margin = new Thickness(6, 0, 6, 0),

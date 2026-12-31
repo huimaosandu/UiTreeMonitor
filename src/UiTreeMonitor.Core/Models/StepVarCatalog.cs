@@ -113,6 +113,7 @@ public static class StepVarCatalog
         StepKinds.ReadValue => node.ReadValueTarget is null ? "读值" : $"读值 {Brief(node.ReadValueTarget.ElementName)}",
         StepKinds.Calc => "计算",
         StepKinds.Condition => "条件",
+        StepKinds.ConditionBranch => "条件分支",
         StepKinds.Parallel => "并行组",
         StepKinds.SetVar => "变量",
         _ => node.Kind,

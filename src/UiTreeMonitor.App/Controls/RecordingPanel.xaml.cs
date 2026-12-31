@@ -2301,6 +2301,7 @@ public partial class RecordingPanel : UserControl
             _steps.Clear();
             _undoStack.Clear(); // 换任务：撤销栈作废（旧快照回不到另一份任务里）
             _steps.AddRange(task.Steps);
+            ConditionChain.Normalize(_steps); // 旧任务平铺条件链 → 嵌套条件结构（一个结构=一个容器 + 分支行子级）
             _stepIndex = -1;
             RefreshTree();
             MarkSaved(); // 打开即基线：此刻内容视为已落盘（需求②"未保存"标记的比对基准）
@@ -2816,8 +2817,10 @@ public partial class RecordingPanel : UserControl
         MenuEditStep.Visibility = vis;
         MenuViewResult.Visibility = vis;
         SepStepB.Visibility = vis;
-        MenuMoveUp.Visibility = vis;
-        MenuMoveDown.Visibility = vis;
+        // 条件分支行顺序由条件结构固定：不提供单行上下移
+        var isBranchRow = _contextVm?.Node.Kind == StepKinds.ConditionBranch;
+        MenuMoveUp.Visibility = isBranchRow ? System.Windows.Visibility.Collapsed : vis;
+        MenuMoveDown.Visibility = isBranchRow ? System.Windows.Visibility.Collapsed : vis;
         MenuMoveInto.Visibility = vis;
         MenuMoveOut.Visibility = vis;
         SepStepC.Visibility = vis;
@@ -2876,10 +2879,25 @@ public partial class RecordingPanel : UserControl
     {
         if (_selectedVm is null)
             return (_steps, _steps.Count); // 未选中：根级末尾（录制中新动作会续在其后）
+        // 条件分支行是结构内部行：选中它插入=插入该分支的子步骤（不能插成容器下的兄弟行）
+        if (_selectedVm.Node.Kind == StepKinds.ConditionBranch)
+            return (_selectedVm.Node.Children, _selectedVm.Node.Children.Count);
         // 选中任意节点（含容器）：插到它父列表中它的下方（同级之后）——20261222 项5b 拍板：
         // 全部插入入口（右键插入/插入动作锚点/触发器/监控/截图捕获）统一"下方"语义，不留混合态
         var parentList = FindParentList(_selectedVm.Node, _steps, out var idx);
         return parentList is not null ? (parentList, idx + 1) : (_steps, _steps.Count);
+    }
+
+    /// <summary>找某节点所属的条件结构容器（分支行 → 容器；其它节点 → null）。</summary>
+    private static StepNode? FindCondContainer(StepNode node, List<StepNode> list)
+    {
+        foreach (var n in list)
+        {
+            if (n.Kind == StepKinds.Condition && n.Children.Contains(node)) return n;
+            var hit = FindCondContainer(node, n.Children);
+            if (hit is not null) return hit;
+        }
+        return null;
     }
 
     private static List<StepNode>? FindParentList(StepNode node, List<StepNode> list, out int index)
@@ -2918,6 +2936,9 @@ public partial class RecordingPanel : UserControl
     /// <summary>步骤编辑弹窗：position=步骤树序号（标题标识编辑哪一步）；isNew=插入流程（标题用"新增"）。</summary>
     private bool EditNodeDialog(StepNode node, string position = "", bool isNew = false)
     {
+        // 条件分支行：编辑整条条件结构 → 目标切到所属容器（行式编辑器会列出整条分支链）
+        if (node.Kind == StepKinds.ConditionBranch)
+            node = FindCondContainer(node, _steps) ?? node;
         // 监控采样步骤：专用配置窗（复用"添加监控任务"弹窗，改目标=删除后重新插入捕获）
         if (node.Kind == StepKinds.Monitor)
             return node.Monitor is not null && EditMonitorDialog(node);
@@ -3309,6 +3330,8 @@ public partial class RecordingPanel : UserControl
         if (_isRecording) { TxtStatus.Text = "录制中不能运行步骤（先停止录制）"; return; }
         if (_playRunner is not null) { _playRunner.Stop(); return; }
         var node = _selectedVm.Node;
+        if (node.Kind == StepKinds.ConditionBranch)
+            node = FindCondContainer(node, _steps) ?? node; // 分支行不能单独跑：运行所属条件结构
         if (!node.IsEnabled) { TxtStatus.Text = $"该步骤已禁用（⏸）：{node.DisplayText}"; return; }
         var task = new RecordingTask
         {
@@ -3334,6 +3357,11 @@ public partial class RecordingPanel : UserControl
         // Shift 多选优先（与 Tab 移入同一目标集）；单选保持原行为
         var nodes = MultiOrSingleNodes();
         if (nodes.Count == 0) return;
+        if (nodes.Any(n => n.Kind == StepKinds.ConditionBranch))
+        {
+            TxtStatus.Text = "条件分支行不能直接删除——请右键条件结构打开编辑弹窗，用分支行右侧的「－」删除（确认后落账）";
+            return;
+        }
         if (nodes.Count > 1)
         {
             // 批量删除有确认（可 Ctrl+Z 撤回；容器会连同其子步骤一并删除，含在提示里）
@@ -3367,6 +3395,11 @@ public partial class RecordingPanel : UserControl
     {
         if (_selectedVm is null) return;
         var node = _selectedVm.Node;
+        if (node.Kind == StepKinds.ConditionBranch)
+        {
+            TxtStatus.Text = "条件分支行顺序由条件结构固定——请右键条件结构打开编辑弹窗，用＋/−调整分支";
+            return;
+        }
         var before = CloneSteps(_steps); // 撤销快照：移动成功才入栈（失败/到头不入栈）
         if (!StepTreeOps.Move(_steps, node, delta)) return;
         PushUndo(before);

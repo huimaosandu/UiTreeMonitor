@@ -2,6 +2,18 @@
 
 每条四样：测的哪条完成标准 / 跑的命令 / 回执关键行 / 失败项与处理结论。（2026-12-23 起建立；此前基线见 git log，不补造历史。）
 
+## 2026-12-31 实机反馈批⑧：计算符号分类下拉修复 + 条件结构容器化 + 通知按级别改背景色
+
+- **影响面分级留痕**：①计算符号分类下拉（触发器/条件共用 `PopulateOpClasses` 填 比较/计算/布尔/集合，之前 XAML 无条目且代码未填 → 下拉空）；②条件结构容器化：新增 `StepKinds.ConditionBranch` 分支行 + `ConditionChain.Normalize` 把旧平铺链迁为嵌套结构（一个结构=一个容器步骤，子级 if/elif/else 分支行，孙级动作），Runner 新增嵌套执行路径并保留旧平铺兼容；UI 载入归一化、编辑入口/插入位置/移动删除按结构约束适配；③ToastWindow 成功/失败/警告改为彩色背景+白字可读。不碰 charter/architecture 条目 → **L3 单 agent**。
+- **完成标准**：
+  1. 触发器/条件判断弹窗「计算符号」分类下拉有 比较/计算/布尔/集合，选分类级联出符号。✅（编译门；实机待验）
+  2. 条件结构在步骤树显示为一个结构步骤（如 3），其下 3.1/3.2… 为 if/elif/else 行，3.1.1 等为各分支动作；旧任务打开自动归一化。✅（ConditionChainStructureTests 7 例：归一化/幂等/嵌套运行 if、else、非法裸分支 fail-closed/树操作约束）
+  3. 通知成功=绿色背景、失败=红色背景、警告=橙色背景，信息保持深色卡片。✅（编译门；实机待验）
+- **命令**：`dotnet build src/UiTreeMonitor.App` → exit 0；`dotnet test` 全量
+- **回执关键行**：`已通过! - 失败: 0，通过: 477，总计: 477`（470 + 新增 7 例）；App 编译门 exit 0（无新增警告）。
+- **失败项与处理**：首轮新测试 `Children = { children }` 集合初始化语法错 → 改 `new List<StepNode>(children)` 后 477 绿。
+- **未覆盖/残留风险**：①旧任务仅面板打开时归一化为嵌套并随保存落盘；直接热键/任务列表运行旧平铺任务仍走旧兼容路径（语义不变，树显示旧平铺）；②分支行禁用后首行非 if 会运行期 fail-closed 报错（未做禁用态自动重选链头）；③计算符号下拉与通知配色无单测，实机验收点。
+
 ## 2026-12-31 实机反馈批⑦：删除 if 步骤右键「插入 elif/else」菜单项
 
 - **影响面分级留痕**：删右键菜单「插入 elif/否则若」与「插入 else/否则」两项（MenuInsertElseIf/MenuInsertElse + InsertChainBranch 私有方法 + MenuSteps_Opened 分派块）——链成员增删已收口到行式编辑器的 SaveCondChain（编辑界面可直接加减行），右键入口冗余。不碰 charter/architecture 条目 → **L3 单 agent**。

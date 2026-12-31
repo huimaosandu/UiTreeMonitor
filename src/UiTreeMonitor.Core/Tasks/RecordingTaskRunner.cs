@@ -949,8 +949,14 @@ public sealed class RecordingTaskRunner : IDisposable
                 break;
 
             case StepKinds.Condition:
-                result = ExecuteCondition(node, siblings, flat, ref index, round);
+                result = ConditionChain.IsContainer(node)
+                    ? ExecuteConditionContainer(node, flat, ref index, round)
+                    : ExecuteCondition(node, siblings, flat, ref index, round);
                 break;
+
+            case StepKinds.ConditionBranch:
+                throw new InvalidOperationException(
+                    $"「{node.DisplayText}」是条件结构内部的分支行，不能脱离条件结构单独执行——请在条件结构容器的编辑弹窗里维护分支");
 
             case StepKinds.Parallel:
                 result = ExecuteParallel(node, flat, ref index, round);
@@ -1123,6 +1129,95 @@ public sealed class RecordingTaskRunner : IDisposable
         SetLastVars(true, value);
         AppLog.Write("TASK", $"SetVar step OK: {{{node.VarName}}} = {value}");
         return $"{{{node.VarName}}} = {value}";
+    }
+
+    /// <summary>嵌套条件结构容器（20261231）：容器子级=分支行（ConditionBranch），每行子级=该分支动作步骤。
+    /// 语义与旧平铺链一致：执行到链头逐行判断，命中第一个满足的分支执行其子步骤，全不满足且无 else=整段跳过；
+    /// 分支行逐行记账（命中=满意结果，未命中=已随 if 链跳过），容器整体结果=链摘要。</summary>
+    private string ExecuteConditionContainer(StepNode container, List<StepNode> flat, ref int index, int round)
+    {
+        var branches = container.Children.Where(c => c.IsEnabled).ToList();
+        if (branches.Count == 0)
+        {
+            SetLastVars(true, "不满足");
+            return "条件结构无启用的分支，跳过";
+        }
+        // 角色归一（未知值 fail-closed，不静默当 if）
+        var roles = branches.Select(b => b.CondRole switch
+        {
+            null or "" or CondRoles.If => CondRoles.If,
+            CondRoles.ElseIf => CondRoles.ElseIf,
+            CondRoles.Else => CondRoles.Else,
+            var other => throw new InvalidOperationException($"条件分支角色未知: '{other}'（只支持 if / elseif / else）"),
+        }).ToList();
+        if (roles[0] != CondRoles.If)
+            throw new InvalidOperationException(
+                "「否则若/否则」分支必须跟在条件判断（if）之后使用——条件结构的首行必须是 if" +
+                "（请编辑条件结构，把首行角色设为 if，或补上 if 分支）");
+
+        var evalLog = "";
+        StepNode? matched = null;
+        var matchedRole = "";
+        for (var i = 0; i < branches.Count; i++)
+        {
+            var m = branches[i];
+            var role = roles[i];
+            if (role == CondRoles.Else) { matched = m; matchedRole = role; break; }
+            bool met;
+            string logSeg;
+            if (m.ConditionExpr.Length > 0)
+            {
+                met = EvalConditionExpr(m.ConditionExpr);
+                logSeg = m.ConditionExpr;
+            }
+            else
+            {
+                var left = ResolveOperand(m.ConditionLeft);
+                var right = ResolveOperand(m.ConditionRight);
+                met = TriggerCondEval.Compare(m.ConditionOp, left, right, m.ConditionMode);
+                logSeg = $"{left} {m.ConditionOp} {right}";
+            }
+            AppLog.Write("TASK", $"Condition step [{m.CondRole}]: '{logSeg}' → {(met ? "MET" : "NOT met")}");
+            evalLog += (evalLog.Length > 0 ? "；" : "") + logSeg;
+            if (met) { matched = m; matchedRole = role; break; }
+            evalLog += " → 不满足";
+        }
+
+        // 未命中分支记账（可定位：用户看得到它们为什么没跑）；命中分支执行完再写结果
+        var now = DateTime.Now;
+        foreach (var b in branches)
+        {
+            if (ReferenceEquals(b, matched)) continue;
+            b.RunResult = "条件不成立，已随 if 链跳过";
+            RecordStepResult(b, b.RunResult);
+            RecordStepRun(b, now, now, ok: true);
+        }
+
+        if (matched is null)
+        {
+            SetLastVars(true, "不满足");
+            return branches.Count > 1 ? $"{evalLog}；无「else」分支 → 整段跳过" : $"{evalLog} → 不满足，跳过子步骤";
+        }
+        SetLastVars(true, "满足");
+        var bStart = DateTime.Now;
+        try
+        {
+            RunChildrenSequence(matched.Children, flat, ref index, round);
+        }
+        catch (Exception ex) when (ex is not StepSignalException)
+        {
+            matched.RunResult = $"失败: {ex.Message}";
+            RecordStepResult(matched, matched.RunResult);
+            RecordStepRun(matched, bStart, DateTime.Now, ok: false);
+            throw;
+        }
+        var chainResult = matchedRole == CondRoles.Else
+            ? $"{evalLog}；否则（兜底）命中，子步骤 {matched.Children.Count} 个已执行"
+            : $"{evalLog} → 满足，子步骤 {matched.Children.Count} 个已执行";
+        matched.RunResult = chainResult;
+        RecordStepResult(matched, chainResult);
+        RecordStepRun(matched, bStart, DateTime.Now, ok: true);
+        return chainResult;
     }
 
     /// <summary>条件判断步骤（20261230 if/elseif/else 链）：

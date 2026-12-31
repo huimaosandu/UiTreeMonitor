@@ -422,8 +422,17 @@ public partial class StepEditDialog : Window
     private void FillGenOpClass()
     {
         if (CboGenOpClass is null || CboGenOpSym is null) return;
-        PopulateOpSyms(CboGenOpSym, 0);
+        PopulateOpClasses(CboGenOpClass);
         CboGenOpClass.SelectedIndex = 0; // 触发级联填符号下拉
+        if (CboGenOpSym.Items.Count == 0) PopulateOpSyms(CboGenOpSym, 0); // 兜底：SelectionChanged 未触发时也保证符号有值
+    }
+
+    /// <summary>计算符号分类下拉条目（触发器/条件判断共用；之前 XAML 无条目且未填 → 下拉是空的）。</summary>
+    private static void PopulateOpClasses(System.Windows.Controls.ComboBox classCombo)
+    {
+        if (classCombo.Items.Count > 0) return;
+        foreach (var label in new[] { "比较", "计算", "布尔", "集合" })
+            classCombo.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = label });
     }
 
     /// <summary>计算符号集（20261229 用户指令二改：比较符号归「比较」；「计算」=加减乘除取余等常用算术；
@@ -915,8 +924,9 @@ public partial class StepEditDialog : Window
     private void FillCondOpClass()
     {
         if (CboCondOpClass is null || CboCondOpSym is null) return;
-        PopulateOpSyms(CboCondOpSym, 0);
+        PopulateOpClasses(CboCondOpClass);
         CboCondOpClass.SelectedIndex = 0; // 级联填符号下拉
+        if (CboCondOpSym.Items.Count == 0) PopulateOpSyms(CboCondOpSym, 0); // 兜底：SelectionChanged 未触发时也保证符号有值
     }
 
     /// <summary>条件判断符号分类下拉切换 → 级联填充符号下拉（构造期放行）。</summary>
@@ -948,7 +958,8 @@ public partial class StepEditDialog : Window
     private readonly List<StepNode> _condRemoved = new(); // − 删掉的已有链成员（确认才从列表移除）
     private System.Windows.Controls.TextBox? _activeCondExprBox; // 变量/符号插入的目标行（最近点过的表达式框）
 
-    /// <summary>按 _node 所在链建行（构造期 Load case 调用一次；此后＋/− 现场增删行）。</summary>
+    /// <summary>按 _node（条件结构容器）建行（构造期 Load case 调用一次；此后＋/− 现场增删行）。
+    /// 容器 Children=分支行（ConditionBranch）；新建空容器 → 默认 1 行 if（均为待新建行）。</summary>
     private void LoadCondChainRows()
     {
         PnlCondRows.Children.Clear();
@@ -956,35 +967,47 @@ public partial class StepEditDialog : Window
         _condRemoved.Clear();
         _activeCondExprBox = null;
         var chain = CollectCondChain();
+        if (chain.Count == 0)
+            chain = new List<StepNode> { new() { Kind = StepKinds.ConditionBranch, CondRole = CondRoles.If } };
         for (var i = 0; i < chain.Count; i++)
         {
             var m = chain[i];
+            var isNewPlaceholder = m.Kind == StepKinds.ConditionBranch && !_node.Children.Contains(m);
             AddCondRow(RoleIndexOf(m.CondRole),
-                m.ConditionExpr.Length > 0 ? m.ConditionExpr : LegacyCondToExprText(m), m,
+                m.ConditionExpr.Length > 0 ? m.ConditionExpr : LegacyCondToExprText(m), isNewPlaceholder ? null : m,
                 lockRole: i == 0); // 首行=链头固定 if（结构契约第 1 条）
         }
     }
 
-    /// <summary>收集 _node 所在分支链（同层连续启用的 Condition 成员；引擎链契约同口径）：
-    /// 链头向上回溯到 if；遇非条件/禁用行、下一个 if（链尽）、else（链尾）即断。</summary>
+    /// <summary>收集 _node 的分支链：嵌套结构=容器 Children 里的分支行（按顺序）；旧平铺任务兜底从 _siblingSteps 收集。</summary>
     private List<StepNode> CollectCondChain()
     {
-        var chain = new List<StepNode>();
-        var list = _siblingSteps;
-        var idx = list?.IndexOf(_node) ?? -1;
-        if (list is null || idx < 0) { chain.Add(_node); return chain; } // 兜底：不在树里=单行编辑
-        var head = idx;
-        while (head > 0 && list[head - 1] is { Kind: StepKinds.Condition, IsEnabled: true } p
-            && p.CondRole is CondRoles.If or CondRoles.ElseIf) head--;
-        for (var i = head; i < list.Count; i++)
+        if (_node.Kind == StepKinds.Condition)
         {
-            if (list[i] is not { Kind: StepKinds.Condition, IsEnabled: true } m) break;
-            if (i > head && m.CondRole == CondRoles.If) break; // 下一个 if=链尽
-            chain.Add(m);
-            if (m.CondRole == CondRoles.Else) break; // else=链尾
+            if (_node.Children.Count > 0 && _node.Children.All(c => c.Kind == StepKinds.ConditionBranch))
+                return _node.Children.ToList();
+            if (_node.Children.Count == 0) return new List<StepNode>(); // 新建容器：Load 会补默认 if 行
+            // 旧平铺链兜底（未经过 UI 归一化的极端场景）：同层连续 Condition 成员
+            var flush = new List<StepNode>();
+            var list0 = _siblingSteps;
+            var idx0 = list0?.IndexOf(_node) ?? -1;
+            if (list0 is not null && idx0 >= 0)
+            {
+                var head = idx0;
+                while (head > 0 && list0[head - 1] is { Kind: StepKinds.Condition, IsEnabled: true } p
+                    && p.CondRole is CondRoles.If or CondRoles.ElseIf) head--;
+                for (var i = head; i < list0.Count; i++)
+                {
+                    if (list0[i] is not { Kind: StepKinds.Condition, IsEnabled: true } m) break;
+                    if (i > head && m.CondRole == CondRoles.If) break;
+                    flush.Add(m);
+                    if (m.CondRole == CondRoles.Else) break;
+                }
+            }
+            if (flush.Count == 0) flush.Add(_node);
+            return flush;
         }
-        if (chain.Count == 0) chain.Add(_node); // 兜底：编辑被禁用的条件节点（引擎跳过禁用成员，无链可收）
-        return chain;
+        return new List<StepNode> { _node };
     }
 
     /// <summary>建一行（角色下拉 if/elif/else 只读选择 + 单行表达式 + ＋/− 两钮）；insertAt&lt;0=追加末尾。</summary>
@@ -1089,17 +1112,17 @@ public partial class StepEditDialog : Window
         1 => CondRoles.ElseIf, 2 => CondRoles.Else, _ => CondRoles.If,
     };
 
-    /// <summary>确认保存分支链：结构校验（CondRoles.ValidateChain 单源）→ 逐行表达式校验（非 else 非空 + DryRun）
-    /// → 落账（− 行移除、＋行新建、已有行写回；链成员保持同层连续，引擎契约不变）。失败=TxtError 报错不关窗。</summary>
+    /// <summary>确认保存分支链：结构校验（CondRoles.ValidateChain 单源）→ 逐行表达式校验（非 else 非空 + DryRunBool）
+    /// → 落账到条件结构容器的 Children（分支行 ConditionBranch：− 行移除、＋行新建、已有行写回）。失败=TxtError 报错不关窗。</summary>
     private bool SaveCondChain()
     {
         var roles = _condRows.Select(r => RoleValueOf(r.Role.SelectedIndex)).ToList();
         var structErr = CondRoles.ValidateChain(roles);
         if (structErr is not null) { TxtError.Text = structErr; return false; }
 
-        var list = _siblingSteps;
-        if (list is null) { TxtError.Text = "找不到分支所在的步骤列表（无法保存）"; return false; }
-        if (_condRows[0].Node is null) { TxtError.Text = "链头缺失（异常状态，无法保存）"; return false; }
+        if (_node.Kind != StepKinds.Condition)
+        { TxtError.Text = "当前编辑对象不是条件结构（无法保存）"; return false; }
+        var list = _node.Children;
 
         // 逐行表达式校验：非 else 行必须非空 + 最终为 bool（DryRunBool：语法 + 根节点布尔型判定，错误带行号与位置）
         for (var i = 0; i < _condRows.Count; i++)
@@ -1110,7 +1133,7 @@ public partial class StepEditDialog : Window
             if (dryErr is not null) { TxtError.Text = $"第 {i + 1} 行表达式有误：{dryErr}"; return false; }
         }
 
-        // 落账：先移除 − 掉的链成员，再按行序写回/新建（保持链成员连续）
+        // 落账：旧平铺链若走到这里（未被归一化），先把现有成员从原列表迁移进容器（本弹窗只服务嵌套结构）
         foreach (var removed in _condRemoved) list.Remove(removed);
         StepNode? prevNode = null;
         for (var i = 0; i < _condRows.Count; i++)
@@ -1120,14 +1143,20 @@ public partial class StepEditDialog : Window
             var expr = role == CondRoles.Else ? "" : row.Expr.Text.Trim();
             if (row.Node is { } n)
             {
+                n.Kind = StepKinds.ConditionBranch;
                 n.CondRole = role;
                 n.ConditionExpr = expr;
                 n.ConditionLeft = ""; n.ConditionRight = ""; n.ConditionMode = CompareModes.Auto; // 表达式=唯一条件源
+                if (list.IndexOf(n) < 0)
+                {
+                    var at0 = prevNode is null ? list.Count : list.IndexOf(prevNode) + 1;
+                    list.Insert(at0, n);
+                }
                 prevNode = n;
             }
             else
             {
-                var nn = new StepNode { Kind = StepKinds.Condition, CondRole = role, ConditionExpr = expr, ConditionMode = CompareModes.Auto };
+                var nn = new StepNode { Kind = StepKinds.ConditionBranch, CondRole = role, ConditionExpr = expr, ConditionMode = CompareModes.Auto };
                 var at = prevNode is null ? list.Count : list.IndexOf(prevNode) + 1;
                 list.Insert(at, nn);
                 row.Node = nn;

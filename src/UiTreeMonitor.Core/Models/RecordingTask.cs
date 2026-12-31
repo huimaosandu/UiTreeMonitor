@@ -20,7 +20,8 @@ public static class StepKinds
     public const string Prompt = "prompt";         // 用户弹窗：暂停任务等待用户确认（是/否）或输入（文本/数值）
     public const string ReadValue = "readvalue";   // 读值：按 spec 定位元素读属性值，存入任务变量（UI 入口已移除；引擎保留=旧任务仍可运行）
     public const string Calc = "calc";             // 计算：算术表达式（可引用 {变量}）求值，结果存入任务变量
-    public const string Condition = "condition";   // 条件判断：左值 条件 右值（可引用 {变量}），满足才执行子步骤
+    public const string Condition = "condition";   // 条件判断结构容器（子级=ConditionBranch 分支行；旧任务平铺链兼容）
+    public const string ConditionBranch = "conditionbranch"; // 条件分支行（if/elif/else；只作条件容器子级，子级=该分支动作步骤）
     public const string SetVar = "setvar";         // 设置变量：字面值（可引用 {变量}）直接存入（UI 入口已移除——声明走任务级变量列表；引擎保留=旧任务仍可运行）
     public const string Monitor = "monitor";       // 监控采样：按间隔持续采样元素属性一段时间，数据落盘（与任务管理页监控同根同源——烧杯捕获即插入本步骤）
     public const string Parallel = "parallel";     // 并行组：子步骤各自线程并发执行，全部结束才继续（任一失败=组失败）
@@ -525,10 +526,18 @@ public sealed class StepNode
         StepKinds.Parallel => $"⚡ 并行组（{Children.Count} 个子步骤同时执行）",
         StepKinds.Calc => string.IsNullOrEmpty(VarName) ? "🧮 计算（未配置）"
             : $"🧮 计算 {{{VarName}}} = {Brief(CalcExpression, 40)}",
-        StepKinds.Condition => CondRole switch
+        StepKinds.Condition => ConditionChain.IsContainer(this)
+            ? $"🔀 条件结构（{Children.Count} 个分支）"
+            : CondRole switch
+            {
+                // 20261230 if/elseif/else：链尾分支的显示文本（elseif 仍显示条件式，else 无条件式）；链角色按用户拍板用英文关键字显示；
+                // 条件式两空=只显示关键字（20261230 追加拍板：不显示悬空的 "if = "）
+                CondRoles.ElseIf => $"🔀 elif{CondExprText()}（前面不满足且本条件满足才执行 {Children.Count} 个子步骤）",
+                CondRoles.Else => $"🔀 else（前面都不满足才执行 {Children.Count} 个子步骤）",
+                _ => $"🔀 if{CondExprText()}（满足才执行 {Children.Count} 个子步骤）",
+            },
+        StepKinds.ConditionBranch => CondRole switch
         {
-            // 20261230 if/elseif/else：链尾分支的显示文本（elseif 仍显示条件式，else 无条件式）；链角色按用户拍板用英文关键字显示；
-            // 条件式两空=只显示关键字（20261230 追加拍板：不显示悬空的 "if = "）
             CondRoles.ElseIf => $"🔀 elif{CondExprText()}（前面不满足且本条件满足才执行 {Children.Count} 个子步骤）",
             CondRoles.Else => $"🔀 else（前面都不满足才执行 {Children.Count} 个子步骤）",
             _ => $"🔀 if{CondExprText()}（满足才执行 {Children.Count} 个子步骤）",
@@ -617,7 +626,12 @@ public sealed class StepNode
             : Kind == StepKinds.Loop ? RunOr($"子步骤 {Children.Count} 个")
             : Kind == StepKinds.Screenshot ? RunOr($"保存目录 {ScreenshotDir}")
             : Kind is StepKinds.Notification or StepKinds.Prompt ? RunResult
-            : Kind == StepKinds.Condition ? RunOr($"子步骤 {Children.Count} 个（不满足=整段跳过）")
+            : Kind == StepKinds.Condition ? RunOr(ConditionChain.IsContainer(this)
+                ? $"包含 {Children.Count} 个分支（if/elif/else；执行到才判断一次）"
+                : $"子步骤 {Children.Count} 个（不满足=整段跳过）")
+            : Kind == StepKinds.ConditionBranch ? RunOr(CondRole == CondRoles.Else
+                ? $"兜底分支，子步骤 {Children.Count} 个"
+                : $"子步骤 {Children.Count} 个（不满足=顺延下一分支）")
             : Kind == StepKinds.SetVar ? RunOr($"存入变量 {{{VarName}}}")
             : Kind == StepKinds.Calc ? RunOr($"表达式：{CalcExpression}")
             : Kind == StepKinds.ReadValue ? RunOr($"存入变量 {{{VarName}}}")
